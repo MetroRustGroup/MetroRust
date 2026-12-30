@@ -1,0 +1,54 @@
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub duration: Option<Duration>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackStatus {
+    Stopped,
+    Loading,
+    Playing,
+    Paused,
+}
+
+#[derive(Debug, Clone)]
+pub enum Command {
+    Search(String),
+    PlayQuery(String),
+    EnqueueQuery(String),
+    PlayTrack(Track),
+    EnqueueTrack(Track),
+    RemoveFromQueue(usize),
+    ClearQueue,
+    Pause,
+    Resume,
+    TogglePause,
+    Next,
+    Previous,
+    Seek(Duration),
+    SetVolume(f32), // 0.0 to 1.0
+    RequestStatus,
+    Quit,
+}
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    SearchResults {
+        query: String,
+        tracks: Vec<Track>,
+    },
+    TrackChanged(Option<Track>),
+    PlaybackStateChanged(PlaybackStatus),
+    Progress {
+        position: Duration,
+        duration: Option<Duration>,
+    },
+    VolumeChanged(f32),
+    QueueChanged(Vec<Track>),
+    Error(String),
+}

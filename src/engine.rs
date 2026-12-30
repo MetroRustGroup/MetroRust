@@ -1,316 +1,452 @@
-use innertube_rs::{FormatFilter, FormatType, Innertube, QualityPreference, SearchResultItem};
-use rodio::{Decoder, DeviceSinkBuilder, Player};
+use crate::audio::{self, AudioOutput};
+use crate::models::{Command, Event, PlaybackStatus, Track};
+use crate::source::YouTubeSource;
 use std::collections::VecDeque;
-use std::error::Error;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-use stream_download::http::reqwest::Client as ReqwestClient;
-use stream_download::http::{Client, HttpStream, RANGE_HEADER_KEY, format_range_header_bytes};
-use stream_download::source::{DecodeError, SourceStream};
-use stream_download::storage::temp::TempStorageProvider;
-use stream_download::{Settings, StreamDownload};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
-#[derive(Debug, Clone)]
-pub struct Track {
-    pub video_id: String,
-    pub title: String,
+const MAX_HISTORY: usize = 50;
+const DEFAULT_SEARCH_LIMIT: usize = 10;
+const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
+
+enum SearchAction {
+    Display,
+    PlayTop,
+    EnqueueTop,
 }
 
-#[derive(Debug)]
-pub enum Command {
-    Add(String),       // Search query -> add top match to queue
-    Pause,
-    Resume,
-    Next,              // Skip to next track in queue
-    Seek(Duration),    // Seek to absolute timestamp
-    SetVolume(f32),    // 0.0 to 1.0
-    Status,            // Request current playback state
-    Quit,
-}
-
-#[derive(Debug, Clone)]
-pub enum Event {
-    Queued(Track),
-    NowPlaying(Track),
-    State(String),
-    Error(String),
-}
-
-#[derive(Debug)]
-struct RangeClient(ReqwestClient);
-
-impl Client for RangeClient {
-    type Url = <ReqwestClient as Client>::Url;
-    type Headers = <ReqwestClient as Client>::Headers;
-    type Response = <ReqwestClient as Client>::Response;
-    type Error = <ReqwestClient as Client>::Error;
-
-    fn create() -> Self {
-        Self(ReqwestClient::create())
-    }
-
-    async fn get(&self, url: &Self::Url) -> Result<Self::Response, Self::Error> {
-        self.0
-            .get(url.clone())
-            .header(RANGE_HEADER_KEY, format_range_header_bytes(0, None))
-            .send()
-            .await
-    }
-
-    async fn get_range(
-        &self,
-        url: &Self::Url,
-        start: u64,
-        end: Option<u64>,
-    ) -> Result<Self::Response, Self::Error> {
-        self.0
-            .get(url.clone())
-            .header(RANGE_HEADER_KEY, format_range_header_bytes(start, end))
-            .send()
-            .await
-    }
+enum InternalEvent {
+    SearchDone {
+        query: String,
+        tracks: Vec<Track>,
+        action: SearchAction,
+    },
+    SearchFailed {
+        query: String,
+        error: String,
+    },
+    Loaded {
+        load_id: u64,
+        track: Track,
+    },
+    LoadFailed {
+        load_id: u64,
+        track: Track,
+        error: String,
+    },
 }
 
 pub struct EngineHandle {
     pub cmd_tx: mpsc::UnboundedSender<Command>,
-    pub evt_rx: mpsc::UnboundedReceiver<Event>,
+    evt_tx: broadcast::Sender<Event>,
 }
 
-/// Starts the background audio thread and async engine loop.
-pub fn start() -> Result<EngineHandle, Box<dyn Error>> {
-    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-    let (evt_tx, evt_rx) = mpsc::unbounded_channel();
+impl EngineHandle {
+    pub fn send(&self, cmd: Command) {
+        let _ = self.cmd_tx.send(cmd);
+    }
 
-    // Dedicated OS thread to keep rodio's DeviceSink alive for the app's lifetime
-    let (player_tx, player_rx) = std::sync::mpsc::channel::<Result<Arc<Player>, String>>();
-    std::thread::spawn(move || {
-        match DeviceSinkBuilder::open_default_sink() {
-            Ok(mut sink_handle) => {
-                sink_handle.log_on_drop(false);
-                let player = Arc::new(Player::connect_new(sink_handle.mixer()));
-                let _ = player_tx.send(Ok(player));
-                // Park thread so sink_handle stays in scope
-                loop {
-                    std::thread::park();
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.evt_tx.subscribe()
+    }
+}
+
+pub fn start() -> Result<EngineHandle, String> {
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let (evt_tx, _) = broadcast::channel(64);
+    let audio = AudioOutput::open()?;
+
+    tokio::spawn(engine_loop(audio, cmd_rx, evt_tx.clone()));
+
+    Ok(EngineHandle { cmd_tx, evt_tx })
+}
+
+struct PlayerState {
+    status: PlaybackStatus,
+    current: Option<Track>,
+    queue: VecDeque<Track>,
+    history: Vec<Track>,
+    volume: f32,
+    load_counter: Arc<AtomicU64>,
+    evt_tx: broadcast::Sender<Event>,
+}
+
+impl PlayerState {
+    fn new(evt_tx: broadcast::Sender<Event>) -> Self {
+        Self {
+            status: PlaybackStatus::Stopped,
+            current: None,
+            queue: VecDeque::new(),
+            history: Vec::new(),
+            volume: 1.0,
+            load_counter: Arc::new(AtomicU64::new(0)),
+            evt_tx,
+        }
+    }
+
+    fn emit(&self, evt: Event) {
+        let _ = self.evt_tx.send(evt);
+    }
+
+    fn emit_queue(&self) {
+        self.emit(Event::QueueChanged(self.queue.iter().cloned().collect()));
+    }
+
+    fn emit_snapshot(&self, audio: &AudioOutput) {
+        self.emit(Event::TrackChanged(self.current.clone()));
+        self.emit(Event::PlaybackStateChanged(self.status));
+        self.emit(Event::VolumeChanged(self.volume));
+        self.emit_queue();
+        if let Some(track) = &self.current {
+            self.emit(Event::Progress {
+                position: audio.position(),
+                duration: track.duration,
+            });
+        }
+    }
+
+    fn push_history(&mut self, track: Track) {
+        self.history.push(track);
+        if self.history.len() > MAX_HISTORY {
+            self.history.remove(0);
+        }
+    }
+
+    fn cancel_pending(&self) -> u64 {
+        self.load_counter.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn is_current_load(&self, id: u64) -> bool {
+        self.load_counter.load(Ordering::Acquire) == id
+    }
+
+    fn stop_playback(&mut self, audio: &AudioOutput, record_history: bool) {
+        self.cancel_pending();
+        audio.clear();
+        if let Some(prev) = self.current.take() {
+            if record_history
+                && matches!(self.status, PlaybackStatus::Playing | PlaybackStatus::Paused)
+            {
+                self.push_history(prev);
+            }
+        }
+        self.status = PlaybackStatus::Stopped;
+        self.emit(Event::TrackChanged(None));
+        self.emit(Event::PlaybackStateChanged(PlaybackStatus::Stopped));
+    }
+
+    fn start_track(
+        &mut self,
+        track: Track,
+        record_history: bool,
+        source: &Arc<YouTubeSource>,
+        audio: &AudioOutput,
+        internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    ) {
+        if let Some(prev) = self.current.take() {
+            if record_history
+                && matches!(self.status, PlaybackStatus::Playing | PlaybackStatus::Paused)
+            {
+                self.push_history(prev);
+            }
+        }
+
+        let load_id = self.cancel_pending();
+        audio.clear();
+
+        self.current = Some(track.clone());
+        self.status = PlaybackStatus::Loading;
+        self.emit(Event::TrackChanged(Some(track.clone())));
+        self.emit(Event::PlaybackStateChanged(PlaybackStatus::Loading));
+        self.emit(Event::Progress {
+            position: Duration::ZERO,
+            duration: track.duration,
+        });
+
+        let source = Arc::clone(source);
+        let player = audio.player_handle();
+        let load_counter = Arc::clone(&self.load_counter);
+        let internal_tx = internal_tx.clone();
+
+        tokio::spawn(async move {
+            let enriched = source.enrich_track(&track).await;
+            if load_counter.load(Ordering::Acquire) != load_id {
+                return;
+            }
+
+            let stream = match source.open_audio_stream(&enriched.video_id).await {
+                Ok(s) => s,
+                Err(error) => {
+                    let _ = internal_tx.send(InternalEvent::LoadFailed {
+                        load_id,
+                        track: enriched,
+                        error,
+                    });
+                    return;
+                }
+            };
+
+            if load_counter.load(Ordering::Acquire) != load_id {
+                return;
+            }
+
+            match audio::load_and_play(player, stream, load_counter, load_id).await {
+                Ok(true) => {
+                    let _ = internal_tx.send(InternalEvent::Loaded {
+                        load_id,
+                        track: enriched,
+                    });
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let _ = internal_tx.send(InternalEvent::LoadFailed {
+                        load_id,
+                        track: enriched,
+                        error,
+                    });
                 }
             }
-            Err(e) => {
-                let _ = player_tx.send(Err(e.to_string()));
+        });
+    }
+
+    fn enqueue_or_play(
+        &mut self,
+        track: Track,
+        source: &Arc<YouTubeSource>,
+        audio: &AudioOutput,
+        internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    ) {
+        if self.current.is_none() && self.status == PlaybackStatus::Stopped {
+            self.start_track(track, false, source, audio, internal_tx);
+        } else {
+            self.queue.push_back(track);
+            self.emit_queue();
+        }
+    }
+}
+
+fn spawn_search(
+    source: &Arc<YouTubeSource>,
+    internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    query: String,
+    action: SearchAction,
+) {
+    let source = Arc::clone(source);
+    let internal_tx = internal_tx.clone();
+    tokio::spawn(async move {
+        match source.search(&query, DEFAULT_SEARCH_LIMIT).await {
+            Ok(tracks) => {
+                let _ = internal_tx.send(InternalEvent::SearchDone {
+                    query,
+                    tracks,
+                    action,
+                });
+            }
+            Err(error) => {
+                let _ = internal_tx.send(InternalEvent::SearchFailed { query, error });
             }
         }
     });
-
-    let player = player_rx.recv()??;
-    tokio::spawn(engine_loop(player, cmd_rx, evt_tx));
-
-    Ok(EngineHandle { cmd_tx, evt_rx })
 }
 
 async fn engine_loop(
-    player: Arc<Player>,
+    audio: AudioOutput,
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
-    evt_tx: mpsc::UnboundedSender<Event>,
+    evt_tx: broadcast::Sender<Event>,
 ) {
-    let yt = match Innertube::new().await {
-        Ok(yt) => yt,
-        Err(e) => {
-            let _ = evt_tx.send(Event::Error(format!("InnerTube init failed: {e}")));
+    let source = match YouTubeSource::new().await {
+        Ok(src) => Arc::new(src),
+        Err(err) => {
+            let _ = evt_tx.send(Event::Error(err));
             return;
         }
     };
 
-    let mut queue: VecDeque<Track> = VecDeque::new();
-    let mut current: Option<Track> = None;
+    let (internal_tx, mut internal_rx) = mpsc::unbounded_channel();
+    let mut state = PlayerState::new(evt_tx);
     let mut tick = tokio::time::interval(Duration::from_millis(500));
 
     loop {
         tokio::select! {
-            // Poll playback state to auto-advance when a track finishes
             _ = tick.tick() => {
-                if current.is_some() && player.empty() {
-                    current = None;
-                    if let Some(next_track) = queue.pop_front() {
-                        play_track(&yt, &player, &next_track, &evt_tx).await;
-                        current = Some(next_track);
+                if state.status == PlaybackStatus::Playing {
+                    if audio.is_empty() {
+                        if let Some(next_track) = state.queue.pop_front() {
+                            state.emit_queue();
+                            state.start_track(next_track, true, &source, &audio, &internal_tx);
+                        } else {
+                            state.stop_playback(&audio, true);
+                        }
                     } else {
-                        let _ = evt_tx.send(Event::State("Queue finished.".into()));
+                        state.emit(Event::Progress {
+                            position: audio.position(),
+                            duration: state.current.as_ref().and_then(|t| t.duration),
+                        });
+                    }
+                }
+            }
+
+            Some(internal) = internal_rx.recv() => {
+                match internal {
+                    InternalEvent::SearchDone { query, tracks, action } => match action {
+                        SearchAction::Display => {
+                            state.emit(Event::SearchResults { query, tracks });
+                        }
+                        SearchAction::PlayTop => {
+                            if let Some(top) = tracks.into_iter().next() {
+                                state.start_track(top, true, &source, &audio, &internal_tx);
+                            } else {
+                                state.emit(Event::Error(format!("No tracks found for '{query}'")));
+                            }
+                        }
+                        SearchAction::EnqueueTop => {
+                            if let Some(top) = tracks.into_iter().next() {
+                                state.enqueue_or_play(top, &source, &audio, &internal_tx);
+                            } else {
+                                state.emit(Event::Error(format!("No tracks found for '{query}'")));
+                            }
+                        }
+                    },
+                    InternalEvent::SearchFailed { query, error } => {
+                        state.emit(Event::Error(format!("Search '{query}' failed: {error}")));
+                    }
+                    InternalEvent::Loaded { load_id, track } => {
+                        if state.is_current_load(load_id) {
+                            state.current = Some(track.clone());
+                            state.status = PlaybackStatus::Playing;
+                            state.emit(Event::TrackChanged(Some(track.clone())));
+                            state.emit(Event::PlaybackStateChanged(PlaybackStatus::Playing));
+                            state.emit(Event::Progress {
+                                position: Duration::ZERO,
+                                duration: track.duration,
+                            });
+                        }
+                    }
+                    InternalEvent::LoadFailed { load_id, track, error } => {
+                        if state.is_current_load(load_id) {
+                            state.status = PlaybackStatus::Stopped;
+                            state.emit(Event::Error(format!("Failed to play '{}': {error}", track.title)));
+                            state.emit(Event::PlaybackStateChanged(PlaybackStatus::Stopped));
+                        }
                     }
                 }
             }
 
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
-                    Command::Add(query) => {
-                        match search_top(&yt, &query).await {
-                            Ok(track) => {
-                                if current.is_none() && player.empty() {
-                                    play_track(&yt, &player, &track, &evt_tx).await;
-                                    current = Some(track);
-                                } else {
-                                    let _ = evt_tx.send(Event::Queued(track.clone()));
-                                    queue.push_back(track);
-                                }
-                            }
-                            Err(e) => {
-                                let _ = evt_tx.send(Event::Error(format!("Search failed: {e}")));
-                            }
+                    Command::Search(query) => {
+                        spawn_search(&source, &internal_tx, query, SearchAction::Display);
+                    }
+                    Command::PlayQuery(query) => {
+                        spawn_search(&source, &internal_tx, query, SearchAction::PlayTop);
+                    }
+                    Command::EnqueueQuery(query) => {
+                        spawn_search(&source, &internal_tx, query, SearchAction::EnqueueTop);
+                    }
+                    Command::PlayTrack(track) => {
+                        state.start_track(track, true, &source, &audio, &internal_tx);
+                    }
+                    Command::EnqueueTrack(track) => {
+                        state.enqueue_or_play(track, &source, &audio, &internal_tx);
+                    }
+                    Command::RemoveFromQueue(idx) => {
+                        if state.queue.remove(idx).is_some() {
+                            state.emit_queue();
                         }
                     }
+                    Command::ClearQueue => {
+                        state.queue.clear();
+                        state.emit_queue();
+                    }
                     Command::Pause => {
-                        player.pause();
-                        let _ = evt_tx.send(Event::State("Paused".into()));
+                        if state.status == PlaybackStatus::Playing {
+                            audio.pause();
+                            state.status = PlaybackStatus::Paused;
+                            state.emit(Event::PlaybackStateChanged(PlaybackStatus::Paused));
+                        }
                     }
                     Command::Resume => {
-                        player.play();
-                        let _ = evt_tx.send(Event::State("Resumed".into()));
+                        if state.status == PlaybackStatus::Paused {
+                            audio.resume();
+                            state.status = PlaybackStatus::Playing;
+                            state.emit(Event::PlaybackStateChanged(PlaybackStatus::Playing));
+                        }
                     }
+                    Command::TogglePause => match state.status {
+                        PlaybackStatus::Playing => {
+                            audio.pause();
+                            state.status = PlaybackStatus::Paused;
+                            state.emit(Event::PlaybackStateChanged(PlaybackStatus::Paused));
+                        }
+                        PlaybackStatus::Paused => {
+                            audio.resume();
+                            state.status = PlaybackStatus::Playing;
+                            state.emit(Event::PlaybackStateChanged(PlaybackStatus::Playing));
+                        }
+                        PlaybackStatus::Stopped | PlaybackStatus::Loading => {}
+                    },
                     Command::Next => {
-                        player.clear();
-                        current = None;
-                        if let Some(next_track) = queue.pop_front() {
-                            play_track(&yt, &player, &next_track, &evt_tx).await;
-                            current = Some(next_track);
+                        if let Some(next_track) = state.queue.pop_front() {
+                            state.emit_queue();
+                            state.start_track(next_track, true, &source, &audio, &internal_tx);
                         } else {
-                            let _ = evt_tx.send(Event::State("Queue is empty.".into()));
+                            state.stop_playback(&audio, true);
+                        }
+                    }
+                    Command::Previous => {
+                        if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused)
+                            && audio.position() > RESTART_THRESHOLD
+                        {
+                            match audio.try_seek(Duration::ZERO) {
+                                Ok(()) => {
+                                    state.emit(Event::Progress {
+                                        position: Duration::ZERO,
+                                        duration: state.current.as_ref().and_then(|t| t.duration),
+                                    });
+                                }
+                                Err(e) => state.emit(Event::Error(format!("Seek failed: {e}"))),
+                            }
+                        } else if let Some(prev_track) = state.history.pop() {
+                            if let Some(curr) = state.current.take() {
+                                if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
+                                    state.queue.push_front(curr);
+                                    state.emit_queue();
+                                }
+                            }
+                            state.start_track(prev_track, false, &source, &audio, &internal_tx);
+                        } else if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
+                            let _ = audio.try_seek(Duration::ZERO);
                         }
                     }
                     Command::Seek(pos) => {
-                        match player.try_seek(pos) {
-                            Ok(_) => {
-                                let _ = evt_tx.send(Event::State(format!("Seeked to {}s", pos.as_secs())));
-                            }
-                            Err(e) => {
-                                let _ = evt_tx.send(Event::Error(format!("Seek failed: {e}")));
+                        if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
+                            match audio.try_seek(pos) {
+                                Ok(()) => {
+                                    state.emit(Event::Progress {
+                                        position: pos,
+                                        duration: state.current.as_ref().and_then(|t| t.duration),
+                                    });
+                                }
+                                Err(e) => state.emit(Event::Error(format!("Seek failed: {e}"))),
                             }
                         }
                     }
                     Command::SetVolume(vol) => {
-                        let clamped = vol.clamp(0.0, 1.5);
-                        player.set_volume(clamped);
-                        let _ = evt_tx.send(Event::State(format!("Volume: {:.0}%", clamped * 100.0)));
+                        let clamped = audio.set_volume(vol);
+                        state.volume = clamped;
+                        state.emit(Event::VolumeChanged(clamped));
                     }
-                    Command::Status => {
-                        let title = current.as_ref().map(|t| t.title.as_str()).unwrap_or("Nothing");
-                        let state = if player.is_paused() { "Paused" } else { "Playing" };
-                        let pos = player.get_pos().as_secs();
-                        let vol = (player.volume() * 100.0).round();
-                        let _ = evt_tx.send(Event::State(format!(
-                            "{state}: {title} | Pos: {pos}s | Vol: {vol:.0}% | Queued: {}",
-                            queue.len()
-                        )));
+                    Command::RequestStatus => {
+                        state.emit_snapshot(&audio);
                     }
                     Command::Quit => {
-                        player.stop();
+                        state.stop_playback(&audio, false);
                         break;
                     }
                 }
             }
-        }
-    }
-}
-
-async fn search_top(yt: &Innertube, query: &str) -> Result<Track, Box<dyn Error + Send + Sync>> {
-    let results = yt.search(query, None).await?;
-    let top = results
-        .items
-        .into_iter()
-        .find_map(|item| match item {
-            SearchResultItem::Video(v) => Some(v),
-            _ => None,
-        })
-        .ok_or("No matching tracks found")?;
-
-    Ok(Track {
-        video_id: top.video_id,
-        title: top.title,
-    })
-}
-
-async fn play_track(
-    yt: &Innertube,
-    player: &Arc<Player>,
-    track: &Track,
-    evt_tx: &mpsc::UnboundedSender<Event>,
-) {
-    let filter = FormatFilter {
-        format_type: FormatType::AudioOnly,
-        quality: QualityPreference::Highest,
-        container: Some("mp4".to_string()),
-    };
-
-    let stream_url = match yt.get_stream_url(&track.video_id, &filter).await {
-        Ok(url) => url,
-        Err(e) => {
-            let _ = evt_tx.send(Event::Error(format!("Stream URL error: {e}")));
-            return;
-        }
-    };
-
-    let byte_len: Option<u64> = stream_url
-        .split(['?', '&'])
-        .find_map(|param| param.strip_prefix("clen="))
-        .and_then(|val| val.parse().ok());
-
-    let parsed_url = match stream_url.parse() {
-        Ok(u) => u,
-        Err(e) => {
-            let _ = evt_tx.send(Event::Error(format!("Invalid URL: {e}")));
-            return;
-        }
-    };
-
-    let stream = match HttpStream::<RangeClient>::create(parsed_url).await {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = evt_tx.send(Event::Error(format!("HTTP stream error: {e}")));
-            return;
-        }
-    };
-
-    let reader = match StreamDownload::from_stream(
-        stream,
-        TempStorageProvider::new(),
-        Settings::default(),
-    )
-    .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            let msg = e.decode_error().await;
-            let _ = evt_tx.send(Event::Error(format!("Download error: {msg}")));
-            return;
-        }
-    };
-
-    let player_clone = Arc::clone(player);
-    let decode_res = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let mut builder = Decoder::builder()
-            .with_data(reader)
-            .with_hint("mp4")
-            .with_seekable(true);
-
-        if let Some(len) = byte_len {
-            builder = builder.with_byte_len(len);
-        }
-
-        let source = builder.build().map_err(|e| e.to_string())?;
-        player_clone.clear();
-        player_clone.append(source);
-        player_clone.play();
-        Ok(())
-    })
-    .await;
-
-    match decode_res {
-        Ok(Ok(())) => {
-            let _ = evt_tx.send(Event::NowPlaying(track.clone()));
-        }
-        Ok(Err(e)) => {
-            let _ = evt_tx.send(Event::Error(format!("Decode error: {e}")));
-        }
-        Err(e) => {
-            let _ = evt_tx.send(Event::Error(format!("Decoder task panicked: {e}")));
         }
     }
 }
