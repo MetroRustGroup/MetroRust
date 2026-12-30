@@ -1,7 +1,7 @@
 use crate::audio::{self, AudioOutput};
 use crate::models::{Command, Event, PlaybackStatus, Track};
 use crate::source::{ActiveDownload, AudioStream, YouTubeSource};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -10,6 +10,10 @@ use tokio::sync::{broadcast, mpsc};
 const MAX_HISTORY: usize = 50;
 const DEFAULT_SEARCH_LIMIT: usize = 10;
 const DEFAULT_HOME_LIMIT: usize = 20;
+const DEFAULT_SUGGESTIONS_LIMIT: usize = 7;
+const SUGGESTION_DEBOUNCE: Duration = Duration::from_millis(180);
+const RADIO_LOW_WATERMARK: usize = 3;
+const RADIO_BATCH_SIZE: usize = 15;
 const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
 
 enum SearchAction {
@@ -28,6 +32,20 @@ enum InternalEvent {
     },
     SearchFailed {
         query: String,
+        error: String,
+    },
+    SuggestionsDone {
+        suggest_id: u64,
+        query: String,
+        suggestions: Vec<String>,
+    },
+    RadioDone {
+        radio_id: u64,
+        tracks: Vec<Track>,
+        continuation: Option<String>,
+    },
+    RadioFailed {
+        radio_id: u64,
         error: String,
     },
     MetadataUpdated {
@@ -88,6 +106,12 @@ struct PlayerState {
     queue: VecDeque<Track>,
     history: Vec<Track>,
     volume: f32,
+    autoplay: bool,
+    radio_seed: Option<String>,
+    radio_continuation: Option<String>,
+    radio_fetching: bool,
+    radio_counter: Arc<AtomicU64>,
+    suggest_counter: Arc<AtomicU64>,
     load_counter: Arc<AtomicU64>,
     active_download: Option<ActiveDownload>,
     is_seeking: bool,
@@ -102,6 +126,12 @@ impl PlayerState {
             queue: VecDeque::new(),
             history: Vec::new(),
             volume: 1.0,
+            autoplay: true,
+            radio_seed: None,
+            radio_continuation: None,
+            radio_fetching: false,
+            radio_counter: Arc::new(AtomicU64::new(0)),
+            suggest_counter: Arc::new(AtomicU64::new(0)),
             load_counter: Arc::new(AtomicU64::new(0)),
             active_download: None,
             is_seeking: false,
@@ -121,6 +151,7 @@ impl PlayerState {
         self.emit(Event::TrackChanged(self.current.clone()));
         self.emit(Event::PlaybackStateChanged(self.status));
         self.emit(Event::VolumeChanged(self.volume));
+        self.emit(Event::AutoplayChanged(self.autoplay));
         self.emit_queue();
         if let Some(track) = &self.current {
             self.emit(Event::Progress {
@@ -145,6 +176,15 @@ impl PlayerState {
         self.load_counter.load(Ordering::Acquire) == id
     }
 
+    fn cancel_pending_radio(&mut self) -> u64 {
+        self.radio_fetching = false;
+        self.radio_counter.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn is_current_radio(&self, id: u64) -> bool {
+        self.radio_counter.load(Ordering::Acquire) == id
+    }
+
     fn cancel_active_download(&mut self) {
         if let Some(dl) = self.active_download.take() {
             dl.cancel();
@@ -160,8 +200,64 @@ impl PlayerState {
         }
     }
 
+    fn maybe_fetch_radio(
+        &mut self,
+        source: &Arc<YouTubeSource>,
+        internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+        force_new_seed: bool,
+    ) {
+        if !self.autoplay || self.queue.len() >= RADIO_LOW_WATERMARK {
+            return;
+        }
+        if self.radio_fetching && !force_new_seed {
+            return;
+        }
+
+        let Some(current_id) = self.current.as_ref().map(|t| t.video_id.clone()) else {
+            return;
+        };
+
+        let (seed_id, continuation) = if force_new_seed || self.radio_seed.is_none() {
+            self.radio_seed = Some(current_id.clone());
+            self.radio_continuation = None;
+            (current_id, None)
+        } else if let Some(token) = self.radio_continuation.clone() {
+            (
+                self.radio_seed.clone().unwrap_or_else(|| current_id.clone()),
+                Some(token),
+            )
+        } else {
+            self.radio_seed = Some(current_id.clone());
+            (current_id, None)
+        };
+
+        let radio_id = self.cancel_pending_radio();
+        self.radio_fetching = true;
+
+        let source = Arc::clone(source);
+        let internal_tx = internal_tx.clone();
+        tokio::spawn(async move {
+            match source
+                .get_radio_tracks(&seed_id, continuation.as_deref(), RADIO_BATCH_SIZE)
+                .await
+            {
+                Ok((tracks, next_token)) => {
+                    let _ = internal_tx.send(InternalEvent::RadioDone {
+                        radio_id,
+                        tracks,
+                        continuation: next_token,
+                    });
+                }
+                Err(error) => {
+                    let _ = internal_tx.send(InternalEvent::RadioFailed { radio_id, error });
+                }
+            }
+        });
+    }
+
     fn stop_playback(&mut self, audio: &AudioOutput, record_history: bool) {
         self.cancel_pending();
+        self.cancel_pending_radio();
         self.is_seeking = false;
         self.cancel_active_download();
         audio.clear();
@@ -181,6 +277,7 @@ impl PlayerState {
         &mut self,
         track: Track,
         record_history: bool,
+        reset_radio: bool,
         source: &Arc<YouTubeSource>,
         audio: &AudioOutput,
         internal_tx: &mpsc::UnboundedSender<InternalEvent>,
@@ -226,7 +323,7 @@ impl PlayerState {
         let stream_source = Arc::clone(source);
         let handles = audio.handles();
         let load_counter = Arc::clone(&self.load_counter);
-        let internal_tx = internal_tx.clone();
+        let internal_tx_bg = internal_tx.clone();
         let video_id = track.video_id.clone();
         let title = track.title.clone();
 
@@ -235,7 +332,7 @@ impl PlayerState {
             let stream = match stream_source.open_audio_stream(&video_id).await {
                 Ok(s) => s,
                 Err(error) => {
-                    let _ = internal_tx.send(InternalEvent::LoadFailed {
+                    let _ = internal_tx_bg.send(InternalEvent::LoadFailed {
                         load_id,
                         title,
                         error,
@@ -252,7 +349,7 @@ impl PlayerState {
             }
 
             if let AudioStream::LiveStream { download, .. } = &stream {
-                let _ = internal_tx.send(InternalEvent::DownloadStarted {
+                let _ = internal_tx_bg.send(InternalEvent::DownloadStarted {
                     load_id,
                     download: download.clone(),
                 });
@@ -275,11 +372,11 @@ impl PlayerState {
                         decode_start.elapsed().as_millis(),
                         total_start.elapsed().as_millis()
                     );
-                    let _ = internal_tx.send(InternalEvent::Loaded { load_id });
+                    let _ = internal_tx_bg.send(InternalEvent::Loaded { load_id });
                 }
                 Ok(false) => {}
                 Err(error) => {
-                    let _ = internal_tx.send(InternalEvent::LoadFailed {
+                    let _ = internal_tx_bg.send(InternalEvent::LoadFailed {
                         load_id,
                         title,
                         error,
@@ -289,6 +386,7 @@ impl PlayerState {
         });
 
         self.prewarm_next(source);
+        self.maybe_fetch_radio(source, internal_tx, reset_radio);
     }
 
     fn seek_to(
@@ -312,7 +410,6 @@ impl PlayerState {
             _ => pos,
         };
 
-        // Fast path: already backed by a seekable local file (~2ms)
         if audio.is_seekable() {
             match audio.try_seek(target) {
                 Ok(()) => {
@@ -329,12 +426,10 @@ impl PlayerState {
             return;
         }
 
-        // Upgrade path: switch from live stream to the cached seekable file
         let was_paused = self.status == PlaybackStatus::Paused;
         let load_id = self.cancel_pending();
         self.is_seeking = true;
 
-        // Keep the UI thumb at the requested position right away
         self.emit(Event::Progress {
             position: target,
             duration: track.duration,
@@ -417,7 +512,7 @@ impl PlayerState {
         internal_tx: &mpsc::UnboundedSender<InternalEvent>,
     ) {
         if self.current.is_none() && self.status == PlaybackStatus::Stopped {
-            self.start_track(track, false, source, audio, internal_tx);
+            self.start_track(track, false, true, source, audio, internal_tx);
         } else {
             self.queue.push_back(track);
             self.emit_queue();
@@ -474,6 +569,49 @@ fn spawn_search(
     });
 }
 
+fn spawn_suggestions(
+    source: &Arc<YouTubeSource>,
+    internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    suggest_counter: &Arc<AtomicU64>,
+    query: String,
+) {
+    let suggest_id = suggest_counter.fetch_add(1, Ordering::AcqRel) + 1;
+    let trimmed = query.trim().to_string();
+
+    if trimmed.is_empty() {
+        let _ = internal_tx.send(InternalEvent::SuggestionsDone {
+            suggest_id,
+            query: String::new(),
+            suggestions: Vec::new(),
+        });
+        return;
+    }
+
+    let source = Arc::clone(source);
+    let internal_tx = internal_tx.clone();
+    let counter = Arc::clone(suggest_counter);
+
+    tokio::spawn(async move {
+        tokio::time::sleep(SUGGESTION_DEBOUNCE).await;
+        if counter.load(Ordering::Acquire) != suggest_id {
+            return;
+        }
+
+        if let Ok(suggestions) = source
+            .get_search_suggestions(&trimmed, DEFAULT_SUGGESTIONS_LIMIT)
+            .await
+        {
+            if counter.load(Ordering::Acquire) == suggest_id {
+                let _ = internal_tx.send(InternalEvent::SuggestionsDone {
+                    suggest_id,
+                    query: trimmed,
+                    suggestions,
+                });
+            }
+        }
+    });
+}
+
 async fn engine_loop(
     audio: AudioOutput,
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
@@ -498,7 +636,7 @@ async fn engine_loop(
                     if audio.is_empty() {
                         if let Some(next_track) = state.queue.pop_front() {
                             state.emit_queue();
-                            state.start_track(next_track, true, &source, &audio, &internal_tx);
+                            state.start_track(next_track, true, false, &source, &audio, &internal_tx);
                         } else {
                             state.stop_playback(&audio, true);
                         }
@@ -526,7 +664,7 @@ async fn engine_loop(
                         }
                         SearchAction::PlayTop => {
                             if let Some(top) = tracks.into_iter().next() {
-                                state.start_track(top, true, &source, &audio, &internal_tx);
+                                state.start_track(top, true, true, &source, &audio, &internal_tx);
                             } else {
                                 state.emit(Event::Error(format!("No tracks found for '{query}'")));
                             }
@@ -541,6 +679,52 @@ async fn engine_loop(
                     },
                     InternalEvent::SearchFailed { query, error } => {
                         state.emit(Event::Error(format!("Search '{query}' failed: {error}")));
+                    }
+                    InternalEvent::SuggestionsDone { suggest_id, query, suggestions } => {
+                        if state.suggest_counter.load(Ordering::Acquire) == suggest_id {
+                            state.emit(Event::SearchSuggestions { query, suggestions });
+                        }
+                    }
+                    InternalEvent::RadioDone { radio_id, tracks, continuation } => {
+                        if state.is_current_radio(radio_id) {
+                            state.radio_fetching = false;
+                            state.radio_continuation = continuation;
+
+                            if state.autoplay {
+                                let was_empty = state.queue.is_empty();
+                                let mut existing: HashSet<String> = HashSet::new();
+                                if let Some(curr) = &state.current {
+                                    existing.insert(curr.video_id.clone());
+                                }
+                                for t in &state.queue {
+                                    existing.insert(t.video_id.clone());
+                                }
+                                for t in &state.history {
+                                    existing.insert(t.video_id.clone());
+                                }
+
+                                let mut added = 0;
+                                for track in tracks {
+                                    if existing.insert(track.video_id.clone()) {
+                                        state.queue.push_back(track);
+                                        added += 1;
+                                    }
+                                }
+
+                                if added > 0 {
+                                    state.emit_queue();
+                                    if was_empty {
+                                        state.prewarm_next(&source);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    InternalEvent::RadioFailed { radio_id, error } => {
+                        if state.is_current_radio(radio_id) {
+                            state.radio_fetching = false;
+                            eprintln!("[warn] Auto-radio failed: {error}");
+                        }
                     }
                     InternalEvent::MetadataUpdated { load_id, track } => {
                         if state.is_current_load(load_id) {
@@ -615,7 +799,20 @@ async fn engine_loop(
                         spawn_home_load(&source, &internal_tx, force_refresh);
                     }
                     Command::Search(query) => {
+                        state.suggest_counter.fetch_add(1, Ordering::AcqRel);
                         spawn_search(&source, &internal_tx, query, SearchAction::Display);
+                    }
+                    Command::SearchSuggestions(query) => {
+                        spawn_suggestions(&source, &internal_tx, &state.suggest_counter, query);
+                    }
+                    Command::SetAutoplay(enabled) => {
+                        state.autoplay = enabled;
+                        state.emit(Event::AutoplayChanged(enabled));
+                        if enabled {
+                            state.maybe_fetch_radio(&source, &internal_tx, false);
+                        } else {
+                            state.cancel_pending_radio();
+                        }
                     }
                     Command::PlayQuery(query) => {
                         spawn_search(&source, &internal_tx, query, SearchAction::PlayTop);
@@ -624,7 +821,7 @@ async fn engine_loop(
                         spawn_search(&source, &internal_tx, query, SearchAction::EnqueueTop);
                     }
                     Command::PlayTrack(track) => {
-                        state.start_track(track, true, &source, &audio, &internal_tx);
+                        state.start_track(track, true, true, &source, &audio, &internal_tx);
                     }
                     Command::EnqueueTrack(track) => {
                         state.enqueue_or_play(track, &source, &audio, &internal_tx);
@@ -638,6 +835,8 @@ async fn engine_loop(
                         }
                     }
                     Command::ClearQueue => {
+                        state.cancel_pending_radio();
+                        state.radio_continuation = None;
                         state.queue.clear();
                         state.emit_queue();
                     }
@@ -671,7 +870,7 @@ async fn engine_loop(
                     Command::Next => {
                         if let Some(next_track) = state.queue.pop_front() {
                             state.emit_queue();
-                            state.start_track(next_track, true, &source, &audio, &internal_tx);
+                            state.start_track(next_track, true, false, &source, &audio, &internal_tx);
                         } else {
                             state.stop_playback(&audio, true);
                         }
@@ -688,7 +887,7 @@ async fn engine_loop(
                                     state.emit_queue();
                                 }
                             }
-                            state.start_track(prev_track, false, &source, &audio, &internal_tx);
+                            state.start_track(prev_track, false, false, &source, &audio, &internal_tx);
                         } else if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
                             state.seek_to(Duration::ZERO, &source, &audio, &internal_tx);
                         }

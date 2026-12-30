@@ -21,6 +21,8 @@ pub enum PlaybackStatus {
 pub enum Command {
     LoadHome { force_refresh: bool },
     Search(String),
+    SearchSuggestions(String),
+    SetAutoplay(bool),
     PlayQuery(String),
     EnqueueQuery(String),
     PlayTrack(Track),
@@ -45,6 +47,11 @@ pub enum Event {
         query: String,
         tracks: Vec<Track>,
     },
+    SearchSuggestions {
+        query: String,
+        suggestions: Vec<String>,
+    },
+    AutoplayChanged(bool),
     TrackChanged(Option<Track>),
     PlaybackStateChanged(PlaybackStatus),
     Progress {

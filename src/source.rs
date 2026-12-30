@@ -257,6 +257,7 @@ pub struct YouTubeSource {
     yt: Innertube,
     home_cache: RwLock<Option<Vec<Track>>>,
     search_cache: RwLock<HashMap<String, Vec<Track>>>,
+    suggestions_cache: RwLock<HashMap<String, Vec<String>>>,
     url_cache: RwLock<HashMap<String, CachedUrl>>,
     meta_cache: RwLock<HashMap<String, Track>>,
 }
@@ -275,6 +276,7 @@ impl YouTubeSource {
             yt,
             home_cache: RwLock::new(None),
             search_cache: RwLock::new(HashMap::new()),
+            suggestions_cache: RwLock::new(HashMap::new()),
             url_cache: RwLock::new(HashMap::new()),
             meta_cache: RwLock::new(HashMap::new()),
         })
@@ -350,6 +352,94 @@ impl YouTubeSource {
 
         *self.home_cache.write().await = Some(tracks.clone());
         Ok(tracks)
+    }
+
+    pub async fn get_search_suggestions(
+        &self,
+        input: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let key = trimmed.to_lowercase();
+        if let Some(cached) = self.suggestions_cache.read().await.get(&key) {
+            return Ok(cached.iter().take(limit).cloned().collect());
+        }
+
+        let t = Instant::now();
+        let res = self
+            .yt
+            .music()
+            .get_search_suggestions(trimmed)
+            .await
+            .map_err(|e| format!("Search suggestions failed: {e}"))?;
+
+        let raw: Vec<String> = if !res.suggestions.is_empty() {
+            res.suggestions
+        } else {
+            res.items.into_iter().map(|item| item.text).collect()
+        };
+
+        let mut seen = HashSet::new();
+        let suggestions: Vec<String> = raw
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && seen.insert(s.to_lowercase()))
+            .take(limit)
+            .collect();
+
+        eprintln!(
+            "[perf] ytm suggestions '{}' ({}): {}ms",
+            trimmed,
+            suggestions.len(),
+            t.elapsed().as_millis()
+        );
+
+        let mut cache = self.suggestions_cache.write().await;
+        if cache.len() >= MAX_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(key, suggestions.clone());
+
+        Ok(suggestions)
+    }
+
+    pub async fn get_radio_tracks(
+        &self,
+        video_id: &str,
+        continuation: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<Track>, Option<String>), String> {
+        let t = Instant::now();
+        let page = self
+            .yt
+            .music()
+            .get_radio_page(video_id, continuation)
+            .await
+            .map_err(|e| format!("YouTube Music radio failed: {e}"))?;
+
+        let mut seen = HashSet::new();
+        seen.insert(video_id.to_string());
+
+        let mut tracks = Vec::new();
+        for item in page.tracks {
+            push_unique_track(&mut tracks, &mut seen, item);
+            if tracks.len() >= limit {
+                break;
+            }
+        }
+
+        eprintln!(
+            "[perf] ytm radio [{}] ({} tracks): {}ms",
+            video_id,
+            tracks.len(),
+            t.elapsed().as_millis()
+        );
+
+        Ok((tracks, page.continuation_token))
     }
 
     pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<Track>, String> {

@@ -2,7 +2,10 @@ use metro_cli::engine;
 use metro_cli::models::{Command, Event, PlaybackStatus, Track};
 use metro_cli::mpris;
 use metro_cli::source;
-use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{
+    Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    VecModel,
+};
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::{Arc, Mutex};
@@ -268,9 +271,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.on_search(move |query| {
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_search_query(query.clone());
+            ui.set_show_suggestions(false);
             ui.set_status_text(format!("Searching '{query}'...").into());
         }
         let _ = tx.send(Command::Search(query.to_string()));
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_search_edited(move |text| {
+        let _ = tx.send(Command::SearchSuggestions(text.to_string()));
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let ui_weak = ui.as_weak();
+    ui.on_toggle_autoplay(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let next = !ui.get_autoplay();
+            ui.set_autoplay(next);
+            let _ = tx.send(Command::SetAutoplay(next));
+        }
     });
 
     let tx = handle.cmd_tx.clone();
@@ -454,6 +473,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                             ui.set_search_query(query.clone().into());
                             ui.set_search_results(ModelRc::new(VecModel::from(ui_items)));
                             ui.set_status_text(format!("{count} songs for '{query}'").into());
+                        }
+                        Event::SearchSuggestions { query, suggestions } => {
+                            let items: Vec<SharedString> =
+                                suggestions.into_iter().map(Into::into).collect();
+                            let empty = query.is_empty() || items.is_empty();
+                            ui.set_search_suggestions(ModelRc::new(VecModel::from(items)));
+                            if empty {
+                                ui.set_show_suggestions(false);
+                            }
+                        }
+                        Event::AutoplayChanged(enabled) => {
+                            ui.set_autoplay(enabled);
                         }
                         Event::TrackChanged(Some(track)) => {
                             if let Ok(mut guard) = dur_ui.lock() {

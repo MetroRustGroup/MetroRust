@@ -16,6 +16,9 @@ export component AppWindow inherits Window {
     in-out property <[TrackItem]> home-tracks: [];
     in-out property <[TrackItem]> search-results: [];
     in-out property <[TrackItem]> queue-items: [];
+    in-out property <[string]> search-suggestions: [];
+    in-out property <bool> show-suggestions: false;
+    in-out property <bool> autoplay: true;
     in-out property <int> active-tab: 0; // 0 = Home, 1 = Up Next, 2 = Search
     in-out property <bool> is-loading-home: true;
     in-out property <bool> show-fullscreen-player: false;
@@ -38,6 +41,8 @@ export component AppWindow inherits Window {
     in-out property <float> volume: 100;
 
     callback search(string);
+    callback search-edited(string);
+    callback toggle-autoplay();
     callback refresh-home();
     callback play-home(int);
     callback queue-home(int);
@@ -58,9 +63,15 @@ export component AppWindow inherits Window {
 
     root-focus := FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.Escape && root.show-fullscreen-player) {
-                root.show-fullscreen-player = false;
-                return accept;
+            if (event.text == Key.Escape) {
+                if (root.show-fullscreen-player) {
+                    root.show-fullscreen-player = false;
+                    return accept;
+                }
+                if (root.show-suggestions) {
+                    root.show-suggestions = false;
+                    return accept;
+                }
             }
             if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
                 root.show-fullscreen-player = false;
@@ -95,7 +106,10 @@ export component AppWindow inherits Window {
                             icon: "←";
                             size: 34px;
                             icon-size: 16px;
-                            clicked => { root.active-tab = 0; }
+                            clicked => {
+                                root.show-suggestions = false;
+                                root.active-tab = 0;
+                            }
                         }
 
                         IconButton {
@@ -104,6 +118,7 @@ export component AppWindow inherits Window {
                             size: 34px;
                             icon-size: 16px;
                             clicked => {
+                                root.show-suggestions = false;
                                 root.active-tab = 0;
                                 root.refresh-home();
                             }
@@ -151,8 +166,13 @@ export component AppWindow inherits Window {
                                     font-size: 13px;
                                     single-line: true;
                                     vertical-alignment: center;
+                                    edited => {
+                                        root.show-suggestions = self.text != "";
+                                        root.search-edited(self.text);
+                                    }
                                     accepted => {
                                         if self.text != "" {
+                                            root.show-suggestions = false;
                                             root.active-tab = 2;
                                             root.search(self.text);
                                         }
@@ -172,7 +192,11 @@ export component AppWindow inherits Window {
                                 icon: "✕";
                                 size: 26px;
                                 icon-size: 11px;
-                                clicked => { search-input.text = ""; }
+                                clicked => {
+                                    search-input.text = "";
+                                    root.show-suggestions = false;
+                                    root.search-edited("");
+                                }
                             }
                         }
                     }
@@ -250,7 +274,7 @@ export component AppWindow inherits Window {
                     spacing: 14px;
 
                     HorizontalLayout {
-                        spacing: 12px;
+                        spacing: 10px;
                         Text {
                             text: root.active-tab == 0
                                 ? "Suggested for you"
@@ -263,6 +287,35 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
+                        }
+
+                        // Autoplay Radio Toggle (Chunk 9)
+                        if root.active-tab == 1 : Rectangle {
+                            height: 32px;
+                            border-radius: 16px;
+                            background: root.autoplay
+                                ? Theme.accent-container
+                                : (auto-ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+                            border-width: 1px;
+                            border-color: root.autoplay ? Theme.accent : Theme.border;
+                            animate background { duration: 180ms; }
+
+                            auto-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle-autoplay(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                Text {
+                                    text: root.autoplay ? "∞  Autoplay: On" : "∞  Autoplay: Off";
+                                    color: root.autoplay ? Theme.accent : Theme.text-secondary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
 
                         if root.active-tab == 1 && root.queue-count > 0 : Rectangle {
@@ -295,7 +348,7 @@ export component AppWindow inherits Window {
                         background: Theme.surface;
                         clip: true;
 
-                        // Tab 0: Home Square-Tile Grid (Chunk 8.1)
+                        // Tab 0: Home Square-Tile Grid
                         if root.active-tab == 0 && root.home-tracks.length == 0 : VerticalLayout {
                             alignment: center;
                             spacing: 8px;
@@ -353,7 +406,9 @@ export component AppWindow inherits Window {
                                 horizontal-alignment: center;
                             }
                             Text {
-                                text: "Your queue is empty — press '+' on any song to add it";
+                                text: root.autoplay
+                                    ? "Play any song to start an automatic Up Next radio"
+                                    : "Your queue is empty — press '+' on any song or enable Autoplay";
                                 color: Theme.text-secondary;
                                 font-size: 14px;
                                 horizontal-alignment: center;
@@ -436,7 +491,6 @@ export component AppWindow inherits Window {
                     padding-bottom: 12px;
                     spacing: 8px;
 
-                    // Interactive Seekbar Row (Chunk 8.3)
                     HorizontalLayout {
                         spacing: 10px;
 
@@ -475,7 +529,6 @@ export component AppWindow inherits Window {
                         spacing: 16px;
                         vertical-stretch: 1;
 
-                        // Left: Click cover or title to open Fullscreen Player
                         Rectangle {
                             horizontal-stretch: 1;
                             min-width: 180px;
@@ -486,6 +539,7 @@ export component AppWindow inherits Window {
                             mini-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => {
+                                    root.show-suggestions = false;
                                     root.show-fullscreen-player = true;
                                     root-focus.focus();
                                 }
@@ -598,6 +652,7 @@ export component AppWindow inherits Window {
                                 size: 34px;
                                 icon-size: 15px;
                                 clicked => {
+                                    root.show-suggestions = false;
                                     root.show-fullscreen-player = true;
                                     root-focus.focus();
                                 }
@@ -608,7 +663,79 @@ export component AppWindow inherits Window {
             }
         }
 
-        // 4. Fullscreen Player Overlay (Chunk 8.2)
+        // 4. Floating Search Suggestions Dropdown (Chunk 9)
+        if root.show-suggestions && root.search-suggestions.length > 0 && !root.show-fullscreen-player : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: transparent;
+
+            // Click outside to dismiss
+            TouchArea {
+                clicked => { root.show-suggestions = false; }
+            }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 52px;
+                width: 440px;
+                height: sugg-list.preferred-height;
+                border-radius: 14px;
+                background: Theme.surface-high;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #000000a0;
+
+                // Swallow clicks inside the dropdown card
+                TouchArea {}
+
+                sugg-list := VerticalLayout {
+                    padding: 6px;
+                    spacing: 2px;
+
+                    for suggestion in root.search-suggestions : Rectangle {
+                        height: 36px;
+                        border-radius: 8px;
+                        background: sugg-ta.has-hover ? Theme.surface-hover : transparent;
+                        animate background { duration: 120ms; }
+
+                        sugg-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                search-input.text = suggestion;
+                                root.show-suggestions = false;
+                                root.active-tab = 2;
+                                root.search(suggestion);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "⌕";
+                                color: Theme.text-muted;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: suggestion;
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Fullscreen Player Overlay
         if root.show-fullscreen-player : fs-overlay := Rectangle {
             width: 100%;
             height: 100%;
@@ -618,7 +745,6 @@ export component AppWindow inherits Window {
             property <length> art-size: max(220px, min(420px, min(self.height - 150px, self.width * 0.40)));
             property <length> info-width: max(320px, min(440px, self.width * 0.38));
 
-            // Blurred album-art atmospheric backdrop
             if root.has-now-playing-cover : Image {
                 source: root.now-playing-blurred-cover;
                 width: 100%;
@@ -634,7 +760,6 @@ export component AppWindow inherits Window {
                     : #00000000;
             }
 
-            // Swallow clicks so nothing bleeds through to the main window
             TouchArea {}
 
             VerticalLayout {
@@ -643,7 +768,6 @@ export component AppWindow inherits Window {
                 padding: 24px;
                 spacing: 0px;
 
-                // Top bar: Back button
                 HorizontalLayout {
                     height: 44px;
                     alignment: space-between;
@@ -677,13 +801,11 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // Centered two-column player content
                 HorizontalLayout {
                     vertical-stretch: 1;
                     alignment: center;
                     spacing: 56px;
 
-                    // Left: Large rounded square album art
                     VerticalLayout {
                         alignment: center;
                         min-width: fs-overlay.art-size;
@@ -723,7 +845,6 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // Right: Title, Artist, Progress, Transport Controls, Volume
                     VerticalLayout {
                         min-width: fs-overlay.info-width;
                         preferred-width: fs-overlay.info-width;
@@ -731,7 +852,6 @@ export component AppWindow inherits Window {
                         alignment: center;
                         spacing: 22px;
 
-                        // Title & Artist
                         VerticalLayout {
                             spacing: 6px;
 
@@ -751,7 +871,6 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Progress Bar + Timestamps (Chunk 8.3)
                         VerticalLayout {
                             spacing: 6px;
 
@@ -784,7 +903,6 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Prev | Wide White Pill Play/Pause | Next
                         HorizontalLayout {
                             alignment: center;
                             spacing: 14px;
@@ -865,7 +983,6 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Compact Volume + Up Next jump
                         HorizontalLayout {
                             alignment: space-between;
                             spacing: 14px;
