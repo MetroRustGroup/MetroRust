@@ -19,6 +19,7 @@ pub enum PlaybackStatus {
 
 #[derive(Debug, Clone)]
 pub enum Command {
+    LoadHome { force_refresh: bool },
     Search(String),
     PlayQuery(String),
     EnqueueQuery(String),
@@ -39,6 +40,7 @@ pub enum Command {
 
 #[derive(Debug, Clone)]
 pub enum Event {
+    HomeLoaded(Vec<Track>),
     SearchResults {
         query: String,
         tracks: Vec<Track>,

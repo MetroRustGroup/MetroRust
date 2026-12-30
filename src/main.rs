@@ -48,14 +48,12 @@ fn cached_cover(cache: &CoverCache, url: Option<&str>) -> Option<DecodedRgba> {
     guard.get(url).cloned()
 }
 
-/// Extracts a readable Material 3 dark accent palette from decoded RGBA album artwork.
 fn extract_palette((_, _, pixels): &DecodedRgba) -> DynamicPalette {
     let mut r_sum = 0.0f64;
     let mut g_sum = 0.0f64;
     let mut b_sum = 0.0f64;
     let mut weight_sum = 0.0f64;
 
-    // Sample every 4th pixel for <1ms extraction
     for chunk in pixels.chunks_exact(4).step_by(4) {
         let (r, g, b, a) = (
             chunk[0] as f64 / 255.0,
@@ -71,7 +69,6 @@ fn extract_palette((_, _, pixels): &DecodedRgba) -> DynamicPalette {
         let min = r.min(g).min(b);
         let sat = if max > 0.001 { (max - min) / max } else { 0.0 };
 
-        // Prefer vibrant mid-tones over near-black or near-white backgrounds
         if sat > 0.22 && max > 0.18 && min < 0.88 {
             let weight = sat * sat;
             r_sum += r * weight;
@@ -87,7 +84,6 @@ fn extract_palette((_, _, pixels): &DecodedRgba) -> DynamicPalette {
 
     let (mut r, mut g, mut b) = (r_sum / weight_sum, g_sum / weight_sum, b_sum / weight_sum);
 
-    // Lift into a pastel/vibrant Material 3 Dark accent tone for crisp contrast on dark surfaces
     let lum = 0.299 * r + 0.587 * g + 0.114 * b;
     if lum < 0.62 {
         let boost = (0.62 - lum) / (1.0 - lum).max(0.01);
@@ -157,6 +153,20 @@ fn to_ui_items(tracks: &[Track], cache: &CoverCache) -> Vec<TrackItem> {
         .collect()
 }
 
+fn patch_model_cover(model_rc: ModelRc<TrackItem>, video_id: &str, img: &Image) {
+    if let Some(model) = model_rc.as_any().downcast_ref::<VecModel<TrackItem>>() {
+        for i in 0..model.row_count() {
+            if let Some(mut item) = model.row_data(i) {
+                if item.video_id.as_str() == video_id && !item.has_cover {
+                    item.cover = img.clone();
+                    item.has_cover = true;
+                    model.set_row_data(i, item);
+                }
+            }
+        }
+    }
+}
+
 fn spawn_cover_fetch(
     rt: &tokio::runtime::Handle,
     ui_weak: slint::Weak<AppWindow>,
@@ -208,37 +218,9 @@ fn spawn_cover_fetch(
                 apply_palette(&ui, palette);
             }
 
-            if let Some(model) = ui
-                .get_search_results()
-                .as_any()
-                .downcast_ref::<VecModel<TrackItem>>()
-            {
-                for i in 0..model.row_count() {
-                    if let Some(mut item) = model.row_data(i) {
-                        if item.video_id.as_str() == video_id && !item.has_cover {
-                            item.cover = img.clone();
-                            item.has_cover = true;
-                            model.set_row_data(i, item);
-                        }
-                    }
-                }
-            }
-
-            if let Some(model) = ui
-                .get_queue_items()
-                .as_any()
-                .downcast_ref::<VecModel<TrackItem>>()
-            {
-                for i in 0..model.row_count() {
-                    if let Some(mut item) = model.row_data(i) {
-                        if item.video_id.as_str() == video_id && !item.has_cover {
-                            item.cover = img.clone();
-                            item.has_cover = true;
-                            model.set_row_data(i, item);
-                        }
-                    }
-                }
-            }
+            patch_model_cover(ui.get_home_tracks(), &video_id, &img);
+            patch_model_cover(ui.get_search_results(), &video_id, &img);
+            patch_model_cover(ui.get_queue_items(), &video_id, &img);
         });
     });
 }
@@ -251,6 +233,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     mpris::start(handle.cmd_tx.clone(), handle.subscribe());
 
     let ui = AppWindow::new()?;
+    let home_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let search_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let queue_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let cover_cache: CoverCache = Arc::new(Mutex::new(HashMap::new()));
@@ -259,9 +242,42 @@ fn main() -> Result<(), Box<dyn Error>> {
     let ui_weak = ui.as_weak();
     ui.on_search(move |query| {
         if let Some(ui) = ui_weak.upgrade() {
+            ui.set_search_query(query.clone());
             ui.set_status_text(format!("Searching '{query}'...").into());
         }
         let _ = tx.send(Command::Search(query.to_string()));
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let ui_weak = ui.as_weak();
+    ui.on_refresh_home(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_is_loading_home(true);
+            ui.set_status_text("Refreshing suggestions...".into());
+        }
+        let _ = tx.send(Command::LoadHome {
+            force_refresh: true,
+        });
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let home_ref = Arc::clone(&home_tracks);
+    ui.on_play_home(move |idx| {
+        if let Ok(guard) = home_ref.lock() {
+            if let Some(track) = guard.get(idx as usize).cloned() {
+                let _ = tx.send(Command::PlayTrack(track));
+            }
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let home_ref = Arc::clone(&home_tracks);
+    ui.on_queue_home(move |idx| {
+        if let Ok(guard) = home_ref.lock() {
+            if let Some(track) = guard.get(idx as usize).cloned() {
+                let _ = tx.send(Command::EnqueueTrack(track));
+            }
+        }
     });
 
     let tx = handle.cmd_tx.clone();
@@ -327,18 +343,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let ui_weak = ui.as_weak();
+    let home_bg = Arc::clone(&home_tracks);
     let results_bg = Arc::clone(&search_tracks);
     let queue_bg = Arc::clone(&queue_tracks);
     let cache_bg = Arc::clone(&cover_cache);
     let rt_handle = rt.handle().clone();
     let mut evt_rx = handle.subscribe();
 
+    // Load Home suggestions automatically once subscribed
+    handle.send(Command::LoadHome {
+        force_refresh: false,
+    });
+
     rt.spawn(async move {
         loop {
             match evt_rx.recv().await {
                 Ok(evt) => {
                     match &evt {
-                        Event::SearchResults { tracks, .. } | Event::QueueChanged(tracks) => {
+                        Event::HomeLoaded(tracks)
+                        | Event::SearchResults { tracks, .. }
+                        | Event::QueueChanged(tracks) => {
                             for t in tracks {
                                 if let Some(url) = &t.thumbnail_url {
                                     spawn_cover_fetch(
@@ -366,17 +390,31 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
 
                     let ui_weak = ui_weak.clone();
+                    let home_bg = Arc::clone(&home_bg);
                     let results_bg = Arc::clone(&results_bg);
                     let queue_bg = Arc::clone(&queue_bg);
                     let cache_ui = Arc::clone(&cache_bg);
 
                     let _ = ui_weak.upgrade_in_event_loop(move |ui| match evt {
+                        Event::HomeLoaded(tracks) => {
+                            let count = tracks.len();
+                            let ui_items = to_ui_items(&tracks, &cache_ui);
+                            if let Ok(mut guard) = home_bg.lock() {
+                                *guard = tracks;
+                            }
+                            ui.set_home_tracks(ModelRc::new(VecModel::from(ui_items)));
+                            ui.set_is_loading_home(false);
+                            if ui.get_current_video_id().is_empty() {
+                                ui.set_status_text(format!("{count} suggestions ready").into());
+                            }
+                        }
                         Event::SearchResults { query, tracks } => {
                             let count = tracks.len();
                             let ui_items = to_ui_items(&tracks, &cache_ui);
                             if let Ok(mut guard) = results_bg.lock() {
                                 *guard = tracks;
                             }
+                            ui.set_search_query(query.clone().into());
                             ui.set_search_results(ModelRc::new(VecModel::from(ui_items)));
                             ui.set_status_text(format!("{count} songs for '{query}'").into());
                         }
@@ -465,6 +503,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             ui.set_queue_count(count);
                         }
                         Event::Error(err) => {
+                            ui.set_is_loading_home(false);
                             ui.set_status_text(format!("Error: {err}").into());
                         }
                     });

@@ -1,7 +1,7 @@
 use crate::models::Track;
-use innertube_rs::models::music::{MusicSearchFilter, MusicTrackItem};
+use innertube_rs::models::music::{MusicHomeItem, MusicSearchFilter, MusicTrackItem};
 use innertube_rs::{FormatFilter, FormatType, Innertube, QualityPreference};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use stream_download::http::reqwest::Client as ReqwestClient;
@@ -89,12 +89,80 @@ impl Client for RangeClient {
 
 pub struct YouTubeSource {
     yt: Innertube,
+    home_cache: RwLock<Option<Vec<Track>>>,
     search_cache: RwLock<HashMap<String, Vec<Track>>>,
     url_cache: RwLock<HashMap<String, CachedUrl>>,
     meta_cache: RwLock<HashMap<String, Track>>,
 }
 
 impl YouTubeSource {
+    pub async fn get_home_suggestions(
+        &self,
+        force_refresh: bool,
+        limit: usize,
+    ) -> Result<Vec<Track>, String> {
+        if !force_refresh {
+            if let Some(cached) = self.home_cache.read().await.as_ref() {
+                eprintln!("[perf] ytm home: 0ms (cache hit)");
+                return Ok(cached.iter().take(limit).cloned().collect());
+            }
+        }
+
+        let t = Instant::now();
+        let mut seen = HashSet::new();
+        let mut tracks = Vec::new();
+
+        // 1. Pull suggested songs from YouTube Music Home feed
+        match self.yt.music().get_home().await {
+            Ok(feed) => {
+                for shelf in feed.shelves {
+                    for item in shelf.tracks {
+                        push_unique_track(&mut tracks, &mut seen, item);
+                    }
+                    for item in shelf.items {
+                        if let MusicHomeItem::Track(track) = item {
+                            push_unique_track(&mut tracks, &mut seen, track);
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("[warn] ytm get_home failed, falling back to explore: {e}");
+            }
+        }
+
+        // 2. Top up from Explore top songs when unauthenticated Home has few track items
+        if tracks.len() < limit {
+            match self.yt.music().get_explore().await {
+                Ok(explore) => {
+                    for item in explore.top_songs {
+                        push_unique_track(&mut tracks, &mut seen, item);
+                    }
+                    if tracks.len() < limit {
+                        for item in explore.top_videos {
+                            push_unique_track(&mut tracks, &mut seen, item);
+                        }
+                    }
+                }
+                Err(e) if tracks.is_empty() => {
+                    return Err(format!("YouTube Music home suggestions failed: {e}"));
+                }
+                Err(e) => {
+                    eprintln!("[warn] ytm get_explore fallback failed: {e}");
+                }
+            }
+        }
+
+        tracks.truncate(limit);
+        eprintln!(
+            "[perf] ytm home suggestions ({} tracks): {}ms",
+            tracks.len(),
+            t.elapsed().as_millis()
+        );
+
+        *self.home_cache.write().await = Some(tracks.clone());
+        Ok(tracks)
+    }
     pub async fn new() -> Result<Self, String> {
         let t = Instant::now();
         let yt = Innertube::new()
@@ -104,6 +172,7 @@ impl YouTubeSource {
 
         Ok(Self {
             yt,
+            home_cache: RwLock::new(None),
             search_cache: RwLock::new(HashMap::new()),
             url_cache: RwLock::new(HashMap::new()),
             meta_cache: RwLock::new(HashMap::new()),
@@ -308,6 +377,12 @@ fn track_from_music_item(item: MusicTrackItem) -> Track {
         artist,
         duration,
         thumbnail_url,
+    }
+}
+
+fn push_unique_track(tracks: &mut Vec<Track>, seen: &mut HashSet<String>, item: MusicTrackItem) {
+    if !item.video_id.is_empty() && seen.insert(item.video_id.clone()) {
+        tracks.push(track_from_music_item(item));
     }
 }
 

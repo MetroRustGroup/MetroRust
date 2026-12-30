@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
 
 const MAX_HISTORY: usize = 50;
+const DEFAULT_HOME_LIMIT: usize = 20;
 const DEFAULT_SEARCH_LIMIT: usize = 10;
 const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
 
@@ -39,6 +40,8 @@ enum InternalEvent {
         title: String,
         error: String,
     },
+    HomeDone(Vec<Track>),
+    HomeFailed(String),
 }
 
 pub struct EngineHandle {
@@ -288,6 +291,28 @@ fn spawn_search(
     });
 }
 
+fn spawn_home_load(
+    source: &Arc<YouTubeSource>,
+    internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    force_refresh: bool,
+) {
+    let source = Arc::clone(source);
+    let internal_tx = internal_tx.clone();
+    tokio::spawn(async move {
+        match source
+            .get_home_suggestions(force_refresh, DEFAULT_HOME_LIMIT)
+            .await
+        {
+            Ok(tracks) => {
+                let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+            }
+            Err(error) => {
+                let _ = internal_tx.send(InternalEvent::HomeFailed(error));
+            }
+        }
+    });
+}
+
 async fn engine_loop(
     audio: AudioOutput,
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
@@ -327,6 +352,15 @@ async fn engine_loop(
 
             Some(internal) = internal_rx.recv() => {
                 match internal {
+
+                    InternalEvent::HomeDone(tracks) => {
+                        state.emit(Event::HomeLoaded(tracks));
+                    }
+                    InternalEvent::HomeFailed(error) => {
+                        eprintln!("[error] Home load failed: {error}");
+                        state.emit(Event::Error(format!("Home load failed: {error}")));
+                    }
+
                     InternalEvent::SearchDone { query, tracks, action } => match action {
                         SearchAction::Display => {
                             state.emit(Event::SearchResults { query, tracks });
@@ -384,6 +418,9 @@ async fn engine_loop(
 
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
+                    Command::LoadHome { force_refresh } => {
+                        spawn_home_load(&source, &internal_tx, force_refresh);
+                    }
                     Command::Search(query) => {
                         spawn_search(&source, &internal_tx, query, SearchAction::Display);
                     }

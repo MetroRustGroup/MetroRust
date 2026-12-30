@@ -1,7 +1,7 @@
 import { ScrollView, Slider } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TrackItem } from "types.slint";
-import { NavItem, IconButton, TrackRow } from "components.slint";
+import { RailItem, IconButton, TrackRow } from "components.slint";
 
 export { Theme, TrackItem }
 
@@ -9,21 +9,24 @@ export component AppWindow inherits Window {
     title: "MetroRust";
     min-width: 760px;
     min-height: 540px;
-    preferred-width: 960px;
-    preferred-height: 660px;
+    preferred-width: 980px;
+    preferred-height: 680px;
     background: Theme.bg;
 
+    in-out property <[TrackItem]> home-tracks: [];
     in-out property <[TrackItem]> search-results: [];
     in-out property <[TrackItem]> queue-items: [];
-    in-out property <int> active-tab: 0; // 0 = Search, 1 = Up Next
+    in-out property <int> active-tab: 0; // 0 = Home, 1 = Up Next, 2 = Search
+    in-out property <bool> is-loading-home: true;
+    in-out property <string> search-query: "";
     in-out property <string> current-video-id: "";
 
     in-out property <string> now-playing: "Nothing playing";
     in-out property <string> artist-text: "";
-    in-out property <string> status-text: "Search YouTube Music to start";
+    in-out property <string> status-text: "Loading suggestions...";
     in-out property <string> elapsed-text: "0:00";
     in-out property <string> total-text: "0:00";
-    in-out property <float> progress: 0.0; // 0.0 .. 1.0
+    in-out property <float> progress: 0.0;
     in-out property <image> now-playing-cover;
     in-out property <bool> has-now-playing-cover: false;
     in-out property <int> queue-count: 0;
@@ -31,6 +34,9 @@ export component AppWindow inherits Window {
     in-out property <float> volume: 100;
 
     callback search(string);
+    callback refresh-home();
+    callback play-home(int);
+    callback queue-home(int);
     callback play-result(int);
     callback queue-result(int);
     callback play-queue-item(int);
@@ -41,477 +47,520 @@ export component AppWindow inherits Window {
     callback next-track();
     callback volume-changed(float);
 
-    VerticalLayout {
-        spacing: 0px;
-        padding: 0px;
+    FocusScope {
+        key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
+                search-input.focus();
+                return accept;
+            }
+            return reject;
+        }
 
-        // Main Workspace: Sidebar + Content
-        HorizontalLayout {
-            vertical-stretch: 1;
+        VerticalLayout {
             spacing: 0px;
+            padding: 0px;
 
-            // 1. Left Navigation Rail
+            // 1. Top Header Bar (Metrolist-style navigation + centered search)
             Rectangle {
-                width: 220px;
+                height: 56px;
                 background: Theme.surface;
 
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 8px;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 18px;
+                    spacing: 12px;
 
-                    // App Branding
+                    // Left: Back & Refresh
                     HorizontalLayout {
-                        padding-left: 10px;
-                        padding-bottom: 14px;
-                        spacing: 10px;
+                        horizontal-stretch: 1;
+                        alignment: start;
+                        spacing: 6px;
 
-                        Rectangle {
-                            width: 28px;
-                            height: 28px;
-                            border-radius: 14px;
-                            background: Theme.accent;
-                            animate background { duration: 300ms; }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: "←";
+                            size: 34px;
+                            icon-size: 16px;
+                            clicked => { root.active-tab = 0; }
+                        }
 
-                            Text {
-                                text: "♪";
-                                color: Theme.on-accent;
-                                font-size: 15px;
-                                font-weight: 700;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: "↻";
+                            size: 34px;
+                            icon-size: 16px;
+                            clicked => {
+                                root.active-tab = 0;
+                                root.refresh-home();
                             }
                         }
-
-                        Text {
-                            text: "MetroRust";
-                            color: Theme.text-primary;
-                            font-size: 18px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
                     }
 
-                    NavItem {
-                        icon: "⌕";
-                        label: "Search";
-                        active: root.active-tab == 0;
-                        clicked => { root.active-tab = 0; }
-                    }
-
-                    NavItem {
-                        icon: "☰";
-                        label: "Up Next";
-                        badge: root.queue-count;
-                        active: root.active-tab == 1;
-                        clicked => { root.active-tab = 1; }
-                    }
-
-                    Rectangle { vertical-stretch: 1; }
-
-                    // Subtle status readout at sidebar bottom
+                    // Center: Pill Search Bar
                     Rectangle {
-                        border-radius: 10px;
+                        width: 440px;
+                        height: 38px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 19px;
                         background: Theme.surface-high;
+                        border-width: search-input.has-focus ? 1.5px : 1px;
+                        border-color: search-input.has-focus ? Theme.accent : Theme.border;
+                        animate border-color { duration: 180ms; }
 
                         HorizontalLayout {
-                            padding: 10px;
+                            padding-left: 14px;
+                            padding-right: 10px;
+                            spacing: 8px;
+
                             Text {
-                                text: root.status-text;
+                                text: "⌕";
                                 color: Theme.text-secondary;
-                                font-size: 12px;
-                                overflow: elide;
+                                font-size: 16px;
+                                vertical-alignment: center;
                             }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                clip: true;
+
+                                if search-input.text == "" : Text {
+                                    text: "Search music...";
+                                    color: Theme.text-muted;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    x: 0px;
+                                }
+
+                                search-input := TextInput {
+                                    width: 100%;
+                                    height: 100%;
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    single-line: true;
+                                    vertical-alignment: center;
+                                    accepted => {
+                                        if self.text != "" {
+                                            root.active-tab = 2;
+                                            root.search(self.text);
+                                        }
+                                    }
+                                }
+                            }
+
+                            if search-input.text == "" : Text {
+                                text: "Ctrl+K";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+
+                            if search-input.text != "" : IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: "✕";
+                                size: 26px;
+                                icon-size: 11px;
+                                clicked => { search-input.text = ""; }
+                            }
+                        }
+                    }
+
+                    // Right: Live status readout
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        alignment: end;
+
+                        Text {
+                            text: root.status-text;
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            overflow: elide;
                         }
                     }
                 }
             }
 
-            // Vertical divider
             Rectangle {
-                width: 1px;
+                height: 1px;
                 background: Theme.border;
             }
 
-            // 2. Main Content View
-            VerticalLayout {
-                horizontal-stretch: 1;
-                padding: 20px;
-                spacing: 16px;
+            // 2. Workspace: Slim Navigation Rail + Main Content
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
 
-                // Material 3 Pill Search Bar
                 Rectangle {
-                    height: 46px;
-                    border-radius: 23px;
-                    background: Theme.surface-high;
-                    border-width: search-input.has-focus ? 1.5px : 1px;
-                    border-color: search-input.has-focus ? Theme.accent : Theme.border;
-                    animate border-color { duration: 180ms; }
+                    width: 78px;
+                    background: Theme.surface;
 
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 6px;
+                        alignment: start;
+
+                        RailItem {
+                            icon: "⌂";
+                            label: "Home";
+                            active: root.active-tab == 0;
+                            clicked => { root.active-tab = 0; }
+                        }
+
+                        RailItem {
+                            icon: "☰";
+                            label: "Up Next";
+                            badge: root.queue-count;
+                            active: root.active-tab == 1;
+                            clicked => { root.active-tab = 1; }
+                        }
+
+                        if root.search-results.length > 0 || root.active-tab == 2 : RailItem {
+                            icon: "⌕";
+                            label: "Search";
+                            active: root.active-tab == 2;
+                            clicked => { root.active-tab = 2; }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 1px;
+                    background: Theme.border;
+                }
+
+                // Main Page Content
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: 20px;
+                    spacing: 14px;
+
+                    // Page Header
                     HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 8px;
-                        spacing: 10px;
-
+                        spacing: 12px;
                         Text {
-                            text: "⌕";
-                            color: Theme.text-secondary;
-                            font-size: 18px;
+                            text: root.active-tab == 0
+                                ? "Suggested for you"
+                                : (root.active-tab == 1
+                                    ? "Up Next"
+                                    : (root.search-query != "" ? "Results for \"" + root.search-query + "\"" : "Search"));
+                            color: Theme.text-primary;
+                            font-size: 20px;
+                            font-weight: 700;
                             vertical-alignment: center;
-                        }
-
-                        Rectangle {
                             horizontal-stretch: 1;
-                            clip: true;
-
-                            if search-input.text == "" : Text {
-                                text: "Search songs, artists on YouTube Music...";
-                                color: Theme.text-muted;
-                                font-size: 14px;
-                                vertical-alignment: center;
-                                x: 0px;
-                            }
-
-                            search-input := TextInput {
-                                width: 100%;
-                                height: 100%;
-                                color: Theme.text-primary;
-                                font-size: 14px;
-                                single-line: true;
-                                vertical-alignment: center;
-                                accepted => {
-                                    if self.text != "" {
-                                        root.active-tab = 0;
-                                        root.search(self.text);
-                                    }
-                                }
-                            }
+                            overflow: elide;
                         }
 
-                        if search-input.text != "" : IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: "✕";
-                            size: 30px;
-                            icon-size: 12px;
-                            clicked => { search-input.text = ""; }
-                        }
-
-                        Rectangle {
+                        if root.active-tab == 1 && root.queue-count > 0 : Rectangle {
                             height: 32px;
-                            y: (parent.height - self.height) / 2;
                             border-radius: 16px;
-                            background: search-btn-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
-                            animate background { duration: 180ms; }
+                            background: clear-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
 
-                            search-btn-ta := TouchArea {
+                            clear-ta := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => {
-                                    if search-input.text != "" {
-                                        root.active-tab = 0;
-                                        root.search(search-input.text);
-                                    }
-                                }
+                                clicked => { root.clear-queue(); }
                             }
 
                             HorizontalLayout {
                                 padding-left: 14px;
                                 padding-right: 14px;
                                 Text {
-                                    text: "Search";
-                                    color: Theme.on-accent;
-                                    font-size: 13px;
+                                    text: "Clear Queue";
+                                    color: Theme.text-secondary;
+                                    font-size: 12px;
                                     font-weight: 600;
                                     vertical-alignment: center;
                                 }
                             }
                         }
                     }
-                }
 
-                // View Header
-                HorizontalLayout {
-                    spacing: 12px;
-                    Text {
-                        text: root.active-tab == 0 ? "Songs" : "Up Next";
-                        color: Theme.text-primary;
-                        font-size: 20px;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                    }
-
-                    if root.active-tab == 1 && root.queue-count > 0 : Rectangle {
-                        height: 32px;
+                    // Track List Container
+                    Rectangle {
+                        vertical-stretch: 1;
                         border-radius: 16px;
-                        background: clear-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                        background: Theme.surface;
+                        clip: true;
 
-                        clear-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.clear-queue(); }
-                        }
-
-                        HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 14px;
+                        // Tab 0: Home Suggestions
+                        if root.active-tab == 0 && root.home-tracks.length == 0 : VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
                             Text {
-                                text: "Clear Queue";
+                                text: "♪";
+                                color: Theme.text-muted;
+                                font-size: 36px;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: root.is-loading-home
+                                    ? "Loading YouTube Music suggestions..."
+                                    : "No suggestions loaded — click ↻ above to retry";
                                 color: Theme.text-secondary;
-                                font-size: 12px;
-                                font-weight: 600;
-                                vertical-alignment: center;
+                                font-size: 14px;
+                                horizontal-alignment: center;
                             }
                         }
-                    }
-                }
 
-                // Track List Surface
-                Rectangle {
-                    vertical-stretch: 1;
-                    border-radius: 16px;
-                    background: Theme.surface;
-                    clip: true;
+                        if root.active-tab == 0 && root.home-tracks.length > 0 : ScrollView {
+                            width: 100%;
+                            height: 100%;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                alignment: start;
 
-                    // Tab 0: Search Results
-                    if root.active-tab == 0 && root.search-results.length == 0 : VerticalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        Text {
-                            text: "♪";
-                            color: Theme.text-muted;
-                            font-size: 36px;
-                            horizontal-alignment: center;
-                        }
-                        Text {
-                            text: "Search YouTube Music above to play songs";
-                            color: Theme.text-secondary;
-                            font-size: 14px;
-                            horizontal-alignment: center;
-                        }
-                    }
-
-                    if root.active-tab == 0 && root.search-results.length > 0 : ScrollView {
-                        width: 100%;
-                        height: 100%;
-                        VerticalLayout {
-                            padding: 8px;
-                            spacing: 4px;
-                            alignment: start;
-
-                            for item[idx] in root.search-results : TrackRow {
-                                item: item;
-                                is-active: item.video-id == root.current-video-id;
-                                action-icon: "+";
-                                row-clicked => { root.play-result(idx); }
-                                action-clicked => { root.queue-result(idx); }
+                                for item[idx] in root.home-tracks : TrackRow {
+                                    item: item;
+                                    is-active: item.video-id == root.current-video-id;
+                                    action-icon: "+";
+                                    row-clicked => { root.play-home(idx); }
+                                    action-clicked => { root.queue-home(idx); }
+                                }
                             }
                         }
-                    }
 
-                    // Tab 1: Up Next Queue
-                    if root.active-tab == 1 && root.queue-items.length == 0 : VerticalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        Text {
-                            text: "☰";
-                            color: Theme.text-muted;
-                            font-size: 32px;
-                            horizontal-alignment: center;
+                        // Tab 1: Up Next Queue
+                        if root.active-tab == 1 && root.queue-items.length == 0 : VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            Text {
+                                text: "☰";
+                                color: Theme.text-muted;
+                                font-size: 32px;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Your queue is empty — press '+' on any song to add it";
+                                color: Theme.text-secondary;
+                                font-size: 14px;
+                                horizontal-alignment: center;
+                            }
                         }
-                        Text {
-                            text: "Your queue is empty — press '+' on any song to add it";
-                            color: Theme.text-secondary;
-                            font-size: 14px;
-                            horizontal-alignment: center;
+
+                        if root.active-tab == 1 && root.queue-items.length > 0 : ScrollView {
+                            width: 100%;
+                            height: 100%;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                alignment: start;
+
+                                for item[idx] in root.queue-items : TrackRow {
+                                    item: item;
+                                    index: idx;
+                                    show-index: true;
+                                    action-icon: "✕";
+                                    row-clicked => { root.play-queue-item(idx); }
+                                    action-clicked => { root.remove-queue-item(idx); }
+                                }
+                            }
                         }
-                    }
 
-                    if root.active-tab == 1 && root.queue-items.length > 0 : ScrollView {
-                        width: 100%;
-                        height: 100%;
-                        VerticalLayout {
-                            padding: 8px;
-                            spacing: 4px;
-                            alignment: start;
+                        // Tab 2: Search Results
+                        if root.active-tab == 2 && root.search-results.length == 0 : VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            Text {
+                                text: "⌕";
+                                color: Theme.text-muted;
+                                font-size: 34px;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Type a song in the top bar and press Enter";
+                                color: Theme.text-secondary;
+                                font-size: 14px;
+                                horizontal-alignment: center;
+                            }
+                        }
 
-                            for item[idx] in root.queue-items : TrackRow {
-                                item: item;
-                                index: idx;
-                                show-index: true;
-                                action-icon: "✕";
-                                row-clicked => { root.play-queue-item(idx); }
-                                action-clicked => { root.remove-queue-item(idx); }
+                        if root.active-tab == 2 && root.search-results.length > 0 : ScrollView {
+                            width: 100%;
+                            height: 100%;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                alignment: start;
+
+                                for item[idx] in root.search-results : TrackRow {
+                                    item: item;
+                                    is-active: item.video-id == root.current-video-id;
+                                    action-icon: "+";
+                                    row-clicked => { root.play-result(idx); }
+                                    action-clicked => { root.queue-result(idx); }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Top divider above player bar
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
 
-        // 3. Docked Material 3 Bottom Player Bar (dynamically tinted)
-        Rectangle {
-            height: 98px;
-            background: Theme.player-bg;
-            animate background { duration: 350ms; easing: ease-out; }
+            // 3. Docked Bottom Player Bar (unchanged theme)
+            Rectangle {
+                height: 98px;
+                background: Theme.player-bg;
+                animate background { duration: 350ms; easing: ease-out; }
 
-            VerticalLayout {
-                padding-left: 20px;
-                padding-right: 20px;
-                padding-top: 10px;
-                padding-bottom: 12px;
-                spacing: 8px;
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 10px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
 
-                // Live Progress Bar Row
-                HorizontalLayout {
-                    spacing: 10px;
-
-                    Text {
-                        text: root.elapsed-text;
-                        color: Theme.text-muted;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                        width: 34px;
-                        horizontal-alignment: right;
-                    }
-
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 4px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 2px;
-                        background: Theme.surface-hover;
-                        clip: true;
-
-                        Rectangle {
-                            x: 0px;
-                            height: 100%;
-                            width: parent.width * root.progress;
-                            border-radius: 2px;
-                            background: Theme.accent;
-                            animate width { duration: 200ms; easing: linear; }
-                            animate background { duration: 300ms; }
-                        }
-                    }
-
-                    Text {
-                        text: root.total-text;
-                        color: Theme.text-muted;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                        width: 34px;
-                    }
-                }
-
-                // Controls Row: Track Info | Transport Controls | Volume
-                HorizontalLayout {
-                    spacing: 16px;
-                    vertical-stretch: 1;
-
-                    // Left: Now Playing Track
-                    HorizontalLayout {
-                        horizontal-stretch: 1;
-                        min-width: 180px;
-                        spacing: 12px;
-
-                        Rectangle {
-                            width: 50px;
-                            height: 50px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 10px;
-                            background: Theme.surface-high;
-                            clip: true;
-
-                            if root.has-now-playing-cover : Image {
-                                source: root.now-playing-cover;
-                                width: 100%;
-                                height: 100%;
-                                image-fit: cover;
-                            }
-                            if !root.has-now-playing-cover : Text {
-                                text: "♪";
-                                color: Theme.text-muted;
-                                font-size: 20px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 2px;
-
-                            Text {
-                                text: root.now-playing;
-                                color: Theme.text-primary;
-                                font-size: 14px;
-                                font-weight: 600;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: root.artist-text != "" ? root.artist-text : root.status-text;
-                                color: Theme.text-secondary;
-                                font-size: 12px;
-                                overflow: elide;
-                            }
-                        }
-                    }
-
-                    // Center: Prev / Play-Pause FAB / Next
                     HorizontalLayout {
                         spacing: 10px;
-                        alignment: center;
 
-                        IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: "⏮";
-                            size: 38px;
-                            icon-size: 16px;
-                            clicked => { root.prev-track(); }
+                        Text {
+                            text: root.elapsed-text;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            width: 34px;
+                            horizontal-alignment: right;
                         }
 
-                        IconButton {
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 4px;
                             y: (parent.height - self.height) / 2;
-                            icon: root.is-paused ? "▶" : "⏸";
-                            filled: true;
-                            size: 46px;
-                            icon-size: 18px;
-                            clicked => { root.toggle-pause(); }
+                            border-radius: 2px;
+                            background: Theme.surface-hover;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px;
+                                height: 100%;
+                                width: parent.width * root.progress;
+                                border-radius: 2px;
+                                background: Theme.accent;
+                                animate width { duration: 200ms; easing: linear; }
+                                animate background { duration: 300ms; }
+                            }
                         }
 
-                        IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: "⏭";
-                            size: 38px;
-                            icon-size: 16px;
-                            clicked => { root.next-track(); }
+                        Text {
+                            text: root.total-text;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            width: 34px;
                         }
                     }
 
-                    // Right: Volume Control
                     HorizontalLayout {
-                        horizontal-stretch: 1;
-                        min-width: 160px;
-                        alignment: end;
-                        spacing: 8px;
+                        spacing: 16px;
+                        vertical-stretch: 1;
 
-                        Text {
-                            text: root.volume < 1 ? "🔇" : "🔊";
-                            color: Theme.text-secondary;
-                            font-size: 14px;
-                            vertical-alignment: center;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 180px;
+                            spacing: 12px;
+
+                            Rectangle {
+                                width: 50px;
+                                height: 50px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 10px;
+                                background: Theme.surface-high;
+                                clip: true;
+
+                                if root.has-now-playing-cover : Image {
+                                    source: root.now-playing-cover;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: cover;
+                                }
+                                if !root.has-now-playing-cover : Text {
+                                    text: "♪";
+                                    color: Theme.text-muted;
+                                    font-size: 20px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+
+                                Text {
+                                    text: root.now-playing;
+                                    color: Theme.text-primary;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.artist-text != "" ? root.artist-text : root.status-text;
+                                    color: Theme.text-secondary;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                }
+                            }
                         }
 
-                        Slider {
-                            width: 120px;
-                            minimum: 0;
-                            maximum: 100;
-                            value <=> root.volume;
-                            changed(val) => { root.volume-changed(val); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: center;
+
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: "⏮";
+                                size: 38px;
+                                icon-size: 16px;
+                                clicked => { root.prev-track(); }
+                            }
+
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: root.is-paused ? "▶" : "⏸";
+                                filled: true;
+                                size: 46px;
+                                icon-size: 18px;
+                                clicked => { root.toggle-pause(); }
+                            }
+
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: "⏭";
+                                size: 38px;
+                                icon-size: 16px;
+                                clicked => { root.next-track(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 160px;
+                            alignment: end;
+                            spacing: 8px;
+
+                            Text {
+                                text: root.volume < 1 ? "🔇" : "🔊";
+                                color: Theme.text-secondary;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                            }
+
+                            Slider {
+                                width: 120px;
+                                minimum: 0;
+                                maximum: 100;
+                                value <=> root.volume;
+                                changed(val) => { root.volume-changed(val); }
+                            }
                         }
                     }
                 }
