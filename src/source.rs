@@ -1,5 +1,6 @@
 use crate::models::Track;
-use innertube_rs::{FormatFilter, FormatType, Innertube, QualityPreference, SearchResultItem};
+use innertube_rs::models::music::{MusicSearchFilter, MusicTrackItem};
+use innertube_rs::{FormatFilter, FormatType, Innertube, QualityPreference};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -10,15 +11,37 @@ use stream_download::storage::temp::TempStorageProvider;
 use stream_download::{Settings, StreamDownload};
 use tokio::sync::RwLock;
 
-const PREFETCH_BYTES: u64 = 32 * 1024; // 32 KB (~2s of 128kbps AAC) for fast start
-const URL_EXPIRY_MARGIN_SECS: u64 = 300; // Refresh cached URLs 5 min before expiry
+const PREFETCH_BYTES: u64 = 32 * 1024;
+const URL_EXPIRY_MARGIN_SECS: u64 = 300;
 const FALLBACK_URL_TTL_SECS: u64 = 1800;
 const MAX_CACHE_ENTRIES: usize = 128;
 
 static SHARED_HTTP: OnceLock<ReqwestClient> = OnceLock::new();
 
+fn shared_http() -> ReqwestClient {
+    SHARED_HTTP
+        .get_or_init(|| {
+            ReqwestClient::builder()
+                .pool_max_idle_per_host(6)
+                .tcp_nodelay(true)
+                .build()
+                .unwrap_or_else(|_| ReqwestClient::create())
+        })
+        .clone()
+}
+
+/// Fetches raw bytes (used by the GUI to download album art over the shared HTTP pool).
+pub async fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    let resp = shared_http().get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.bytes().await.ok().map(|b| b.to_vec())
+}
+
 pub struct AudioStream {
     pub reader: StreamDownload<TempStorageProvider>,
+    #[allow(dead_code)]
     pub byte_len: Option<u64>,
     pub hint: &'static str,
 }
@@ -39,16 +62,7 @@ impl Client for RangeClient {
     type Error = <ReqwestClient as Client>::Error;
 
     fn create() -> Self {
-        let client = SHARED_HTTP
-            .get_or_init(|| {
-                ReqwestClient::builder()
-                    .pool_max_idle_per_host(4)
-                    .tcp_nodelay(true)
-                    .build()
-                    .unwrap_or_else(|_| ReqwestClient::create())
-            })
-            .clone();
-        Self(client)
+        Self(shared_http())
     }
 
     async fn get(&self, url: &Self::Url) -> Result<Self::Response, Self::Error> {
@@ -99,33 +113,32 @@ impl YouTubeSource {
     pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<Track>, String> {
         let key = query.trim().to_lowercase();
         if let Some(cached) = self.search_cache.read().await.get(&key) {
-            eprintln!("[perf] search '{query}': 0ms (cache hit)");
+            eprintln!("[perf] ytm search '{query}': 0ms (cache hit)");
             return Ok(cached.iter().take(limit).cloned().collect());
         }
 
         let t = Instant::now();
         let results = self
             .yt
-            .search(query, None)
+            .music()
+            .search(query, Some(MusicSearchFilter::Songs))
             .await
-            .map_err(|e| format!("Search failed: {e}"))?;
+            .map_err(|e| format!("YouTube Music search failed: {e}"))?;
 
-        let tracks: Vec<Track> = results
-            .items
+        let items = if !results.songs.is_empty() {
+            results.songs
+        } else {
+            results.videos
+        };
+
+        let tracks: Vec<Track> = items
             .into_iter()
-            .filter_map(|item| match item {
-                SearchResultItem::Video(v) => Some(Track {
-                    video_id: v.video_id,
-                    title: v.title,
-                    artist: String::new(),
-                    duration: None,
-                }),
-                _ => None,
-            })
+            .filter(|item| !item.video_id.is_empty())
+            .map(track_from_music_item)
             .take(limit)
             .collect();
 
-        eprintln!("[perf] search '{query}': {}ms", t.elapsed().as_millis());
+        eprintln!("[perf] ytm search '{query}': {}ms", t.elapsed().as_millis());
 
         let mut cache = self.search_cache.write().await;
         if cache.len() >= MAX_CACHE_ENTRIES {
@@ -136,7 +149,7 @@ impl YouTubeSource {
         Ok(tracks)
     }
 
-    /// Fetches and caches artist + duration without blocking audio playback.
+    /// Fallback metadata fetch if a track is missing artist or duration.
     pub async fn enrich_track(&self, track: &Track) -> Track {
         if let Some(cached) = self.meta_cache.read().await.get(&track.video_id) {
             return cached.clone();
@@ -146,17 +159,21 @@ impl YouTubeSource {
         if let Ok(info) = self.yt.get_video_info(&track.video_id).await {
             if let Some(details) = info.video_details {
                 let title = details.title.to_string();
-                if !title.is_empty() {
+                if !title.is_empty() && enriched.title.is_empty() {
                     enriched.title = title;
                 }
-                enriched.artist = details.author.to_string();
-                enriched.duration = details
-                    .length_seconds
-                    .to_string()
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|&secs| secs > 0)
-                    .map(Duration::from_secs);
+                if enriched.artist.is_empty() {
+                    enriched.artist = details.author.to_string();
+                }
+                if enriched.duration.is_none() {
+                    enriched.duration = details
+                        .length_seconds
+                        .to_string()
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|&secs| secs > 0)
+                        .map(Duration::from_secs);
+                }
             }
         }
 
@@ -169,12 +186,8 @@ impl YouTubeSource {
         enriched
     }
 
-    /// Pre-resolves the stream URL and metadata for an upcoming track in the background.
     pub async fn prewarm(&self, track: &Track) {
-        let (_, _) = tokio::join!(
-            self.resolve_stream_url(&track.video_id),
-            self.enrich_track(track),
-        );
+        let _ = self.resolve_stream_url(&track.video_id).await;
     }
 
     pub async fn open_audio_stream(&self, video_id: &str) -> Result<AudioStream, String> {
@@ -183,7 +196,6 @@ impl YouTubeSource {
         match self.connect_stream(&stream_url).await {
             Ok(stream) => Ok(stream),
             Err(first_err) if from_cache => {
-                // Cached URL may have been invalidated (e.g., network/IP change); retry once.
                 self.url_cache.write().await.remove(video_id);
                 let (fresh_url, _) = self.resolve_stream_url(video_id).await?;
                 self.connect_stream(&fresh_url)
@@ -216,10 +228,7 @@ impl YouTubeSource {
             .await
             .map_err(|e| format!("Stream URL error: {e}"))?;
 
-        eprintln!(
-            "[perf] resolve [{video_id}]: {}ms",
-            t.elapsed().as_millis()
-        );
+        eprintln!("[perf] resolve [{video_id}]: {}ms", t.elapsed().as_millis());
 
         let expires_at_secs = parse_query_u64(&stream_url, "expire=")
             .map(|exp| exp.saturating_sub(URL_EXPIRY_MARGIN_SECS))
@@ -274,6 +283,54 @@ impl YouTubeSource {
             byte_len,
             hint: "mp4",
         })
+    }
+}
+
+fn track_from_music_item(item: MusicTrackItem) -> Track {
+    let artist = item
+        .artists
+        .into_iter()
+        .map(|a| a.name)
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let duration = item
+        .duration_ms
+        .filter(|&ms| ms > 0)
+        .map(Duration::from_millis)
+        .or_else(|| item.duration.as_deref().and_then(parse_duration_str));
+
+    let thumbnail_url = item.thumbnail.map(|url| upscale_thumbnail(&url));
+
+    Track {
+        video_id: item.video_id,
+        title: item.title,
+        artist,
+        duration,
+        thumbnail_url,
+    }
+}
+
+fn parse_duration_str(s: &str) -> Option<Duration> {
+    let parts: Vec<u64> = s
+        .trim()
+        .split(':')
+        .map(|p| p.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+
+    let secs = match parts.as_slice() {
+        [m, s] => m * 60 + s,
+        [h, m, s] => h * 3600 + m * 60 + s,
+        _ => return None,
+    };
+    (secs > 0).then(|| Duration::from_secs(secs))
+}
+
+fn upscale_thumbnail(url: &str) -> String {
+    if let Some((base, _)) = url.split_once("=w") {
+        format!("{base}=w226-h226-l90-rj")
+    } else {
+        url.to_string()
     }
 }
 

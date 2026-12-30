@@ -6,6 +6,7 @@ pub struct Track {
     pub title: String,
     pub artist: String,
     pub duration: Option<Duration>,
+    pub thumbnail_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

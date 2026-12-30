@@ -373,9 +373,10 @@ async fn engine_loop(
                     }
                     InternalEvent::LoadFailed { load_id, title, error } => {
                         if state.is_current_load(load_id) {
+                            eprintln!("[error] Failed to play '{title}': {error}");
                             state.status = PlaybackStatus::Stopped;
-                            state.emit(Event::Error(format!("Failed to play '{title}': {error}")));
                             state.emit(Event::PlaybackStateChanged(PlaybackStatus::Stopped));
+                            state.emit(Event::Error(format!("Failed to play '{title}': {error}")));
                         }
                     }
                 }

@@ -70,6 +70,9 @@ pub fn start(cmd_tx: mpsc::UnboundedSender<Command>, mut evt_rx: broadcast::Rece
                             if !track.artist.is_empty() {
                                 builder = builder.artist([track.artist.as_str()]);
                             }
+                            if let Some(art_url) = &track.thumbnail_url {
+                                builder = builder.art_url(art_url);
+                            }
                             let _ = player.set_metadata(builder.build()).await;
                         }
                         Ok(Event::TrackChanged(None)) => {
