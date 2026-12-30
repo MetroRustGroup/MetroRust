@@ -105,16 +105,12 @@ pub async fn load_and_play(
             return Ok(false);
         }
 
-        let mut builder = Decoder::builder()
+        let source = Decoder::builder()
             .with_data(stream.reader)
             .with_hint(stream.hint)
-            .with_seekable(true);
-
-        if let Some(len) = stream.byte_len {
-            builder = builder.with_byte_len(len);
-        }
-
-        let source = builder.build().map_err(|e| e.to_string())?;
+            .with_seekable(false)
+            .build()
+            .map_err(|e| e.to_string())?;
 
         if load_counter.load(Ordering::Acquire) != expected_id {
             return Ok(false);

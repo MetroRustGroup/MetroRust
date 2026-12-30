@@ -1,16 +1,32 @@
 use crate::models::Track;
 use innertube_rs::{FormatFilter, FormatType, Innertube, QualityPreference, SearchResultItem};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use stream_download::http::reqwest::Client as ReqwestClient;
 use stream_download::http::{Client, HttpStream, RANGE_HEADER_KEY, format_range_header_bytes};
 use stream_download::source::{DecodeError, SourceStream};
 use stream_download::storage::temp::TempStorageProvider;
 use stream_download::{Settings, StreamDownload};
+use tokio::sync::RwLock;
+
+const PREFETCH_BYTES: u64 = 32 * 1024; // 32 KB (~2s of 128kbps AAC) for fast start
+const URL_EXPIRY_MARGIN_SECS: u64 = 300; // Refresh cached URLs 5 min before expiry
+const FALLBACK_URL_TTL_SECS: u64 = 1800;
+const MAX_CACHE_ENTRIES: usize = 128;
+
+static SHARED_HTTP: OnceLock<ReqwestClient> = OnceLock::new();
 
 pub struct AudioStream {
     pub reader: StreamDownload<TempStorageProvider>,
     pub byte_len: Option<u64>,
     pub hint: &'static str,
+}
+
+#[derive(Clone)]
+struct CachedUrl {
+    url: String,
+    expires_at_secs: u64,
 }
 
 #[derive(Debug)]
@@ -23,7 +39,16 @@ impl Client for RangeClient {
     type Error = <ReqwestClient as Client>::Error;
 
     fn create() -> Self {
-        Self(ReqwestClient::create())
+        let client = SHARED_HTTP
+            .get_or_init(|| {
+                ReqwestClient::builder()
+                    .pool_max_idle_per_host(4)
+                    .tcp_nodelay(true)
+                    .build()
+                    .unwrap_or_else(|_| ReqwestClient::create())
+            })
+            .clone();
+        Self(client)
     }
 
     async fn get(&self, url: &Self::Url) -> Result<Self::Response, Self::Error> {
@@ -50,24 +75,42 @@ impl Client for RangeClient {
 
 pub struct YouTubeSource {
     yt: Innertube,
+    search_cache: RwLock<HashMap<String, Vec<Track>>>,
+    url_cache: RwLock<HashMap<String, CachedUrl>>,
+    meta_cache: RwLock<HashMap<String, Track>>,
 }
 
 impl YouTubeSource {
     pub async fn new() -> Result<Self, String> {
+        let t = Instant::now();
         let yt = Innertube::new()
             .await
             .map_err(|e| format!("InnerTube init failed: {e}"))?;
-        Ok(Self { yt })
+        eprintln!("[perf] innertube init: {}ms", t.elapsed().as_millis());
+
+        Ok(Self {
+            yt,
+            search_cache: RwLock::new(HashMap::new()),
+            url_cache: RwLock::new(HashMap::new()),
+            meta_cache: RwLock::new(HashMap::new()),
+        })
     }
 
     pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<Track>, String> {
+        let key = query.trim().to_lowercase();
+        if let Some(cached) = self.search_cache.read().await.get(&key) {
+            eprintln!("[perf] search '{query}': 0ms (cache hit)");
+            return Ok(cached.iter().take(limit).cloned().collect());
+        }
+
+        let t = Instant::now();
         let results = self
             .yt
             .search(query, None)
             .await
             .map_err(|e| format!("Search failed: {e}"))?;
 
-        let tracks = results
+        let tracks: Vec<Track> = results
             .items
             .into_iter()
             .filter_map(|item| match item {
@@ -82,11 +125,23 @@ impl YouTubeSource {
             .take(limit)
             .collect();
 
+        eprintln!("[perf] search '{query}': {}ms", t.elapsed().as_millis());
+
+        let mut cache = self.search_cache.write().await;
+        if cache.len() >= MAX_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(key, tracks.clone());
+
         Ok(tracks)
     }
 
-    /// Fetches artist and duration metadata for a track without blocking search.
+    /// Fetches and caches artist + duration without blocking audio playback.
     pub async fn enrich_track(&self, track: &Track) -> Track {
+        if let Some(cached) = self.meta_cache.read().await.get(&track.video_id) {
+            return cached.clone();
+        }
+
         let mut enriched = track.clone();
         if let Ok(info) = self.yt.get_video_info(&track.video_id).await {
             if let Some(details) = info.video_details {
@@ -104,10 +159,51 @@ impl YouTubeSource {
                     .map(Duration::from_secs);
             }
         }
+
+        let mut cache = self.meta_cache.write().await;
+        if cache.len() >= MAX_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(track.video_id.clone(), enriched.clone());
+
         enriched
     }
 
+    /// Pre-resolves the stream URL and metadata for an upcoming track in the background.
+    pub async fn prewarm(&self, track: &Track) {
+        let (_, _) = tokio::join!(
+            self.resolve_stream_url(&track.video_id),
+            self.enrich_track(track),
+        );
+    }
+
     pub async fn open_audio_stream(&self, video_id: &str) -> Result<AudioStream, String> {
+        let (stream_url, from_cache) = self.resolve_stream_url(video_id).await?;
+
+        match self.connect_stream(&stream_url).await {
+            Ok(stream) => Ok(stream),
+            Err(first_err) if from_cache => {
+                // Cached URL may have been invalidated (e.g., network/IP change); retry once.
+                self.url_cache.write().await.remove(video_id);
+                let (fresh_url, _) = self.resolve_stream_url(video_id).await?;
+                self.connect_stream(&fresh_url)
+                    .await
+                    .map_err(|e| format!("{first_err}; retry failed: {e}"))
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn resolve_stream_url(&self, video_id: &str) -> Result<(String, bool), String> {
+        let now = now_unix_secs();
+        if let Some(cached) = self.url_cache.read().await.get(video_id) {
+            if now < cached.expires_at_secs {
+                eprintln!("[perf] resolve [{video_id}]: 0ms (cache hit)");
+                return Ok((cached.url.clone(), true));
+            }
+        }
+
+        let t = Instant::now();
         let filter = FormatFilter {
             format_type: FormatType::AudioOnly,
             quality: QualityPreference::Highest,
@@ -120,25 +216,58 @@ impl YouTubeSource {
             .await
             .map_err(|e| format!("Stream URL error: {e}"))?;
 
-        let byte_len = parse_content_length(&stream_url);
+        eprintln!(
+            "[perf] resolve [{video_id}]: {}ms",
+            t.elapsed().as_millis()
+        );
+
+        let expires_at_secs = parse_query_u64(&stream_url, "expire=")
+            .map(|exp| exp.saturating_sub(URL_EXPIRY_MARGIN_SECS))
+            .unwrap_or_else(|| now + FALLBACK_URL_TTL_SECS);
+
+        let mut cache = self.url_cache.write().await;
+        if cache.len() >= MAX_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(
+            video_id.to_string(),
+            CachedUrl {
+                url: stream_url.clone(),
+                expires_at_secs,
+            },
+        );
+
+        Ok((stream_url, false))
+    }
+
+    async fn connect_stream(&self, stream_url: &str) -> Result<AudioStream, String> {
+        let byte_len = parse_query_u64(stream_url, "clen=");
         let parsed_url = stream_url
             .parse()
             .map_err(|e| format!("Invalid stream URL: {e}"))?;
 
+        let t = Instant::now();
         let stream = HttpStream::<RangeClient>::create(parsed_url)
             .await
             .map_err(|e| format!("HTTP stream error: {e}"))?;
 
+        let settings = Settings::default().prefetch_bytes(PREFETCH_BYTES);
         let reader = match StreamDownload::from_stream(
             stream,
             TempStorageProvider::new(),
-            Settings::default(),
+            settings,
         )
         .await
         {
             Ok(r) => r,
             Err(e) => return Err(format!("Download error: {}", e.decode_error().await)),
         };
+
+        eprintln!(
+            "[perf] stream open + {}KB prefetch: {}ms",
+            PREFETCH_BYTES / 1024,
+            t.elapsed().as_millis()
+        );
 
         Ok(AudioStream {
             reader,
@@ -148,8 +277,15 @@ impl YouTubeSource {
     }
 }
 
-fn parse_content_length(url: &str) -> Option<u64> {
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn parse_query_u64(url: &str, prefix: &str) -> Option<u64> {
     url.split(['?', '&'])
-        .find_map(|param| param.strip_prefix("clen="))
+        .find_map(|param| param.strip_prefix(prefix))
         .and_then(|val| val.parse().ok())
 }

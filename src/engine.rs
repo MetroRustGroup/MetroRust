@@ -4,7 +4,7 @@ use crate::source::YouTubeSource;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
 
 const MAX_HISTORY: usize = 50;
@@ -27,13 +27,16 @@ enum InternalEvent {
         query: String,
         error: String,
     },
-    Loaded {
+    MetadataUpdated {
         load_id: u64,
         track: Track,
     },
+    Loaded {
+        load_id: u64,
+    },
     LoadFailed {
         load_id: u64,
-        track: Track,
+        title: String,
         error: String,
     },
 }
@@ -122,6 +125,15 @@ impl PlayerState {
         self.load_counter.load(Ordering::Acquire) == id
     }
 
+    fn prewarm_next(&self, source: &Arc<YouTubeSource>) {
+        if let Some(next_track) = self.queue.front().cloned() {
+            let source = Arc::clone(source);
+            tokio::spawn(async move {
+                source.prewarm(&next_track).await;
+            });
+        }
+    }
+
     fn stop_playback(&mut self, audio: &AudioOutput, record_history: bool) {
         self.cancel_pending();
         audio.clear();
@@ -165,23 +177,39 @@ impl PlayerState {
             duration: track.duration,
         });
 
-        let source = Arc::clone(source);
+        // 1. Enrich artist/duration in parallel so it NEVER delays audio startup
+        if track.artist.is_empty() || track.duration.is_none() {
+            let meta_source = Arc::clone(source);
+            let meta_track = track.clone();
+            let meta_counter = Arc::clone(&self.load_counter);
+            let meta_tx = internal_tx.clone();
+            tokio::spawn(async move {
+                let enriched = meta_source.enrich_track(&meta_track).await;
+                if meta_counter.load(Ordering::Acquire) == load_id {
+                    let _ = meta_tx.send(InternalEvent::MetadataUpdated {
+                        load_id,
+                        track: enriched,
+                    });
+                }
+            });
+        }
+
+        // 2. Open and decode the audio stream immediately
+        let stream_source = Arc::clone(source);
         let player = audio.player_handle();
         let load_counter = Arc::clone(&self.load_counter);
         let internal_tx = internal_tx.clone();
+        let video_id = track.video_id.clone();
+        let title = track.title.clone();
 
         tokio::spawn(async move {
-            let enriched = source.enrich_track(&track).await;
-            if load_counter.load(Ordering::Acquire) != load_id {
-                return;
-            }
-
-            let stream = match source.open_audio_stream(&enriched.video_id).await {
+            let total_start = Instant::now();
+            let stream = match stream_source.open_audio_stream(&video_id).await {
                 Ok(s) => s,
                 Err(error) => {
                     let _ = internal_tx.send(InternalEvent::LoadFailed {
                         load_id,
-                        track: enriched,
+                        title,
                         error,
                     });
                     return;
@@ -192,23 +220,29 @@ impl PlayerState {
                 return;
             }
 
+            let decode_start = Instant::now();
             match audio::load_and_play(player, stream, load_counter, load_id).await {
                 Ok(true) => {
-                    let _ = internal_tx.send(InternalEvent::Loaded {
-                        load_id,
-                        track: enriched,
-                    });
+                    eprintln!(
+                        "[perf] decode: {}ms | total time-to-audio: {}ms",
+                        decode_start.elapsed().as_millis(),
+                        total_start.elapsed().as_millis()
+                    );
+                    let _ = internal_tx.send(InternalEvent::Loaded { load_id });
                 }
                 Ok(false) => {}
                 Err(error) => {
                     let _ = internal_tx.send(InternalEvent::LoadFailed {
                         load_id,
-                        track: enriched,
+                        title,
                         error,
                     });
                 }
             }
         });
+
+        // 3. Pre-resolve the next queued track while this one plays
+        self.prewarm_next(source);
     }
 
     fn enqueue_or_play(
@@ -223,6 +257,9 @@ impl PlayerState {
         } else {
             self.queue.push_back(track);
             self.emit_queue();
+            if self.queue.len() == 1 {
+                self.prewarm_next(source);
+            }
         }
     }
 }
@@ -312,22 +349,32 @@ async fn engine_loop(
                     InternalEvent::SearchFailed { query, error } => {
                         state.emit(Event::Error(format!("Search '{query}' failed: {error}")));
                     }
-                    InternalEvent::Loaded { load_id, track } => {
+                    InternalEvent::MetadataUpdated { load_id, track } => {
                         if state.is_current_load(load_id) {
                             state.current = Some(track.clone());
-                            state.status = PlaybackStatus::Playing;
                             state.emit(Event::TrackChanged(Some(track.clone())));
+                            if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
+                                state.emit(Event::Progress {
+                                    position: audio.position(),
+                                    duration: track.duration,
+                                });
+                            }
+                        }
+                    }
+                    InternalEvent::Loaded { load_id } => {
+                        if state.is_current_load(load_id) {
+                            state.status = PlaybackStatus::Playing;
                             state.emit(Event::PlaybackStateChanged(PlaybackStatus::Playing));
                             state.emit(Event::Progress {
                                 position: Duration::ZERO,
-                                duration: track.duration,
+                                duration: state.current.as_ref().and_then(|t| t.duration),
                             });
                         }
                     }
-                    InternalEvent::LoadFailed { load_id, track, error } => {
+                    InternalEvent::LoadFailed { load_id, title, error } => {
                         if state.is_current_load(load_id) {
                             state.status = PlaybackStatus::Stopped;
-                            state.emit(Event::Error(format!("Failed to play '{}': {error}", track.title)));
+                            state.emit(Event::Error(format!("Failed to play '{title}': {error}")));
                             state.emit(Event::PlaybackStateChanged(PlaybackStatus::Stopped));
                         }
                     }
@@ -354,6 +401,9 @@ async fn engine_loop(
                     Command::RemoveFromQueue(idx) => {
                         if state.queue.remove(idx).is_some() {
                             state.emit_queue();
+                            if idx == 0 {
+                                state.prewarm_next(&source);
+                            }
                         }
                     }
                     Command::ClearQueue => {
