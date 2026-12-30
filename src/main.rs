@@ -6,7 +6,7 @@ use slint::{
     Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
     VecModel,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -42,6 +42,7 @@ struct CachedCover {
 }
 
 type CoverCache = Arc<Mutex<HashMap<String, CachedCover>>>;
+type LikedSet = Arc<Mutex<HashSet<String>>>;
 
 fn format_duration(d: Duration) -> String {
     let secs = d.as_secs();
@@ -156,12 +157,17 @@ fn apply_palette(ui: &AppWindow, p: DynamicPalette) {
     ));
 }
 
-fn to_ui_items(tracks: &[Track], cache: &CoverCache) -> Vec<TrackItem> {
+fn to_ui_items(tracks: &[Track], cache: &CoverCache, liked_ids: &LikedSet) -> Vec<TrackItem> {
+    let liked_guard = liked_ids.lock().ok();
     tracks
         .iter()
         .map(|t| {
             let cover = cached_cover(cache, t.thumbnail_url.as_deref())
                 .map(|c| rgba_to_slint_image(&c.rgba));
+            let is_liked = liked_guard
+                .as_ref()
+                .map(|set| set.contains(&t.video_id))
+                .unwrap_or(false);
             TrackItem {
                 video_id: t.video_id.clone().into(),
                 title: t.title.clone().into(),
@@ -169,6 +175,7 @@ fn to_ui_items(tracks: &[Track], cache: &CoverCache) -> Vec<TrackItem> {
                 duration: t.duration.map(format_duration).unwrap_or_default().into(),
                 has_cover: cover.is_some(),
                 cover: cover.unwrap_or_default(),
+                is_liked,
             }
         })
         .collect()
@@ -181,6 +188,20 @@ fn patch_model_cover(model_rc: ModelRc<TrackItem>, video_id: &str, img: &Image) 
                 if item.video_id.as_str() == video_id && !item.has_cover {
                     item.cover = img.clone();
                     item.has_cover = true;
+                    model.set_row_data(i, item);
+                }
+            }
+        }
+    }
+}
+
+fn patch_model_liked(model_rc: ModelRc<TrackItem>, liked: &HashSet<String>) {
+    if let Some(model) = model_rc.as_any().downcast_ref::<VecModel<TrackItem>>() {
+        for i in 0..model.row_count() {
+            if let Some(mut item) = model.row_data(i) {
+                let should_like = liked.contains(item.video_id.as_str());
+                if item.is_liked != should_like {
+                    item.is_liked = should_like;
                     model.set_row_data(i, item);
                 }
             }
@@ -245,11 +266,33 @@ fn spawn_cover_fetch(
                 apply_palette(&ui, cover.palette);
             }
 
+            patch_model_cover(ui.get_speed_dial_tracks(), &video_id, &img);
             patch_model_cover(ui.get_home_tracks(), &video_id, &img);
+            patch_model_cover(ui.get_liked_tracks(), &video_id, &img);
+            patch_model_cover(ui.get_history_tracks(), &video_id, &img);
             patch_model_cover(ui.get_search_results(), &video_id, &img);
             patch_model_cover(ui.get_queue_items(), &video_id, &img);
         });
     });
+}
+
+fn fetch_covers_for(
+    tracks: &[Track],
+    rt: &tokio::runtime::Handle,
+    ui_weak: &slint::Weak<AppWindow>,
+    cache: &CoverCache,
+) {
+    for t in tracks {
+        if let Some(url) = &t.thumbnail_url {
+            spawn_cover_fetch(
+                rt,
+                ui_weak.clone(),
+                Arc::clone(cache),
+                t.video_id.clone(),
+                url.clone(),
+            );
+        }
+    }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -260,11 +303,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     mpris::start(handle.cmd_tx.clone(), handle.subscribe());
 
     let ui = AppWindow::new()?;
+    let speed_dial_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let home_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
+    let liked_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
+    let history_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let search_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let queue_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
+    let liked_ids: LikedSet = Arc::new(Mutex::new(HashSet::new()));
     let cover_cache: CoverCache = Arc::new(Mutex::new(HashMap::new()));
     let current_duration: Arc<Mutex<Option<Duration>>> = Arc::new(Mutex::new(None));
+    let lyric_timestamps: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
 
     let tx = handle.cmd_tx.clone();
     let ui_weak = ui.as_weak();
@@ -293,6 +341,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let tx = handle.cmd_tx.clone();
+    ui.on_toggle_like_current(move || {
+        let _ = tx.send(Command::ToggleLikeCurrent);
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_seek_to_ms(move |ms| {
+        if ms >= 0 {
+            let _ = tx.send(Command::Seek(Duration::from_millis(ms as u64)));
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let ui_lrc = ui.as_weak();
+    ui.on_toggle_lrclib_fallback(move || {
+        let next = ui_lrc
+            .upgrade()
+            .map(|u| !u.get_lrclib_fallback())
+            .unwrap_or(true);
+        let _ = tx.send(Command::SetLrclibFallback(next));
+    });
+
+    let tx = handle.cmd_tx.clone();
     let ui_weak = ui.as_weak();
     ui.on_refresh_home(move || {
         if let Some(ui) = ui_weak.upgrade() {
@@ -302,6 +372,26 @@ fn main() -> Result<(), Box<dyn Error>> {
         let _ = tx.send(Command::LoadHome {
             force_refresh: true,
         });
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let sd_ref = Arc::clone(&speed_dial_tracks);
+    ui.on_play_speed_dial(move |idx| {
+        if let Ok(guard) = sd_ref.lock() {
+            if let Some(track) = guard.get(idx as usize).cloned() {
+                let _ = tx.send(Command::PlayTrack(track));
+            }
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let sd_ref = Arc::clone(&speed_dial_tracks);
+    ui.on_queue_speed_dial(move |idx| {
+        if let Ok(guard) = sd_ref.lock() {
+            if let Some(track) = guard.get(idx as usize).cloned() {
+                let _ = tx.send(Command::EnqueueTrack(track));
+            }
+        }
     });
 
     let tx = handle.cmd_tx.clone();
@@ -322,6 +412,65 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let _ = tx.send(Command::EnqueueTrack(track));
             }
         }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let liked_ref = Arc::clone(&liked_tracks);
+    ui.on_play_liked(move |idx| {
+        if let Ok(guard) = liked_ref.lock() {
+            if let Some(track) = guard.get(idx as usize).cloned() {
+                let _ = tx.send(Command::PlayTrack(track));
+            }
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let liked_ref = Arc::clone(&liked_tracks);
+    ui.on_unlike_liked(move |idx| {
+        if let Ok(guard) = liked_ref.lock() {
+            if let Some(track) = guard.get(idx as usize).cloned() {
+                let _ = tx.send(Command::ToggleLike(track));
+            }
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let liked_ref = Arc::clone(&liked_tracks);
+    ui.on_play_all_liked(move || {
+        if let Ok(guard) = liked_ref.lock() {
+            if let Some((first, rest)) = guard.split_first() {
+                let _ = tx.send(Command::ClearQueue);
+                let _ = tx.send(Command::PlayTrack(first.clone()));
+                for track in rest {
+                    let _ = tx.send(Command::EnqueueTrack(track.clone()));
+                }
+            }
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let hist_ref = Arc::clone(&history_tracks);
+    ui.on_play_history(move |idx| {
+        if let Ok(guard) = hist_ref.lock() {
+            if let Some(track) = guard.get(idx as usize).cloned() {
+                let _ = tx.send(Command::PlayTrack(track));
+            }
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let hist_ref = Arc::clone(&history_tracks);
+    ui.on_queue_history(move |idx| {
+        if let Ok(guard) = hist_ref.lock() {
+            if let Some(track) = guard.get(idx as usize).cloned() {
+                let _ = tx.send(Command::EnqueueTrack(track));
+            }
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_clear_history(move || {
+        let _ = tx.send(Command::ClearHistory);
     });
 
     let tx = handle.cmd_tx.clone();
@@ -397,15 +546,39 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    let tx = handle.cmd_tx.clone();
+    ui.on_seek_to_ms(move |ms| {
+        if ms >= 0 {
+            let _ = tx.send(Command::Seek(Duration::from_millis(ms as u64)));
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let ui_lrc = ui.as_weak();
+    ui.on_toggle_lrclib_fallback(move || {
+        let next = ui_lrc
+            .upgrade()
+            .map(|u| !u.get_lrclib_fallback())
+            .unwrap_or(true);
+        let _ = tx.send(Command::SetLrclibFallback(next));
+    });
+
     let ui_weak = ui.as_weak();
+    let sd_bg = Arc::clone(&speed_dial_tracks);
     let home_bg = Arc::clone(&home_tracks);
+    let liked_bg = Arc::clone(&liked_tracks);
+    let hist_bg = Arc::clone(&history_tracks);
     let results_bg = Arc::clone(&search_tracks);
     let queue_bg = Arc::clone(&queue_tracks);
+    let liked_ids_bg = Arc::clone(&liked_ids);
     let cache_bg = Arc::clone(&cover_cache);
     let dur_bg = Arc::clone(&current_duration);
+    let lyr_ts_bg = Arc::clone(&lyric_timestamps);
     let rt_handle = rt.handle().clone();
     let mut evt_rx = handle.subscribe();
 
+    // Load saved local Library/History/Speed Dial + live Home suggestions
+    handle.send(Command::RequestStatus);
     handle.send(Command::LoadHome {
         force_refresh: false,
     });
@@ -415,20 +588,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             match evt_rx.recv().await {
                 Ok(evt) => {
                     match &evt {
+                        Event::LibraryUpdated {
+                            liked,
+                            history,
+                            speed_dial,
+                        } => {
+                            fetch_covers_for(speed_dial, &rt_handle, &ui_weak, &cache_bg);
+                            fetch_covers_for(liked, &rt_handle, &ui_weak, &cache_bg);
+                            fetch_covers_for(history, &rt_handle, &ui_weak, &cache_bg);
+                        }
                         Event::HomeLoaded(tracks)
                         | Event::SearchResults { tracks, .. }
                         | Event::QueueChanged(tracks) => {
-                            for t in tracks {
-                                if let Some(url) = &t.thumbnail_url {
-                                    spawn_cover_fetch(
-                                        &rt_handle,
-                                        ui_weak.clone(),
-                                        Arc::clone(&cache_bg),
-                                        t.video_id.clone(),
-                                        url.clone(),
-                                    );
-                                }
-                            }
+                            fetch_covers_for(tracks, &rt_handle, &ui_weak, &cache_bg);
                         }
                         Event::TrackChanged(Some(t)) => {
                             if let Some(url) = &t.thumbnail_url {
@@ -445,16 +617,59 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
 
                     let ui_weak = ui_weak.clone();
+                    let sd_bg = Arc::clone(&sd_bg);
                     let home_bg = Arc::clone(&home_bg);
+                    let liked_bg = Arc::clone(&liked_bg);
+                    let hist_bg = Arc::clone(&hist_bg);
                     let results_bg = Arc::clone(&results_bg);
                     let queue_bg = Arc::clone(&queue_bg);
+                    let liked_ids_ui = Arc::clone(&liked_ids_bg);
                     let cache_ui = Arc::clone(&cache_bg);
                     let dur_ui = Arc::clone(&dur_bg);
+                    let lyr_ts_ui = Arc::clone(&lyr_ts_bg);
 
                     let _ = ui_weak.upgrade_in_event_loop(move |ui| match evt {
+                        Event::LibraryUpdated {
+                            liked,
+                            history,
+                            speed_dial,
+                        } => {
+                            let new_set: HashSet<String> =
+                                liked.iter().map(|t| t.video_id.clone()).collect();
+                            if let Ok(mut guard) = liked_ids_ui.lock() {
+                                *guard = new_set.clone();
+                            }
+
+                            let current_id = ui.get_current_video_id();
+                            ui.set_is_current_liked(new_set.contains(current_id.as_str()));
+
+                            let liked_count = liked.len() as i32;
+                            let liked_ui = to_ui_items(&liked, &cache_ui, &liked_ids_ui);
+                            let history_ui = to_ui_items(&history, &cache_ui, &liked_ids_ui);
+                            let sd_ui = to_ui_items(&speed_dial, &cache_ui, &liked_ids_ui);
+
+                            if let Ok(mut guard) = liked_bg.lock() {
+                                *guard = liked;
+                            }
+                            if let Ok(mut guard) = hist_bg.lock() {
+                                *guard = history;
+                            }
+                            if let Ok(mut guard) = sd_bg.lock() {
+                                *guard = speed_dial;
+                            }
+
+                            ui.set_liked_count(liked_count);
+                            ui.set_liked_tracks(ModelRc::new(VecModel::from(liked_ui)));
+                            ui.set_history_tracks(ModelRc::new(VecModel::from(history_ui)));
+                            ui.set_speed_dial_tracks(ModelRc::new(VecModel::from(sd_ui)));
+
+                            patch_model_liked(ui.get_home_tracks(), &new_set);
+                            patch_model_liked(ui.get_search_results(), &new_set);
+                            patch_model_liked(ui.get_queue_items(), &new_set);
+                        }
                         Event::HomeLoaded(tracks) => {
                             let count = tracks.len();
-                            let ui_items = to_ui_items(&tracks, &cache_ui);
+                            let ui_items = to_ui_items(&tracks, &cache_ui, &liked_ids_ui);
                             if let Ok(mut guard) = home_bg.lock() {
                                 *guard = tracks;
                             }
@@ -466,7 +681,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                         Event::SearchResults { query, tracks } => {
                             let count = tracks.len();
-                            let ui_items = to_ui_items(&tracks, &cache_ui);
+                            let ui_items = to_ui_items(&tracks, &cache_ui, &liked_ids_ui);
                             if let Ok(mut guard) = results_bg.lock() {
                                 *guard = tracks;
                             }
@@ -490,6 +705,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                             if let Ok(mut guard) = dur_ui.lock() {
                                 *guard = track.duration;
                             }
+                            let is_liked = liked_ids_ui
+                                .lock()
+                                .map(|s| s.contains(&track.video_id))
+                                .unwrap_or(false);
+                            ui.set_is_current_liked(is_liked);
                             ui.set_current_video_id(track.video_id.into());
                             ui.set_now_playing(track.title.into());
                             ui.set_artist_text(track.artist.into());
@@ -525,6 +745,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                             if let Ok(mut guard) = dur_ui.lock() {
                                 *guard = None;
                             }
+                            if let Ok(mut guard) = lyr_ts_ui.lock() {
+                                guard.clear();
+                            }
+                            ui.set_is_current_liked(false);
                             ui.set_current_video_id("".into());
                             ui.set_now_playing("Nothing playing".into());
                             ui.set_artist_text("".into());
@@ -534,6 +758,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                             ui.set_can_seek(false);
                             ui.set_progress(0.0);
                             ui.set_has_now_playing_cover(false);
+                            ui.set_lyrics_lines(ModelRc::new(VecModel::from(Vec::<LyricLine>::new())));
+                            ui.set_lyrics_synced(false);
+                            ui.set_lyrics_loading(false);
+                            ui.set_lyrics_source("".into());
+                            ui.set_lyrics_error("".into());
+                            ui.set_active_lyric_index(-1);
                             apply_palette(&ui, DynamicPalette::default());
                         }
                         Event::PlaybackStateChanged(status) => match status {
@@ -556,6 +786,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                         },
                         Event::Progress { position, duration } => {
                             ui.set_elapsed_text(format_duration(position).into());
+                            if let Ok(guard) = lyr_ts_ui.lock() {
+                                if !guard.is_empty() {
+                                    let pos_ms = position.as_millis() as u64;
+                                    let active = guard
+                                        .iter()
+                                        .rposition(|&ts| ts <= pos_ms)
+                                        .map(|i| i as i32)
+                                        .unwrap_or(-1);
+                                    if ui.get_active_lyric_index() != active {
+                                        ui.set_active_lyric_index(active);
+                                    }
+                                }
+                            }
                             if let Some(total) = duration {
                                 if let Ok(mut guard) = dur_ui.lock() {
                                     *guard = Some(total);
@@ -583,13 +826,76 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                         }
                         Event::QueueChanged(queue) => {
-                            let ui_items = to_ui_items(&queue, &cache_ui);
+                            let ui_items = to_ui_items(&queue, &cache_ui, &liked_ids_ui);
                             let count = queue.len() as i32;
                             if let Ok(mut guard) = queue_bg.lock() {
                                 *guard = queue;
                             }
                             ui.set_queue_items(ModelRc::new(VecModel::from(ui_items)));
                             ui.set_queue_count(count);
+                        }
+                        Event::LyricsLoading { video_id } => {
+                            if ui.get_current_video_id() == video_id.as_str() {
+                                if let Ok(mut guard) = lyr_ts_ui.lock() {
+                                    guard.clear();
+                                }
+                                ui.set_lyrics_loading(true);
+                                ui.set_lyrics_error("".into());
+                                ui.set_lyrics_source("".into());
+                                ui.set_lyrics_synced(false);
+                                ui.set_active_lyric_index(-1);
+                                ui.set_lyrics_lines(ModelRc::new(VecModel::from(
+                                    Vec::<LyricLine>::new(),
+                                )));
+                            }
+                        }
+                        Event::LyricsLoaded {
+                            video_id,
+                            lyrics,
+                            error,
+                        } => {
+                            if ui.get_current_video_id() == video_id.as_str() {
+                                ui.set_lyrics_loading(false);
+                                ui.set_active_lyric_index(-1);
+                                if let Some(data) = lyrics {
+                                    if let Ok(mut guard) = lyr_ts_ui.lock() {
+                                        if data.is_synced {
+                                            *guard = data
+                                                .lines
+                                                .iter()
+                                                .map(|l| l.time_ms.unwrap_or(0))
+                                                .collect();
+                                        } else {
+                                            guard.clear();
+                                        }
+                                    }
+                                    let slint_lines: Vec<LyricLine> = data
+                                        .lines
+                                        .into_iter()
+                                        .map(|l| LyricLine {
+                                            text: l.text.into(),
+                                            time_ms: l.time_ms.map(|ms| ms as i32).unwrap_or(-1),
+                                        })
+                                        .collect();
+                                    ui.set_lyrics_lines(ModelRc::new(VecModel::from(slint_lines)));
+                                    ui.set_lyrics_synced(data.is_synced);
+                                    ui.set_lyrics_source(data.source.into());
+                                    ui.set_lyrics_error("".into());
+                                } else {
+                                    if let Ok(mut guard) = lyr_ts_ui.lock() {
+                                        guard.clear();
+                                    }
+                                    ui.set_lyrics_lines(ModelRc::new(VecModel::from(
+                                        Vec::<LyricLine>::new(),
+                                    )));
+                                    ui.set_lyrics_synced(false);
+                                    ui.set_lyrics_source("".into());
+                                    ui.set_lyrics_error(error.unwrap_or_default().into());
+                                }
+                            }
+                        }
+                        Event::LrclibFallbackChanged(enabled) => {
+                            ui.set_lrclib_fallback(enabled);
                         }
                         Event::Error(err) => {
                             ui.set_is_loading_home(false);

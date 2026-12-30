@@ -1,6 +1,7 @@
 use crate::audio::{self, AudioOutput};
-use crate::models::{Command, Event, PlaybackStatus, Track};
+use crate::models::{Command, Event, LyricsData, PlaybackStatus, Track};
 use crate::source::{ActiveDownload, AudioStream, YouTubeSource};
+use crate::storage::LocalLibrary;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,6 +11,8 @@ use tokio::sync::{broadcast, mpsc};
 const MAX_HISTORY: usize = 50;
 const DEFAULT_SEARCH_LIMIT: usize = 10;
 const DEFAULT_HOME_LIMIT: usize = 20;
+const DEFAULT_HISTORY_DISPLAY: usize = 100;
+const DEFAULT_SPEED_DIAL_LIMIT: usize = 12;
 const DEFAULT_SUGGESTIONS_LIMIT: usize = 7;
 const SUGGESTION_DEBOUNCE: Duration = Duration::from_millis(180);
 const RADIO_LOW_WATERMARK: usize = 3;
@@ -51,6 +54,11 @@ enum InternalEvent {
     MetadataUpdated {
         load_id: u64,
         track: Track,
+    },
+    LyricsDone {
+        load_id: u64,
+        video_id: String,
+        result: Result<Option<LyricsData>, String>,
     },
     DownloadStarted {
         load_id: u64,
@@ -105,8 +113,10 @@ struct PlayerState {
     current: Option<Track>,
     queue: VecDeque<Track>,
     history: Vec<Track>,
+    library: LocalLibrary,
     volume: f32,
     autoplay: bool,
+    lrclib_fallback: bool,
     radio_seed: Option<String>,
     radio_continuation: Option<String>,
     radio_fetching: bool,
@@ -125,8 +135,10 @@ impl PlayerState {
             current: None,
             queue: VecDeque::new(),
             history: Vec::new(),
+            library: LocalLibrary::load(),
             volume: 1.0,
             autoplay: true,
+            lrclib_fallback: true,
             radio_seed: None,
             radio_continuation: None,
             radio_fetching: false,
@@ -147,7 +159,16 @@ impl PlayerState {
         self.emit(Event::QueueChanged(self.queue.iter().cloned().collect()));
     }
 
+    fn emit_library(&self) {
+        self.emit(Event::LibraryUpdated {
+            liked: self.library.liked_tracks(),
+            history: self.library.history_tracks(DEFAULT_HISTORY_DISPLAY),
+            speed_dial: self.library.speed_dial_tracks(DEFAULT_SPEED_DIAL_LIMIT),
+        });
+    }
+
     fn emit_snapshot(&self, audio: &AudioOutput) {
+        self.emit_library();
         self.emit(Event::TrackChanged(self.current.clone()));
         self.emit(Event::PlaybackStateChanged(self.status));
         self.emit(Event::VolumeChanged(self.volume));
@@ -273,6 +294,33 @@ impl PlayerState {
         self.emit(Event::PlaybackStateChanged(PlaybackStatus::Stopped));
     }
 
+    fn fetch_lyrics_for_track(
+        &self,
+        load_id: u64,
+        track: Track,
+        source: &Arc<YouTubeSource>,
+        internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    ) {
+        self.emit(Event::LyricsLoading {
+            video_id: track.video_id.clone(),
+        });
+        let lyrics_source = Arc::clone(source);
+        let load_counter = Arc::clone(&self.load_counter);
+        let tx = internal_tx.clone();
+        let allow_lrclib = self.lrclib_fallback;
+        let video_id = track.video_id.clone();
+        tokio::spawn(async move {
+            let result = lyrics_source.get_lyrics(&track, allow_lrclib).await;
+            if load_counter.load(Ordering::Acquire) == load_id {
+                let _ = tx.send(InternalEvent::LyricsDone {
+                    load_id,
+                    video_id,
+                    result,
+                });
+            }
+        });
+    }
+
     fn start_track(
         &mut self,
         track: Track,
@@ -319,6 +367,8 @@ impl PlayerState {
                 }
             });
         }
+
+        self.fetch_lyrics_for_track(load_id, track.clone(), source, internal_tx);
 
         let stream_source = Arc::clone(source);
         let handles = audio.handles();
@@ -728,8 +778,18 @@ async fn engine_loop(
                     }
                     InternalEvent::MetadataUpdated { load_id, track } => {
                         if state.is_current_load(load_id) {
+                            let had_no_artist = state
+                                .current
+                                .as_ref()
+                                .is_some_and(|t| t.artist.is_empty());
                             state.current = Some(track.clone());
+                            if state.library.update_track_metadata(&track) {
+                                state.emit_library();
+                            }
                             state.emit(Event::TrackChanged(Some(track.clone())));
+                            if had_no_artist && !track.artist.is_empty() && state.lrclib_fallback {
+                                state.fetch_lyrics_for_track(load_id, track.clone(), &source, &internal_tx);
+                            }
                             if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused)
                                 && !state.is_seeking
                             {
@@ -737,6 +797,30 @@ async fn engine_loop(
                                     position: audio.position(),
                                     duration: track.duration,
                                 });
+                            }
+                        }
+                    }
+                    InternalEvent::LyricsDone {
+                        load_id,
+                        video_id,
+                        result,
+                    } => {
+                        if state.is_current_load(load_id) {
+                            match result {
+                                Ok(lyrics) => {
+                                    state.emit(Event::LyricsLoaded {
+                                        video_id,
+                                        lyrics,
+                                        error: None,
+                                    });
+                                }
+                                Err(err) => {
+                                    state.emit(Event::LyricsLoaded {
+                                        video_id,
+                                        lyrics: None,
+                                        error: Some(err),
+                                    });
+                                }
                             }
                         }
                     }
@@ -750,6 +834,10 @@ async fn engine_loop(
                     InternalEvent::Loaded { load_id } => {
                         if state.is_current_load(load_id) {
                             state.status = PlaybackStatus::Playing;
+                            if let Some(track) = state.current.clone() {
+                                state.library.record_play(&track);
+                                state.emit_library();
+                            }
                             state.emit(Event::PlaybackStateChanged(PlaybackStatus::Playing));
                             state.emit(Event::Progress {
                                 position: Duration::ZERO,
@@ -813,6 +901,28 @@ async fn engine_loop(
                         } else {
                             state.cancel_pending_radio();
                         }
+                    }
+                    Command::SetLrclibFallback(enabled) => {
+                        state.lrclib_fallback = enabled;
+                        state.emit(Event::LrclibFallbackChanged(enabled));
+                        if let Some(track) = state.current.clone() {
+                            let load_id = state.load_counter.load(Ordering::Acquire);
+                            state.fetch_lyrics_for_track(load_id, track, &source, &internal_tx);
+                        }
+                    }
+                    Command::ToggleLike(track) => {
+                        state.library.toggle_like(&track);
+                        state.emit_library();
+                    }
+                    Command::ToggleLikeCurrent => {
+                        if let Some(track) = state.current.clone() {
+                            state.library.toggle_like(&track);
+                            state.emit_library();
+                        }
+                    }
+                    Command::ClearHistory => {
+                        state.library.clear_history();
+                        state.emit_library();
                     }
                     Command::PlayQuery(query) => {
                         spawn_search(&source, &internal_tx, query, SearchAction::PlayTop);

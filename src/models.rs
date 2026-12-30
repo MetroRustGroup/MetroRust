@@ -9,6 +9,19 @@ pub struct Track {
     pub thumbnail_url: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LyricLine {
+    pub text: String,
+    pub time_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LyricsData {
+    pub lines: Vec<LyricLine>,
+    pub is_synced: bool,
+    pub source: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackStatus {
     Stopped,
@@ -23,6 +36,10 @@ pub enum Command {
     Search(String),
     SearchSuggestions(String),
     SetAutoplay(bool),
+    SetLrclibFallback(bool),
+    ToggleLike(Track),
+    ToggleLikeCurrent,
+    ClearHistory,
     PlayQuery(String),
     EnqueueQuery(String),
     PlayTrack(Track),
@@ -43,6 +60,11 @@ pub enum Command {
 #[derive(Debug, Clone)]
 pub enum Event {
     HomeLoaded(Vec<Track>),
+    LibraryUpdated {
+        liked: Vec<Track>,
+        history: Vec<Track>,
+        speed_dial: Vec<Track>,
+    },
     SearchResults {
         query: String,
         tracks: Vec<Track>,
@@ -60,5 +82,14 @@ pub enum Event {
     },
     VolumeChanged(f32),
     QueueChanged(Vec<Track>),
+    LyricsLoading {
+        video_id: String,
+    },
+    LyricsLoaded {
+        video_id: String,
+        lyrics: Option<LyricsData>,
+        error: Option<String>,
+    },
+    LrclibFallbackChanged(bool),
     Error(String),
 }

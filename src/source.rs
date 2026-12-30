@@ -1,4 +1,4 @@
-use crate::models::Track;
+use crate::models::{LyricLine, LyricsData, Track};
 use innertube_rs::models::music::{MusicHomeItem, MusicSearchFilter, MusicTrackItem};
 use innertube_rs::{FormatFilter, FormatType, Innertube, QualityPreference};
 use std::collections::{HashMap, HashSet};
@@ -260,6 +260,7 @@ pub struct YouTubeSource {
     suggestions_cache: RwLock<HashMap<String, Vec<String>>>,
     url_cache: RwLock<HashMap<String, CachedUrl>>,
     meta_cache: RwLock<HashMap<String, Track>>,
+    lyrics_cache: RwLock<HashMap<(String, bool), LyricsData>>,
 }
 
 impl YouTubeSource {
@@ -279,6 +280,7 @@ impl YouTubeSource {
             suggestions_cache: RwLock::new(HashMap::new()),
             url_cache: RwLock::new(HashMap::new()),
             meta_cache: RwLock::new(HashMap::new()),
+            lyrics_cache: RwLock::new(HashMap::new()),
         })
     }
 
@@ -522,6 +524,69 @@ impl YouTubeSource {
             return;
         }
         let _ = self.resolve_stream_url(&track.video_id).await;
+    }
+
+    pub async fn get_lyrics(
+        &self,
+        track: &Track,
+        allow_lrclib_fallback: bool,
+    ) -> Result<Option<LyricsData>, String> {
+        let cache_key = (track.video_id.clone(), allow_lrclib_fallback);
+        if let Some(cached) = self.lyrics_cache.read().await.get(&cache_key).cloned() {
+            return Ok(Some(cached));
+        }
+
+        let yt_res = self.yt.music().get_lyrics(&track.video_id).await;
+        let mut last_err: Option<String> = None;
+
+        let mut resolved: Option<LyricsData> = match yt_res {
+            Ok(yt_lyrics) if !yt_lyrics.lyrics_text.trim().is_empty() => {
+                let parsed_synced = if yt_lyrics.is_synced {
+                    parse_lrc(&yt_lyrics.lyrics_text)
+                } else {
+                    Vec::new()
+                };
+                let is_synced = !parsed_synced.is_empty();
+                let lines = if is_synced {
+                    parsed_synced
+                } else {
+                    plain_lines(&yt_lyrics.lyrics_text)
+                };
+                let source = match yt_lyrics.footer.as_deref().map(str::trim) {
+                    Some(f) if !f.is_empty() => format!("YouTube Music • {f}"),
+                    _ => "YouTube Music".to_string(),
+                };
+                Some(LyricsData {
+                    lines,
+                    is_synced,
+                    source,
+                })
+            }
+            Ok(_) => None,
+            Err(e) => {
+                last_err = Some(format!("YouTube Music lyrics error: {e}"));
+                None
+            }
+        };
+
+        if resolved.is_none() && allow_lrclib_fallback {
+            resolved = fetch_lrclib_lyrics(track).await;
+        }
+
+        if let Some(ref data) = resolved {
+            let mut cache = self.lyrics_cache.write().await;
+            if cache.len() >= MAX_CACHE_ENTRIES {
+                cache.clear();
+            }
+            cache.insert(cache_key, data.clone());
+            return Ok(Some(data.clone()));
+        }
+
+        if let Some(err) = last_err {
+            Err(err)
+        } else {
+            Ok(None)
+        }
     }
 
     pub async fn open_audio_stream(&self, video_id: &str) -> Result<AudioStream, String> {
@@ -827,4 +892,198 @@ fn parse_query_u64(url: &str, prefix: &str) -> Option<u64> {
     url.split(['?', '&'])
         .find_map(|param| param.strip_prefix(prefix))
         .and_then(|val| val.parse().ok())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LrclibResponse {
+    plain_lyrics: Option<String>,
+    synced_lyrics: Option<String>,
+    instrumental: Option<bool>,
+}
+
+fn plain_lines(text: &str) -> Vec<LyricLine> {
+    let mut lines: Vec<LyricLine> = text
+        .lines()
+        .map(|l| LyricLine {
+            text: l.trim_end_matches('\r').to_string(),
+            time_ms: None,
+        })
+        .collect();
+    while lines.last().is_some_and(|l| l.text.trim().is_empty()) {
+        lines.pop();
+    }
+    while lines.first().is_some_and(|l| l.text.trim().is_empty()) {
+        lines.remove(0);
+    }
+    lines
+}
+
+fn parse_lrc_timestamp(tag: &str) -> Option<u64> {
+    let (mins_str, rest) = tag.split_once(':')?;
+    let mins: u64 = mins_str.trim().parse().ok()?;
+    let (secs_str, frac_ms) = if let Some((s, f)) = rest.split_once('.') {
+        let f_trimmed = f.trim();
+        let ms: u64 = match f_trimmed.len() {
+            0 => 0,
+            1 => f_trimmed.parse::<u64>().ok()? * 100,
+            2 => f_trimmed.parse::<u64>().ok()? * 10,
+            _ => f_trimmed[..3].parse::<u64>().ok()?,
+        };
+        (s, ms)
+    } else {
+        (rest, 0)
+    };
+    let secs: u64 = secs_str.trim().parse().ok()?;
+    Some((mins * 60 + secs) * 1000 + frac_ms)
+}
+
+fn parse_lrc(text: &str) -> Vec<LyricLine> {
+    let mut out = Vec::new();
+    for raw_line in text.lines() {
+        let mut rest = raw_line.trim();
+        let mut timestamps = Vec::new();
+        while rest.starts_with('[') {
+            let Some(end_idx) = rest.find(']') else {
+                break;
+            };
+            let tag = &rest[1..end_idx];
+            if let Some(ms) = parse_lrc_timestamp(tag) {
+                timestamps.push(ms);
+                rest = rest[end_idx + 1..].trim_start();
+            } else {
+                // Metadata tag like [ar:...] or [ti:...]
+                timestamps.clear();
+                rest = "";
+                break;
+            }
+        }
+        if timestamps.is_empty() {
+            continue;
+        }
+        let lyric_text = rest.trim().to_string();
+        for ms in timestamps {
+            out.push(LyricLine {
+                text: lyric_text.clone(),
+                time_ms: Some(ms),
+            });
+        }
+    }
+    out.sort_by_key(|l| l.time_ms.unwrap_or(0));
+    out
+}
+
+fn encode_uri_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.as_bytes() {
+        match *byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            b' ' => out.push_str("%20"),
+            b => {
+                use std::fmt::Write;
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
+fn lrclib_to_lyrics_data(item: LrclibResponse) -> Option<LyricsData> {
+    if item.instrumental == Some(true) {
+        return None;
+    }
+    if let Some(synced) = item.synced_lyrics.as_deref() {
+        let lines = parse_lrc(synced);
+        if !lines.is_empty() {
+            return Some(LyricsData {
+                lines,
+                is_synced: true,
+                source: "LRCLIB (Synced)".to_string(),
+            });
+        }
+    }
+    if let Some(plain) = item.plain_lyrics.as_deref() {
+        if !plain.trim().is_empty() {
+            return Some(LyricsData {
+                lines: plain_lines(plain),
+                is_synced: false,
+                source: "LRCLIB".to_string(),
+            });
+        }
+    }
+    None
+}
+
+async fn fetch_lrclib_lyrics(track: &Track) -> Option<LyricsData> {
+    let title = track.title.trim();
+    if title.is_empty() {
+        return None;
+    }
+    let artist = track.artist.trim();
+    let client = shared_http();
+
+    // 1. Exact /api/get when artist is known
+    if !artist.is_empty() {
+        let mut get_url = format!(
+            "https://lrclib.net/api/get?track_name={}&artist_name={}",
+            encode_uri_component(title),
+            encode_uri_component(artist),
+        );
+        if let Some(dur) = track.duration {
+            get_url.push_str(&format!("&duration={}", dur.as_secs()));
+        }
+        if let Ok(resp) = client
+            .get(&get_url)
+            .header("User-Agent", "MetroRust/0.1.0")
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(bytes) = resp.bytes().await {
+                    if let Ok(parsed) = serde_json::from_slice::<LrclibResponse>(&bytes) {
+                        if let Some(data) = lrclib_to_lyrics_data(parsed) {
+                            return Some(data);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Fallback /api/search
+    let mut search_url = format!(
+        "https://lrclib.net/api/search?track_name={}",
+        encode_uri_component(title),
+    );
+    if !artist.is_empty() {
+        search_url.push_str(&format!("&artist_name={}", encode_uri_component(artist)));
+    }
+    let resp = client
+        .get(&search_url)
+        .header("User-Agent", "MetroRust/0.1.0")
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    let items: Vec<LrclibResponse> = serde_json::from_slice(&bytes).ok()?;
+    // Prefer synced result first, then plain
+    let mut plain_candidate = None;
+    for item in items {
+        if let Some(data) = lrclib_to_lyrics_data(item) {
+            if data.is_synced {
+                return Some(data);
+            }
+            if plain_candidate.is_none() {
+                plain_candidate = Some(data);
+            }
+        }
+    }
+    plain_candidate
 }

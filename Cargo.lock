@@ -3174,6 +3174,8 @@ dependencies = [
  "innertube-rs",
  "mpris-server",
  "rodio",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
  "stream-download",
