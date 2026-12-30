@@ -1,7 +1,7 @@
 import { ScrollView, Slider } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TrackItem } from "types.slint";
-import { RailItem, IconButton, SuggestionTile, TrackRow } from "components.slint";
+import { RailItem, IconButton, SuggestionTile, TrackRow, SeekBar } from "components.slint";
 
 export { Theme, TrackItem }
 
@@ -28,6 +28,8 @@ export component AppWindow inherits Window {
     in-out property <string> elapsed-text: "0:00";
     in-out property <string> total-text: "0:00";
     in-out property <float> progress: 0.0;
+    in-out property <int> duration-secs: 0;
+    in-out property <bool> can-seek: false;
     in-out property <image> now-playing-cover;
     in-out property <image> now-playing-blurred-cover;
     in-out property <bool> has-now-playing-cover: false;
@@ -48,6 +50,11 @@ export component AppWindow inherits Window {
     callback prev-track();
     callback next-track();
     callback volume-changed(float);
+    callback seek-to(float);
+
+    pure function format-secs(total: int) -> string {
+        return floor(total / 60) + ":" + (mod(total, 60) < 10 ? "0" : "") + mod(total, 60);
+    }
 
     root-focus := FocusScope {
         key-pressed(event) => {
@@ -429,11 +436,14 @@ export component AppWindow inherits Window {
                     padding-bottom: 12px;
                     spacing: 8px;
 
+                    // Interactive Seekbar Row (Chunk 8.3)
                     HorizontalLayout {
                         spacing: 10px;
 
                         Text {
-                            text: root.elapsed-text;
+                            text: mini-seek.scrubbing
+                                ? root.format-secs(round(mini-seek.display-progress * root.duration-secs))
+                                : root.elapsed-text;
                             color: Theme.text-muted;
                             font-size: 11px;
                             vertical-alignment: center;
@@ -441,22 +451,14 @@ export component AppWindow inherits Window {
                             horizontal-alignment: right;
                         }
 
-                        Rectangle {
+                        VerticalLayout {
                             horizontal-stretch: 1;
-                            height: 4px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 2px;
-                            background: Theme.surface-hover;
-                            clip: true;
+                            alignment: center;
 
-                            Rectangle {
-                                x: 0px;
-                                height: 100%;
-                                width: parent.width * root.progress;
-                                border-radius: 2px;
-                                background: Theme.accent;
-                                animate width { duration: 200ms; easing: linear; }
-                                animate background { duration: 300ms; }
+                            mini-seek := SeekBar {
+                                progress: root.progress;
+                                interactive: root.can-seek;
+                                seek-requested(ratio) => { root.seek-to(ratio); }
                             }
                         }
 
@@ -681,7 +683,7 @@ export component AppWindow inherits Window {
                     alignment: center;
                     spacing: 56px;
 
-                    // Left: Large rounded square album art (outer shadow + inner clip)
+                    // Left: Large rounded square album art
                     VerticalLayout {
                         alignment: center;
                         min-width: fs-overlay.art-size;
@@ -749,49 +751,27 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Progress Bar + Timestamps
+                        // Progress Bar + Timestamps (Chunk 8.3)
                         VerticalLayout {
-                            spacing: 8px;
+                            spacing: 6px;
 
-                            Rectangle {
-                                height: 16px;
-                                property <length> thumb-size: 12px;
-
-                                Rectangle {
-                                    x: 0px;
-                                    y: (parent.height - 4px) / 2;
-                                    width: parent.width;
-                                    height: 4px;
-                                    border-radius: 2px;
-                                    background: #ffffff38;
-                                }
-
-                                Rectangle {
-                                    x: 0px;
-                                    y: (parent.height - 4px) / 2;
-                                    width: parent.width * root.progress;
-                                    height: 4px;
-                                    border-radius: 2px;
-                                    background: #ffffff;
-                                    animate width { duration: 200ms; easing: linear; }
-                                }
-
-                                Rectangle {
-                                    x: max(0px, min(parent.width - parent.thumb-size, parent.width * root.progress - parent.thumb-size / 2));
-                                    y: (parent.height - parent.thumb-size) / 2;
-                                    width: parent.thumb-size;
-                                    height: parent.thumb-size;
-                                    border-radius: parent.thumb-size / 2;
-                                    background: #ffffff;
-                                    animate x { duration: 200ms; easing: linear; }
-                                }
+                            fs-seek := SeekBar {
+                                progress: root.progress;
+                                interactive: root.can-seek;
+                                track-color: #ffffff38;
+                                fill-color: #ffffff;
+                                thumb-color: #ffffff;
+                                always-show-thumb: true;
+                                seek-requested(ratio) => { root.seek-to(ratio); }
                             }
 
                             HorizontalLayout {
                                 alignment: space-between;
 
                                 Text {
-                                    text: root.elapsed-text;
+                                    text: fs-seek.scrubbing
+                                        ? root.format-secs(round(fs-seek.display-progress * root.duration-secs))
+                                        : root.elapsed-text;
                                     color: #e0e0ea;
                                     font-size: 12px;
                                 }

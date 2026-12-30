@@ -261,6 +261,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let search_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let queue_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let cover_cache: CoverCache = Arc::new(Mutex::new(HashMap::new()));
+    let current_duration: Arc<Mutex<Option<Duration>>> = Arc::new(Mutex::new(None));
 
     let tx = handle.cmd_tx.clone();
     let ui_weak = ui.as_weak();
@@ -366,11 +367,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         let _ = tx.send(Command::SetVolume(vol / 100.0));
     });
 
+    let tx = handle.cmd_tx.clone();
+    let dur_ref = Arc::clone(&current_duration);
+    ui.on_seek_to(move |ratio| {
+        if let Ok(guard) = dur_ref.lock() {
+            if let Some(total) = *guard {
+                let target_secs = total.as_secs_f64() * (ratio.clamp(0.0, 1.0) as f64);
+                let _ = tx.send(Command::Seek(Duration::from_secs_f64(target_secs)));
+            }
+        }
+    });
+
     let ui_weak = ui.as_weak();
     let home_bg = Arc::clone(&home_tracks);
     let results_bg = Arc::clone(&search_tracks);
     let queue_bg = Arc::clone(&queue_tracks);
     let cache_bg = Arc::clone(&cover_cache);
+    let dur_bg = Arc::clone(&current_duration);
     let rt_handle = rt.handle().clone();
     let mut evt_rx = handle.subscribe();
 
@@ -417,6 +430,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let results_bg = Arc::clone(&results_bg);
                     let queue_bg = Arc::clone(&queue_bg);
                     let cache_ui = Arc::clone(&cache_bg);
+                    let dur_ui = Arc::clone(&dur_bg);
 
                     let _ = ui_weak.upgrade_in_event_loop(move |ui| match evt {
                         Event::HomeLoaded(tracks) => {
@@ -442,10 +456,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                             ui.set_status_text(format!("{count} songs for '{query}'").into());
                         }
                         Event::TrackChanged(Some(track)) => {
+                            if let Ok(mut guard) = dur_ui.lock() {
+                                *guard = track.duration;
+                            }
                             ui.set_current_video_id(track.video_id.into());
                             ui.set_now_playing(track.title.into());
                             ui.set_artist_text(track.artist.into());
                             ui.set_elapsed_text("0:00".into());
+                            ui.set_duration_secs(
+                                track.duration.map(|d| d.as_secs() as i32).unwrap_or(0),
+                            );
+                            ui.set_can_seek(track.duration.is_some());
                             ui.set_total_text(
                                 track
                                     .duration
@@ -470,11 +491,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                         }
                         Event::TrackChanged(None) => {
+                            if let Ok(mut guard) = dur_ui.lock() {
+                                *guard = None;
+                            }
                             ui.set_current_video_id("".into());
                             ui.set_now_playing("Nothing playing".into());
                             ui.set_artist_text("".into());
                             ui.set_elapsed_text("0:00".into());
                             ui.set_total_text("0:00".into());
+                            ui.set_duration_secs(0);
+                            ui.set_can_seek(false);
                             ui.set_progress(0.0);
                             ui.set_has_now_playing_cover(false);
                             apply_palette(&ui, DynamicPalette::default());
@@ -500,6 +526,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         Event::Progress { position, duration } => {
                             ui.set_elapsed_text(format_duration(position).into());
                             if let Some(total) = duration {
+                                if let Ok(mut guard) = dur_ui.lock() {
+                                    *guard = Some(total);
+                                }
+                                ui.set_duration_secs(total.as_secs() as i32);
+                                ui.set_can_seek(true);
                                 ui.set_total_text(format_duration(total).into());
                                 let secs = total.as_secs_f32();
                                 let ratio = if secs > 0.0 {
@@ -510,6 +541,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 ui.set_progress(ratio);
                             } else {
                                 ui.set_total_text("--:--".into());
+                                ui.set_can_seek(false);
                                 ui.set_progress(0.0);
                             }
                         }

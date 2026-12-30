@@ -1,6 +1,6 @@
 use crate::audio::{self, AudioOutput};
 use crate::models::{Command, Event, PlaybackStatus, Track};
-use crate::source::YouTubeSource;
+use crate::source::{ActiveDownload, AudioStream, YouTubeSource};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
 
 const MAX_HISTORY: usize = 50;
-const DEFAULT_HOME_LIMIT: usize = 20;
 const DEFAULT_SEARCH_LIMIT: usize = 10;
+const DEFAULT_HOME_LIMIT: usize = 20;
 const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
 
 enum SearchAction {
@@ -19,6 +19,8 @@ enum SearchAction {
 }
 
 enum InternalEvent {
+    HomeDone(Vec<Track>),
+    HomeFailed(String),
     SearchDone {
         query: String,
         tracks: Vec<Track>,
@@ -32,16 +34,27 @@ enum InternalEvent {
         load_id: u64,
         track: Track,
     },
+    DownloadStarted {
+        load_id: u64,
+        download: ActiveDownload,
+    },
     Loaded {
         load_id: u64,
+    },
+    SeekApplied {
+        load_id: u64,
+        position: Duration,
+        was_paused: bool,
+    },
+    SeekFailed {
+        load_id: u64,
+        error: String,
     },
     LoadFailed {
         load_id: u64,
         title: String,
         error: String,
     },
-    HomeDone(Vec<Track>),
-    HomeFailed(String),
 }
 
 pub struct EngineHandle {
@@ -76,6 +89,8 @@ struct PlayerState {
     history: Vec<Track>,
     volume: f32,
     load_counter: Arc<AtomicU64>,
+    active_download: Option<ActiveDownload>,
+    is_seeking: bool,
     evt_tx: broadcast::Sender<Event>,
 }
 
@@ -88,6 +103,8 @@ impl PlayerState {
             history: Vec::new(),
             volume: 1.0,
             load_counter: Arc::new(AtomicU64::new(0)),
+            active_download: None,
+            is_seeking: false,
             evt_tx,
         }
     }
@@ -128,6 +145,12 @@ impl PlayerState {
         self.load_counter.load(Ordering::Acquire) == id
     }
 
+    fn cancel_active_download(&mut self) {
+        if let Some(dl) = self.active_download.take() {
+            dl.cancel();
+        }
+    }
+
     fn prewarm_next(&self, source: &Arc<YouTubeSource>) {
         if let Some(next_track) = self.queue.front().cloned() {
             let source = Arc::clone(source);
@@ -139,6 +162,8 @@ impl PlayerState {
 
     fn stop_playback(&mut self, audio: &AudioOutput, record_history: bool) {
         self.cancel_pending();
+        self.is_seeking = false;
+        self.cancel_active_download();
         audio.clear();
         if let Some(prev) = self.current.take() {
             if record_history
@@ -169,6 +194,8 @@ impl PlayerState {
         }
 
         let load_id = self.cancel_pending();
+        self.is_seeking = false;
+        self.cancel_active_download();
         audio.clear();
 
         self.current = Some(track.clone());
@@ -180,7 +207,6 @@ impl PlayerState {
             duration: track.duration,
         });
 
-        // 1. Enrich artist/duration in parallel so it NEVER delays audio startup
         if track.artist.is_empty() || track.duration.is_none() {
             let meta_source = Arc::clone(source);
             let meta_track = track.clone();
@@ -197,9 +223,8 @@ impl PlayerState {
             });
         }
 
-        // 2. Open and decode the audio stream immediately
         let stream_source = Arc::clone(source);
-        let player = audio.player_handle();
+        let handles = audio.handles();
         let load_counter = Arc::clone(&self.load_counter);
         let internal_tx = internal_tx.clone();
         let video_id = track.video_id.clone();
@@ -220,11 +245,30 @@ impl PlayerState {
             };
 
             if load_counter.load(Ordering::Acquire) != load_id {
+                if let AudioStream::LiveStream { download, .. } = stream {
+                    download.cancel();
+                }
                 return;
             }
 
+            if let AudioStream::LiveStream { download, .. } = &stream {
+                let _ = internal_tx.send(InternalEvent::DownloadStarted {
+                    load_id,
+                    download: download.clone(),
+                });
+            }
+
             let decode_start = Instant::now();
-            match audio::load_and_play(player, stream, load_counter, load_id).await {
+            match audio::load_and_play(
+                handles,
+                stream,
+                Duration::ZERO,
+                false,
+                load_counter,
+                load_id,
+            )
+            .await
+            {
                 Ok(true) => {
                     eprintln!(
                         "[perf] decode: {}ms | total time-to-audio: {}ms",
@@ -244,8 +288,125 @@ impl PlayerState {
             }
         });
 
-        // 3. Pre-resolve the next queued track while this one plays
         self.prewarm_next(source);
+    }
+
+    fn seek_to(
+        &mut self,
+        pos: Duration,
+        source: &Arc<YouTubeSource>,
+        audio: &AudioOutput,
+        internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    ) {
+        if !matches!(self.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
+            return;
+        }
+        let Some(track) = self.current.clone() else {
+            return;
+        };
+
+        let target = match track.duration {
+            Some(total) if total > Duration::from_secs(1) => {
+                pos.min(total - Duration::from_millis(500))
+            }
+            _ => pos,
+        };
+
+        // Fast path: already backed by a seekable local file (~2ms)
+        if audio.is_seekable() {
+            match audio.try_seek(target) {
+                Ok(()) => {
+                    self.emit(Event::Progress {
+                        position: target,
+                        duration: track.duration,
+                    });
+                }
+                Err(e) => {
+                    eprintln!("[error] Seek failed: {e}");
+                    self.emit(Event::Error(format!("Seek failed: {e}")));
+                }
+            }
+            return;
+        }
+
+        // Upgrade path: switch from live stream to the cached seekable file
+        let was_paused = self.status == PlaybackStatus::Paused;
+        let load_id = self.cancel_pending();
+        self.is_seeking = true;
+
+        // Keep the UI thumb at the requested position right away
+        self.emit(Event::Progress {
+            position: target,
+            duration: track.duration,
+        });
+
+        let already_cached = source.cached_audio_file(&track.video_id);
+        let active_dl = self.active_download.clone();
+
+        if already_cached.is_none() && active_dl.as_ref().is_none_or(|d| !d.is_ready()) {
+            self.emit(Event::PlaybackStateChanged(PlaybackStatus::Loading));
+        }
+
+        let handles = audio.handles();
+        let load_counter = Arc::clone(&self.load_counter);
+        let internal_tx = internal_tx.clone();
+
+        tokio::spawn(async move {
+            let t = Instant::now();
+            let file_info = if let Some(cached) = already_cached {
+                Ok(cached)
+            } else if let Some(dl) = active_dl {
+                dl.wait_ready().await
+            } else {
+                Err("Track is not cached yet".into())
+            };
+
+            if load_counter.load(Ordering::Acquire) != load_id {
+                return;
+            }
+
+            let (path, byte_len) = match file_info {
+                Ok(info) => info,
+                Err(error) => {
+                    let _ = internal_tx.send(InternalEvent::SeekFailed { load_id, error });
+                    return;
+                }
+            };
+
+            let stream = AudioStream::CachedFile {
+                path,
+                byte_len,
+                hint: "mp4",
+            };
+
+            match audio::load_and_play(
+                handles,
+                stream,
+                target,
+                was_paused,
+                load_counter,
+                load_id,
+            )
+            .await
+            {
+                Ok(true) => {
+                    eprintln!(
+                        "[perf] seek upgrade to {:?}: {}ms",
+                        target,
+                        t.elapsed().as_millis()
+                    );
+                    let _ = internal_tx.send(InternalEvent::SeekApplied {
+                        load_id,
+                        position: target,
+                        was_paused,
+                    });
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let _ = internal_tx.send(InternalEvent::SeekFailed { load_id, error });
+                }
+            }
+        });
     }
 
     fn enqueue_or_play(
@@ -265,6 +426,28 @@ impl PlayerState {
             }
         }
     }
+}
+
+fn spawn_home_load(
+    source: &Arc<YouTubeSource>,
+    internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    force_refresh: bool,
+) {
+    let source = Arc::clone(source);
+    let internal_tx = internal_tx.clone();
+    tokio::spawn(async move {
+        match source
+            .get_home_suggestions(force_refresh, DEFAULT_HOME_LIMIT)
+            .await
+        {
+            Ok(tracks) => {
+                let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+            }
+            Err(error) => {
+                let _ = internal_tx.send(InternalEvent::HomeFailed(error));
+            }
+        }
+    });
 }
 
 fn spawn_search(
@@ -291,28 +474,6 @@ fn spawn_search(
     });
 }
 
-fn spawn_home_load(
-    source: &Arc<YouTubeSource>,
-    internal_tx: &mpsc::UnboundedSender<InternalEvent>,
-    force_refresh: bool,
-) {
-    let source = Arc::clone(source);
-    let internal_tx = internal_tx.clone();
-    tokio::spawn(async move {
-        match source
-            .get_home_suggestions(force_refresh, DEFAULT_HOME_LIMIT)
-            .await
-        {
-            Ok(tracks) => {
-                let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
-            }
-            Err(error) => {
-                let _ = internal_tx.send(InternalEvent::HomeFailed(error));
-            }
-        }
-    });
-}
-
 async fn engine_loop(
     audio: AudioOutput,
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
@@ -333,7 +494,7 @@ async fn engine_loop(
     loop {
         tokio::select! {
             _ = tick.tick() => {
-                if state.status == PlaybackStatus::Playing {
+                if state.status == PlaybackStatus::Playing && !state.is_seeking {
                     if audio.is_empty() {
                         if let Some(next_track) = state.queue.pop_front() {
                             state.emit_queue();
@@ -352,7 +513,6 @@ async fn engine_loop(
 
             Some(internal) = internal_rx.recv() => {
                 match internal {
-
                     InternalEvent::HomeDone(tracks) => {
                         state.emit(Event::HomeLoaded(tracks));
                     }
@@ -360,7 +520,6 @@ async fn engine_loop(
                         eprintln!("[error] Home load failed: {error}");
                         state.emit(Event::Error(format!("Home load failed: {error}")));
                     }
-
                     InternalEvent::SearchDone { query, tracks, action } => match action {
                         SearchAction::Display => {
                             state.emit(Event::SearchResults { query, tracks });
@@ -387,12 +546,21 @@ async fn engine_loop(
                         if state.is_current_load(load_id) {
                             state.current = Some(track.clone());
                             state.emit(Event::TrackChanged(Some(track.clone())));
-                            if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
+                            if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused)
+                                && !state.is_seeking
+                            {
                                 state.emit(Event::Progress {
                                     position: audio.position(),
                                     duration: track.duration,
                                 });
                             }
+                        }
+                    }
+                    InternalEvent::DownloadStarted { load_id, download } => {
+                        if state.is_current_load(load_id) {
+                            state.active_download = Some(download);
+                        } else {
+                            download.cancel();
                         }
                     }
                     InternalEvent::Loaded { load_id } => {
@@ -405,9 +573,34 @@ async fn engine_loop(
                             });
                         }
                     }
+                    InternalEvent::SeekApplied { load_id, position, was_paused } => {
+                        if state.is_current_load(load_id) {
+                            state.is_seeking = false;
+                            state.status = if was_paused {
+                                PlaybackStatus::Paused
+                            } else {
+                                PlaybackStatus::Playing
+                            };
+                            state.emit(Event::PlaybackStateChanged(state.status));
+                            state.emit(Event::Progress {
+                                position,
+                                duration: state.current.as_ref().and_then(|t| t.duration),
+                            });
+                        }
+                    }
+                    InternalEvent::SeekFailed { load_id, error } => {
+                        if state.is_current_load(load_id) {
+                            state.is_seeking = false;
+                            eprintln!("[error] Seek failed: {error}");
+                            state.emit(Event::PlaybackStateChanged(state.status));
+                            state.emit(Event::Error(format!("Seek failed: {error}")));
+                        }
+                    }
                     InternalEvent::LoadFailed { load_id, title, error } => {
                         if state.is_current_load(load_id) {
                             eprintln!("[error] Failed to play '{title}': {error}");
+                            state.is_seeking = false;
+                            state.cancel_active_download();
                             state.status = PlaybackStatus::Stopped;
                             state.emit(Event::PlaybackStateChanged(PlaybackStatus::Stopped));
                             state.emit(Event::Error(format!("Failed to play '{title}': {error}")));
@@ -487,15 +680,7 @@ async fn engine_loop(
                         if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused)
                             && audio.position() > RESTART_THRESHOLD
                         {
-                            match audio.try_seek(Duration::ZERO) {
-                                Ok(()) => {
-                                    state.emit(Event::Progress {
-                                        position: Duration::ZERO,
-                                        duration: state.current.as_ref().and_then(|t| t.duration),
-                                    });
-                                }
-                                Err(e) => state.emit(Event::Error(format!("Seek failed: {e}"))),
-                            }
+                            state.seek_to(Duration::ZERO, &source, &audio, &internal_tx);
                         } else if let Some(prev_track) = state.history.pop() {
                             if let Some(curr) = state.current.take() {
                                 if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
@@ -505,21 +690,11 @@ async fn engine_loop(
                             }
                             state.start_track(prev_track, false, &source, &audio, &internal_tx);
                         } else if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
-                            let _ = audio.try_seek(Duration::ZERO);
+                            state.seek_to(Duration::ZERO, &source, &audio, &internal_tx);
                         }
                     }
                     Command::Seek(pos) => {
-                        if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
-                            match audio.try_seek(pos) {
-                                Ok(()) => {
-                                    state.emit(Event::Progress {
-                                        position: pos,
-                                        duration: state.current.as_ref().and_then(|t| t.duration),
-                                    });
-                                }
-                                Err(e) => state.emit(Event::Error(format!("Seek failed: {e}"))),
-                            }
-                        }
+                        state.seek_to(pos, &source, &audio, &internal_tx);
                     }
                     Command::SetVolume(vol) => {
                         let clamped = audio.set_volume(vol);

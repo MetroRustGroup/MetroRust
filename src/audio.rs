@@ -1,12 +1,22 @@
 use crate::source::AudioStream;
-use rodio::{Decoder, DeviceSinkBuilder, Player};
+use rodio::{Decoder, DeviceSinkBuilder, Player, Source};
+use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
+#[derive(Clone)]
+pub struct AudioHandles {
+    pub player: Arc<Player>,
+    pub seek_offset_ms: Arc<AtomicU64>,
+    pub is_seekable: Arc<AtomicBool>,
+}
+
 pub struct AudioOutput {
     player: Arc<Player>,
+    seek_offset_ms: Arc<AtomicU64>,
+    is_seekable: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
 }
@@ -41,13 +51,19 @@ impl AudioOutput {
 
         Ok(Self {
             player,
+            seek_offset_ms: Arc::new(AtomicU64::new(0)),
+            is_seekable: Arc::new(AtomicBool::new(false)),
             shutdown,
             thread: Some(thread),
         })
     }
 
-    pub fn player_handle(&self) -> Arc<Player> {
-        Arc::clone(&self.player)
+    pub fn handles(&self) -> AudioHandles {
+        AudioHandles {
+            player: Arc::clone(&self.player),
+            seek_offset_ms: Arc::clone(&self.seek_offset_ms),
+            is_seekable: Arc::clone(&self.is_seekable),
+        }
     }
 
     pub fn pause(&self) {
@@ -60,10 +76,22 @@ impl AudioOutput {
 
     pub fn clear(&self) {
         self.player.clear();
+        self.seek_offset_ms.store(0, Ordering::Release);
+        self.is_seekable.store(false, Ordering::Release);
+    }
+
+    pub fn is_seekable(&self) -> bool {
+        self.is_seekable.load(Ordering::Acquire)
     }
 
     pub fn try_seek(&self, pos: Duration) -> Result<(), String> {
-        self.player.try_seek(pos).map_err(|e| e.to_string())
+        if !self.is_seekable() {
+            return Err("Stream is still buffering".into());
+        }
+        self.player.try_seek(pos).map_err(|e| e.to_string())?;
+        // After a native player seek, rodio reports the absolute position directly
+        self.seek_offset_ms.store(0, Ordering::Release);
+        Ok(())
     }
 
     pub fn set_volume(&self, vol: f32) -> f32 {
@@ -73,7 +101,8 @@ impl AudioOutput {
     }
 
     pub fn position(&self) -> Duration {
-        self.player.get_pos()
+        let offset = Duration::from_millis(self.seek_offset_ms.load(Ordering::Acquire));
+        offset + self.player.get_pos()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -92,11 +121,13 @@ impl Drop for AudioOutput {
     }
 }
 
-/// Decodes and starts playback on a blocking thread, aborting if a newer load superseded it.
+/// Decodes and starts playback on a blocking thread, aborting if superseded.
 /// Returns `Ok(true)` if started, `Ok(false)` if cancelled.
 pub async fn load_and_play(
-    player: Arc<Player>,
+    handles: AudioHandles,
     stream: AudioStream,
+    initial_pos: Duration,
+    start_paused: bool,
     load_counter: Arc<AtomicU64>,
     expected_id: u64,
 ) -> Result<bool, String> {
@@ -105,21 +136,64 @@ pub async fn load_and_play(
             return Ok(false);
         }
 
-        let source = Decoder::builder()
-            .with_data(stream.reader)
-            .with_hint(stream.hint)
-            .with_seekable(false)
-            .build()
-            .map_err(|e| e.to_string())?;
+        match stream {
+            AudioStream::CachedFile {
+                path,
+                byte_len,
+                hint,
+            } => {
+                let file = File::open(&path).map_err(|e| e.to_string())?;
+                let mut source = Decoder::builder()
+                    .with_data(file)
+                    .with_byte_len(byte_len)
+                    .with_hint(hint)
+                    .with_seekable(true)
+                    .build()
+                    .map_err(|e| e.to_string())?;
 
-        if load_counter.load(Ordering::Acquire) != expected_id {
-            return Ok(false);
+                if initial_pos > Duration::ZERO {
+                    source.try_seek(initial_pos).map_err(|e| e.to_string())?;
+                }
+
+                if load_counter.load(Ordering::Acquire) != expected_id {
+                    return Ok(false);
+                }
+
+                handles.player.pause();
+                handles.player.clear();
+                handles.player.append(source);
+                handles
+                    .seek_offset_ms
+                    .store(initial_pos.as_millis() as u64, Ordering::Release);
+                handles.is_seekable.store(true, Ordering::Release);
+                if !start_paused {
+                    handles.player.play();
+                }
+                Ok(true)
+            }
+            AudioStream::LiveStream { reader, hint, .. } => {
+                let source = Decoder::builder()
+                    .with_data(reader)
+                    .with_hint(hint)
+                    .with_seekable(false)
+                    .build()
+                    .map_err(|e| e.to_string())?;
+
+                if load_counter.load(Ordering::Acquire) != expected_id {
+                    return Ok(false);
+                }
+
+                handles.player.pause();
+                handles.player.clear();
+                handles.player.append(source);
+                handles.seek_offset_ms.store(0, Ordering::Release);
+                handles.is_seekable.store(false, Ordering::Release);
+                if !start_paused {
+                    handles.player.play();
+                }
+                Ok(true)
+            }
         }
-
-        player.clear();
-        player.append(source);
-        player.play();
-        Ok(true)
     })
     .await
     .map_err(|e| format!("Decoder task failed: {e}"))?
