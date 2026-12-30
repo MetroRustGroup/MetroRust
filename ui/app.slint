@@ -55,6 +55,7 @@ export component AppWindow inherits Window {
     in-out property <bool> fs-show-lyrics: false;
     in-out property <bool> show-side-panel: false;
     in-out property <int> side-panel-tab: 0; // 0 = Queue, 1 = Lyrics
+    in-out property <bool> show-volume-popup: false;
 
     callback search(string);
     callback search-edited(string);
@@ -89,6 +90,10 @@ export component AppWindow inherits Window {
     }
 
     root-focus := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 if (root.show-fullscreen-player) {
@@ -101,6 +106,10 @@ export component AppWindow inherits Window {
                 }
                 if (root.show-side-panel) {
                     root.show-side-panel = false;
+                    return accept;
+                }
+                if (root.show-volume-popup) {
+                    root.show-volume-popup = false;
                     return accept;
                 }
             }
@@ -140,6 +149,21 @@ export component AppWindow inherits Window {
                             clicked => {
                                 root.show-suggestions = false;
                                 root.active-tab = 0;
+                            }
+                        }
+
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: "→";
+                            size: 34px;
+                            icon-size: 16px;
+                            clicked => {
+                                root.show-suggestions = false;
+                                if (root.search-results.length > 0) {
+                                    root.active-tab = 4;
+                                } else {
+                                    root.active-tab = 3;
+                                }
                             }
                         }
 
@@ -476,39 +500,117 @@ export component AppWindow inherits Window {
                             property <length> gap: 12px;
                             property <length> gutter: 14px;
                             property <length> usable-w: max(312px, self.width - 2 * self.pad - self.gutter);
+                            property <length> chips-h: 42px;
                             property <int> cols: max(2, floor((self.usable-w + self.gap) / (152px + self.gap)));
                             property <length> tile-size: (self.usable-w - (self.cols - 1) * self.gap) / self.cols;
 
                             property <int> sd-rows: root.speed-dial-tracks.length > 0
                                 ? max(1, floor((root.speed-dial-tracks.length + self.cols - 1) / self.cols))
                                 : 0;
+                            property <length> sd-top: self.pad + self.chips-h;
                             property <length> sd-block-h: self.sd-rows > 0
-                                ? (34px + self.sd-rows * self.tile-size + max(0, self.sd-rows - 1) * self.gap + 22px)
+                                ? (40px + self.sd-rows * self.tile-size + max(0, self.sd-rows - 1) * self.gap + 24px)
                                 : 0px;
 
-                            property <length> sugg-header-y: self.pad + self.sd-block-h;
-                            property <length> sugg-top: self.sugg-header-y + (root.speed-dial-tracks.length > 0 ? 34px : 0px);
+                            property <length> sugg-header-y: self.sd-top + self.sd-block-h;
+                            property <length> sugg-top: self.sugg-header-y + (root.home-tracks.length > 0 ? 40px : 0px);
+                            property <int> list-cols: max(1, min(3, floor((self.usable-w + self.gap) / (260px + self.gap))));
+                            property <length> list-col-w: (self.usable-w - (self.list-cols - 1) * self.gap) / self.list-cols;
+                            property <length> list-row-h: 58px;
+                            property <length> list-gap-y: 6px;
                             property <int> sugg-rows: root.home-tracks.length > 0
-                                ? max(1, floor((root.home-tracks.length + self.cols - 1) / self.cols))
+                                ? max(1, floor((root.home-tracks.length + self.list-cols - 1) / self.list-cols))
                                 : 0;
                             property <length> sugg-block-h: self.sugg-rows > 0
-                                ? (self.sugg-rows * self.tile-size + max(0, self.sugg-rows - 1) * self.gap)
+                                ? (self.sugg-rows * self.list-row-h + max(0, self.sugg-rows - 1) * self.list-gap-y + 24px)
                                 : 0px;
 
-                            content-height: self.sugg-top + self.sugg-block-h + self.pad;
+                            property <length> la-header-y: self.sugg-top + self.sugg-block-h;
+                            property <length> la-top: self.la-header-y + (root.history-tracks.length > 0 ? 40px : 0px);
+                            property <length> la-block-h: root.history-tracks.length > 0 ? 196px : 0px;
 
-                            if root.speed-dial-tracks.length > 0 : Text {
+                            content-height: self.la-top + self.la-block-h + self.pad;
+
+                            // Mood / Genre Filter Chips
+                            HorizontalLayout {
                                 x: home-scroll.pad;
                                 y: home-scroll.pad;
-                                text: "Speed dial";
-                                color: Theme.text-primary;
-                                font-size: 16px;
-                                font-weight: 700;
+                                width: home-scroll.usable-w;
+                                height: 32px;
+                                spacing: 8px;
+
+                                for mood in ["Podcasts", "Romance", "Relax", "Feel good", "Sleep", "Energize", "Party", "Sad", "Workout", "Commute", "Focus"] : Rectangle {
+                                    height: 30px;
+                                    border-radius: 8px;
+                                    background: mood-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    animate background { duration: 140ms; }
+
+                                    mood-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show-suggestions = false;
+                                            root.search-query = mood;
+                                            root.active-tab = 4;
+                                            root.status-text = "Searching '" + mood + "'...";
+                                            root.search(mood);
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        Text {
+                                            text: mood;
+                                            color: Theme.text-primary;
+                                            font-size: 12px;
+                                            font-weight: 500;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.speed-dial-tracks.length > 0 : HorizontalLayout {
+                                x: home-scroll.pad;
+                                y: home-scroll.sd-top;
+                                width: home-scroll.usable-w;
+                                height: 32px;
+                                alignment: space-between;
+
+                                Text {
+                                    text: "Speed dial";
+                                    color: Theme.text-primary;
+                                    font-size: 21px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 14px;
+                                    background: sd-more-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                                    sd-more-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.active-tab = 2; }
+                                    }
+                                    Text {
+                                        text: "›";
+                                        color: Theme.text-primary;
+                                        font-size: 16px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
 
                             for item[idx] in root.speed-dial-tracks : SuggestionTile {
                                 x: home-scroll.pad + mod(idx, home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
-                                y: home-scroll.pad + 34px + floor(idx / home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
+                                y: home-scroll.sd-top + 40px + floor(idx / home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
                                 width: home-scroll.tile-size;
                                 height: home-scroll.tile-size;
                                 item: item;
@@ -517,24 +619,157 @@ export component AppWindow inherits Window {
                                 queue-clicked => { root.queue-speed-dial(idx); }
                             }
 
-                            if root.speed-dial-tracks.length > 0 && root.home-tracks.length > 0 : Text {
+                            if root.home-tracks.length > 0 : HorizontalLayout {
                                 x: home-scroll.pad;
                                 y: home-scroll.sugg-header-y;
-                                text: "Suggested for you";
-                                color: Theme.text-primary;
-                                font-size: 16px;
-                                font-weight: 700;
+                                width: home-scroll.usable-w;
+                                height: 32px;
+                                alignment: space-between;
+
+                                Text {
+                                    text: "Trending songs for you";
+                                    color: Theme.text-primary;
+                                    font-size: 21px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 14px;
+                                    background: tr-more-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                                    tr-more-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.refresh-home(); }
+                                    }
+                                    Text {
+                                        text: "›";
+                                        color: Theme.text-primary;
+                                        font-size: 16px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
 
-                            for item[idx] in root.home-tracks : SuggestionTile {
-                                x: home-scroll.pad + mod(idx, home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
-                                y: home-scroll.sugg-top + floor(idx / home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
-                                width: home-scroll.tile-size;
-                                height: home-scroll.tile-size;
+                            for item[idx] in root.home-tracks : TrackRow {
+                                x: home-scroll.pad + mod(idx, home-scroll.list-cols) * (home-scroll.list-col-w + home-scroll.gap);
+                                y: home-scroll.sugg-top + floor(idx / home-scroll.list-cols) * (home-scroll.list-row-h + home-scroll.list-gap-y);
+                                width: home-scroll.list-col-w;
+                                height: home-scroll.list-row-h;
                                 item: item;
                                 is-active: item.video-id == root.current-video-id;
-                                tile-clicked => { root.play-home(idx); }
-                                queue-clicked => { root.queue-home(idx); }
+                                action-icon: "+";
+                                row-clicked => { root.play-home(idx); }
+                                action-clicked => { root.queue-home(idx); }
+                            }
+
+                            if root.history-tracks.length > 0 : HorizontalLayout {
+                                x: home-scroll.pad;
+                                y: home-scroll.la-header-y;
+                                width: home-scroll.usable-w;
+                                height: 32px;
+                                alignment: space-between;
+
+                                Text {
+                                    text: "Listen again";
+                                    color: Theme.text-primary;
+                                    font-size: 21px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 14px;
+                                    background: la-more-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                                    la-more-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.active-tab = 2; }
+                                    }
+                                    Text {
+                                        text: "›";
+                                        color: Theme.text-primary;
+                                        font-size: 16px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if root.history-tracks.length > 0 : ScrollView {
+                                x: home-scroll.pad;
+                                y: home-scroll.la-top;
+                                width: home-scroll.usable-w;
+                                height: 196px;
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: start;
+
+                                    for item[idx] in root.history-tracks : Rectangle {
+                                        width: 136px;
+                                        height: 186px;
+                                        border-radius: 10px;
+                                        background: la-card-ta.has-hover ? Theme.surface-high : transparent;
+                                        animate background { duration: 140ms; }
+
+                                        la-card-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.play-history(idx); }
+                                        }
+
+                                        VerticalLayout {
+                                            padding: 4px;
+                                            spacing: 6px;
+
+                                            Rectangle {
+                                                width: 128px;
+                                                height: 128px;
+                                                border-radius: 10px;
+                                                background: Theme.surface-high;
+                                                border-width: item.video-id == root.current-video-id ? 2px : 0px;
+                                                border-color: Theme.accent;
+                                                clip: true;
+
+                                                if item.has-cover : Image {
+                                                    source: item.cover;
+                                                    width: 100%;
+                                                    height: 100%;
+                                                    image-fit: cover;
+                                                }
+                                                if !item.has-cover : Text {
+                                                    text: "♪";
+                                                    color: Theme.text-muted;
+                                                    font-size: 30px;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: item.title;
+                                                color: item.video-id == root.current-video-id ? Theme.accent : Theme.text-primary;
+                                                font-size: 13px;
+                                                font-weight: 600;
+                                                overflow: elide;
+                                            }
+
+                                            Text {
+                                                text: (item.is-liked ? "♥ " : "") + item.artist + (item.duration != "" ? " • " + item.duration : "");
+                                                color: Theme.text-secondary;
+                                                font-size: 11px;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -1042,16 +1277,16 @@ export component AppWindow inherits Window {
 
             // 3. Docked Bottom Player Bar
             Rectangle {
-                height: 98px;
+                height: 92px;
                 background: Theme.player-bg;
                 animate background { duration: 350ms; easing: ease-out; }
 
                 VerticalLayout {
-                    padding-left: 20px;
-                    padding-right: 20px;
-                    padding-top: 10px;
-                    padding-bottom: 12px;
-                    spacing: 8px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    padding-top: 8px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
 
                     HorizontalLayout {
                         spacing: 10px;
@@ -1074,6 +1309,11 @@ export component AppWindow inherits Window {
                             mini-seek := SeekBar {
                                 progress: root.progress;
                                 interactive: root.can-seek;
+                                wavy: true;
+                                track-color: #ffffff30;
+                                fill-color: #ffffff;
+                                thumb-color: #ffffff;
+                                always-show-thumb: true;
                                 seek-requested(ratio) => { root.seek-to(ratio); }
                             }
                         }
@@ -1088,14 +1328,14 @@ export component AppWindow inherits Window {
                     }
 
                     HorizontalLayout {
-                        spacing: 16px;
+                        spacing: 14px;
                         vertical-stretch: 1;
 
                         // Left: Track Info + Like Heart Button
                         HorizontalLayout {
                             horizontal-stretch: 1;
                             min-width: 190px;
-                            spacing: 6px;
+                            spacing: 8px;
 
                             Rectangle {
                                 horizontal-stretch: 1;
@@ -1118,10 +1358,10 @@ export component AppWindow inherits Window {
                                     spacing: 12px;
 
                                     Rectangle {
-                                        width: 50px;
-                                        height: 50px;
+                                        width: 46px;
+                                        height: 46px;
                                         y: (parent.height - self.height) / 2;
-                                        border-radius: 10px;
+                                        border-radius: 8px;
                                         background: Theme.surface-high;
                                         clip: true;
 
@@ -1134,7 +1374,7 @@ export component AppWindow inherits Window {
                                         if !root.has-now-playing-cover : Text {
                                             text: "♪";
                                             color: Theme.text-muted;
-                                            font-size: 20px;
+                                            font-size: 19px;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
                                         }
@@ -1162,126 +1402,352 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            if root.current-video-id != "" : Rectangle {
-                                width: 34px;
+                            if root.current-video-id != "" : HorizontalLayout {
+                                spacing: 4px;
                                 height: 34px;
                                 y: (parent.height - self.height) / 2;
-                                border-radius: 17px;
-                                background: root.is-current-liked
-                                    ? Theme.accent-container
-                                    : (mini-like-ta.has-hover ? Theme.surface-high : transparent);
+
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: root.is-current-liked
+                                        ? #ffffff
+                                        : (mini-like-ta.has-hover ? #ffffff28 : #ffffff16);
+                                    animate background { duration: 150ms; }
+
+                                    mini-like-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-like-current(); }
+                                    }
+
+                                    Text {
+                                        text: root.is-current-liked ? "♥" : "♡";
+                                        color: root.is-current-liked ? #121212 : #ffffff;
+                                        font-size: 16px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: mini-more-ta.has-hover ? #ffffff28 : #ffffff16;
+                                    animate background { duration: 150ms; }
+
+                                    mini-more-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show-suggestions = false;
+                                            root.show-fullscreen-player = true;
+                                            root-focus.focus();
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "⋮";
+                                        color: #ffffff;
+                                        font-size: 16px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Center: Prev + Play/Pause Pill + Next
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: center;
+
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 20px;
+                                background: mini-prev-ta.pressed ? #ffffff30 : (mini-prev-ta.has-hover ? #ffffff24 : #ffffff16);
                                 animate background { duration: 150ms; }
 
-                                mini-like-ta := TouchArea {
+                                mini-prev-ta := TouchArea {
                                     mouse-cursor: pointer;
-                                    clicked => { root.toggle-like-current(); }
+                                    clicked => { root.prev-track(); }
                                 }
 
                                 Text {
-                                    text: root.is-current-liked ? "♥" : "♡";
-                                    color: root.is-current-liked ? Theme.accent : Theme.text-secondary;
-                                    font-size: 16px;
+                                    text: "⏮";
+                                    color: #ffffff;
+                                    font-size: 15px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                width: 120px;
+                                height: 42px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 21px;
+                                background: mini-play-ta.pressed ? #ffffff36 : (mini-play-ta.has-hover ? #ffffff28 : #ffffff1c);
+                                animate background { duration: 150ms; }
+
+                                mini-play-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.toggle-pause(); }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: root.is-paused ? "▶" : "⏸";
+                                        color: #ffffff;
+                                        font-size: 14px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: root.is-paused ? "Play" : "Pause";
+                                        color: #ffffff;
+                                        font-size: 15px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 20px;
+                                background: mini-next-ta.pressed ? #ffffff30 : (mini-next-ta.has-hover ? #ffffff24 : #ffffff16);
+                                animate background { duration: 150ms; }
+
+                                mini-next-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.next-track(); }
+                                }
+
+                                Text {
+                                    text: "⏭";
+                                    color: #ffffff;
+                                    font-size: 15px;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
                             }
                         }
 
-                        HorizontalLayout {
-                            spacing: 10px;
-                            alignment: center;
-
-                            IconButton {
-                                y: (parent.height - self.height) / 2;
-                                icon: "⏮";
-                                size: 38px;
-                                icon-size: 16px;
-                                clicked => { root.prev-track(); }
-                            }
-
-                            IconButton {
-                                y: (parent.height - self.height) / 2;
-                                icon: root.is-paused ? "▶" : "⏸";
-                                filled: true;
-                                size: 46px;
-                                icon-size: 18px;
-                                clicked => { root.toggle-pause(); }
-                            }
-
-                            IconButton {
-                                y: (parent.height - self.height) / 2;
-                                icon: "⏭";
-                                size: 38px;
-                                icon-size: 16px;
-                                clicked => { root.next-track(); }
-                            }
-                        }
-
+                        // Right: Queue, Lyrics, Autoplay, Volume, Fullscreen
                         HorizontalLayout {
                             horizontal-stretch: 1;
-                            min-width: 180px;
+                            min-width: 220px;
                             alignment: end;
-                            spacing: 8px;
+                            spacing: 4px;
 
-                            Text {
-                                text: root.volume < 1 ? "🔇" : "🔊";
-                                color: Theme.text-secondary;
-                                font-size: 14px;
-                                vertical-alignment: center;
-                            }
-
-                            Slider {
-                                width: 110px;
-                                minimum: 0;
-                                maximum: 100;
-                                value <=> root.volume;
-                                changed(val) => { root.volume-changed(val); }
-                            }
-
-                            IconButton {
+                            // Queue button
+                            Rectangle {
+                                width: 38px;
+                                height: 34px;
                                 y: (parent.height - self.height) / 2;
-                                icon: "☰";
-                                filled: root.show-side-panel && root.side-panel-tab == 0;
-                                size: 34px;
-                                icon-size: 14px;
-                                clicked => {
-                                    if (root.show-side-panel && root.side-panel-tab == 0) {
-                                        root.show-side-panel = false;
-                                    } else {
-                                        root.side-panel-tab = 0;
-                                        root.show-side-panel = true;
+                                border-radius: 10px;
+                                background: (root.show-side-panel && root.side-panel-tab == 0)
+                                    ? #ffffff
+                                    : (mini-q-ta.has-hover ? #ffffff26 : #ffffff16);
+                                animate background { duration: 150ms; }
+
+                                mini-q-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        if (root.show-side-panel && root.side-panel-tab == 0) {
+                                            root.show-side-panel = false;
+                                        } else {
+                                            root.side-panel-tab = 0;
+                                            root.show-side-panel = true;
+                                        }
                                     }
+                                }
+
+                                Text {
+                                    text: "☰";
+                                    color: (root.show-side-panel && root.side-panel-tab == 0) ? #121212 : #ffffff;
+                                    font-size: 14px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
                                 }
                             }
 
-                            IconButton {
+                            // Lyrics button
+                            Rectangle {
+                                width: 38px;
+                                height: 34px;
                                 y: (parent.height - self.height) / 2;
-                                icon: "♪";
-                                filled: root.show-side-panel && root.side-panel-tab == 1;
-                                size: 34px;
-                                icon-size: 15px;
-                                clicked => {
-                                    if (root.show-side-panel && root.side-panel-tab == 1) {
-                                        root.show-side-panel = false;
-                                    } else {
-                                        root.side-panel-tab = 1;
-                                        root.show-side-panel = true;
+                                border-radius: 10px;
+                                background: (root.show-side-panel && root.side-panel-tab == 1)
+                                    ? #ffffff
+                                    : (mini-lyr-ta.has-hover ? #ffffff26 : #ffffff16);
+                                animate background { duration: 150ms; }
+
+                                mini-lyr-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        if (root.show-side-panel && root.side-panel-tab == 1) {
+                                            root.show-side-panel = false;
+                                        } else {
+                                            root.side-panel-tab = 1;
+                                            root.show-side-panel = true;
+                                        }
                                     }
+                                }
+
+                                Text {
+                                    text: "♪";
+                                    color: (root.show-side-panel && root.side-panel-tab == 1) ? #121212 : #ffffff;
+                                    font-size: 15px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
                                 }
                             }
 
-                            IconButton {
+                            // Autoplay / Shuffle pill
+                            Rectangle {
+                                width: 42px;
+                                height: 34px;
                                 y: (parent.height - self.height) / 2;
-                                icon: "⤢";
-                                size: 34px;
-                                icon-size: 15px;
-                                clicked => {
-                                    root.show-suggestions = false;
-                                    root.show-fullscreen-player = true;
-                                    root-focus.focus();
+                                border-radius: 17px;
+                                background: root.autoplay
+                                    ? #ffffff
+                                    : (mini-auto-ta.has-hover ? #ffffff26 : #ffffff16);
+                                animate background { duration: 150ms; }
+
+                                mini-auto-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.toggle-autoplay(); }
+                                }
+
+                                Text {
+                                    text: "⇄";
+                                    color: root.autoplay ? #121212 : #ffffff;
+                                    font-size: 15px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // Volume button (toggles floating volume popover)
+                            Rectangle {
+                                width: 38px;
+                                height: 34px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 10px;
+                                background: root.show-volume-popup
+                                    ? #ffffff
+                                    : (mini-vol-ta.has-hover ? #ffffff26 : #ffffff16);
+                                animate background { duration: 150ms; }
+
+                                mini-vol-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.show-volume-popup = !root.show-volume-popup; }
+                                }
+
+                                Text {
+                                    text: root.volume < 1 ? "🔇" : "🔊";
+                                    color: root.show-volume-popup ? #121212 : #ffffff;
+                                    font-size: 14px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // Fullscreen / Expand button
+                            Rectangle {
+                                width: 34px;
+                                height: 34px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 17px;
+                                background: mini-fs-ta.has-hover ? #ffffff26 : #ffffff16;
+                                animate background { duration: 150ms; }
+
+                                mini-fs-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.show-volume-popup = false;
+                                        root.show-suggestions = false;
+                                        root.show-fullscreen-player = true;
+                                        root-focus.focus();
+                                    }
+                                }
+
+                                Text {
+                                    text: "⤢";
+                                    color: #ffffff;
+                                    font-size: 14px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Floating Volume Popover above bottom-right player bar
+        if root.show-volume-popup && !root.show-fullscreen-player : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: transparent;
+
+            TouchArea {
+                clicked => { root.show-volume-popup = false; }
+            }
+
+            Rectangle {
+                x: parent.width - 210px;
+                y: parent.height - 144px;
+                width: 192px;
+                height: 44px;
+                border-radius: 12px;
+                background: Theme.surface-high;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000080;
+
+                TouchArea {}
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+
+                    Text {
+                        text: root.volume < 1 ? "🔇" : "🔊";
+                        color: Theme.text-secondary;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+
+                    Slider {
+                        horizontal-stretch: 1;
+                        minimum: 0;
+                        maximum: 100;
+                        value <=> root.volume;
+                        changed(val) => { root.volume-changed(val); }
+                    }
+
+                    Text {
+                        text: round(root.volume) + "%";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        width: 32px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
                     }
                 }
             }
@@ -1364,7 +1830,10 @@ export component AppWindow inherits Window {
             background: Theme.player-bg;
             clip: true;
 
-            property <length> art-size: max(220px, min(420px, min(self.height - 150px, self.width * 0.40)));
+            property <length> art-size: self.fs-show-lyrics-size;
+            property <length> fs-show-lyrics-size: root.fs-show-lyrics
+                ? max(180px, min(300px, min(self.height - 270px, self.width * 0.30)))
+                : max(220px, min(420px, min(self.height - 150px, self.width * 0.40)));
             property <length> info-width: max(320px, min(440px, self.width * 0.38));
 
             if root.has-now-playing-cover : Image {
@@ -1392,7 +1861,7 @@ export component AppWindow inherits Window {
 
                 HorizontalLayout {
                     height: 44px;
-                    alignment: space-between;
+                    alignment: start;
 
                     Rectangle {
                         width: 40px;
@@ -1412,46 +1881,6 @@ export component AppWindow inherits Window {
                             font-size: 20px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
-                        }
-                    }
-
-                    Text {
-                        text: "Esc to close";
-                        color: #ffffff70;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 10px;
-
-                        Rectangle {
-                            height: 34px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 17px;
-                            background: root.fs-show-lyrics
-                                ? #ffffff
-                                : (fs-top-lyr-ta.has-hover ? #ffffff30 : #ffffff1c);
-                            animate background { duration: 150ms; }
-
-                            fs-top-lyr-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.fs-show-lyrics = !root.fs-show-lyrics; }
-                            }
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                spacing: 6px;
-
-                                Text {
-                                    text: "♪  Lyrics";
-                                    color: root.fs-show-lyrics ? #121212 : #ffffff;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
                         }
                     }
                 }
@@ -1497,26 +1926,61 @@ export component AppWindow inherits Window {
                                     vertical-alignment: center;
                                 }
                             }
-                            if root.fs-show-lyrics : VerticalLayout {
+                        }
+
+                        if root.fs-show-lyrics : VerticalLayout {
+                            spacing: 12px;
+                            padding-top: 18px;
+
+                            HorizontalLayout {
                                 spacing: 10px;
-                                padding-top: 14px;
 
-                                Text {
-                                    text: root.now-playing;
-                                    color: #ffffff;
-                                    font-size: 20px;
-                                    font-weight: 700;
-                                    overflow: elide;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: root.now-playing;
+                                        color: #ffffff;
+                                        font-size: 18px;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: root.artist-text != "" ? root.artist-text : root.status-text;
+                                        color: #e0e0e8;
+                                        font-size: 13px;
+                                        overflow: elide;
+                                    }
                                 }
 
-                                Text {
-                                    text: root.artist-text != "" ? root.artist-text : root.status-text;
-                                    color: #e0e0e8;
-                                    font-size: 13px;
-                                    overflow: elide;
-                                }
+                                if root.current-video-id != "" : Rectangle {
+                                    width: 36px;
+                                    height: 36px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 18px;
+                                    background: root.is-current-liked ? #ffffff : (fsl-like-ta.has-hover ? #ffffff30 : #ffffff1c);
 
-                                SeekBar {
+                                    fsl-like-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-like-current(); }
+                                    }
+
+                                    Text {
+                                        text: root.is-current-liked ? "♥" : "♡";
+                                        color: root.is-current-liked ? #121212 : #ffffff;
+                                        font-size: 16px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 4px;
+
+                                fsl-seek := SeekBar {
                                     progress: root.progress;
                                     interactive: root.can-seek;
                                     track-color: #ffffff38;
@@ -1527,29 +1991,154 @@ export component AppWindow inherits Window {
                                 }
 
                                 HorizontalLayout {
-                                    alignment: center;
-                                    spacing: 14px;
+                                    alignment: space-between;
+                                    Text {
+                                        text: fsl-seek.scrubbing
+                                            ? root.format-secs(round(fsl-seek.display-progress * root.duration-secs))
+                                            : root.elapsed-text;
+                                        color: #ffffffa0;
+                                        font-size: 11px;
+                                    }
+                                    Text {
+                                        text: root.total-text;
+                                        color: #ffffffa0;
+                                        font-size: 11px;
+                                    }
+                                }
+                            }
 
-                                    IconButton {
-                                        icon: "⏮";
-                                        size: 38px;
-                                        icon-size: 15px;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 12px;
+
+                                Rectangle {
+                                    width: 42px;
+                                    height: 42px;
+                                    border-radius: 21px;
+                                    background: fsl-prev-ta.has-hover ? #ffffff30 : #ffffff1f;
+                                    fsl-prev-ta := TouchArea {
+                                        mouse-cursor: pointer;
                                         clicked => { root.prev-track(); }
                                     }
+                                    Text {
+                                        text: "⏮";
+                                        color: #ffffff;
+                                        font-size: 16px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
 
-                                    IconButton {
-                                        icon: root.is-paused ? "▶" : "⏸";
-                                        filled: true;
-                                        size: 44px;
-                                        icon-size: 17px;
+                                Rectangle {
+                                    width: 124px;
+                                    height: 44px;
+                                    border-radius: 22px;
+                                    background: fsl-play-ta.has-hover ? #f4f4fa : #ffffff;
+                                    fsl-play-ta := TouchArea {
+                                        mouse-cursor: pointer;
                                         clicked => { root.toggle-pause(); }
                                     }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        spacing: 8px;
+                                        Text {
+                                            text: root.is-paused ? "▶" : "⏸";
+                                            color: #121212;
+                                            font-size: 15px;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: root.is-paused ? "Play" : "Pause";
+                                            color: #121212;
+                                            font-size: 15px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
 
-                                    IconButton {
-                                        icon: "⏭";
-                                        size: 38px;
-                                        icon-size: 15px;
+                                Rectangle {
+                                    width: 42px;
+                                    height: 42px;
+                                    border-radius: 21px;
+                                    background: fsl-next-ta.has-hover ? #ffffff30 : #ffffff1f;
+                                    fsl-next-ta := TouchArea {
+                                        mouse-cursor: pointer;
                                         clicked => { root.next-track(); }
+                                    }
+                                    Text {
+                                        text: "⏭";
+                                        color: #ffffff;
+                                        font-size: 16px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 17px;
+                                        background: fsl-q-ta.has-hover ? #ffffff30 : #ffffff1c;
+                                        fsl-q-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.show-fullscreen-player = false;
+                                                root.side-panel-tab = 0;
+                                                root.show-side-panel = true;
+                                            }
+                                        }
+                                        Text {
+                                            text: "☰";
+                                            color: #ffffff;
+                                            font-size: 14px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 17px;
+                                        background: #ffffff;
+                                        fsl-lyr-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.fs-show-lyrics = false; }
+                                        }
+                                        Text {
+                                            text: "♪";
+                                            color: #121212;
+                                            font-size: 15px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: root.volume < 1 ? "🔇" : "🔊";
+                                        color: #e0e0ea;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
+                                    Slider {
+                                        width: 90px;
+                                        minimum: 0;
+                                        maximum: 100;
+                                        value <=> root.volume;
+                                        changed(val) => { root.volume-changed(val); }
                                     }
                                 }
                             }
@@ -1728,7 +2317,57 @@ export component AppWindow inherits Window {
 
                         HorizontalLayout {
                             alignment: space-between;
-                            spacing: 14px;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                Rectangle {
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 18px;
+                                    background: fs-q-ta.has-hover ? #ffffff30 : #ffffff1c;
+                                    animate background { duration: 150ms; }
+
+                                    fs-q-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show-fullscreen-player = false;
+                                            root.side-panel-tab = 0;
+                                            root.show-side-panel = true;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "☰";
+                                        color: #ffffff;
+                                        font-size: 15px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 18px;
+                                    background: fs-lyr-ta.has-hover ? #ffffff30 : #ffffff1c;
+                                    animate background { duration: 150ms; }
+
+                                    fs-lyr-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.fs-show-lyrics = true; }
+                                    }
+
+                                    Text {
+                                        text: "♪";
+                                        color: #ffffff;
+                                        font-size: 16px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
 
                             HorizontalLayout {
                                 spacing: 8px;
@@ -1748,123 +2387,21 @@ export component AppWindow inherits Window {
                                     changed(val) => { root.volume-changed(val); }
                                 }
                             }
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                Rectangle {
-                                    height: 34px;
-                                    border-radius: 17px;
-                                    background: fs-lyr-ta.has-hover ? #ffffff30 : #ffffff1c;
-                                    animate background { duration: 150ms; }
-
-                                    fs-lyr-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.fs-show-lyrics = true; }
-                                    }
-
-                                    HorizontalLayout {
-                                        padding-left: 14px;
-                                        padding-right: 14px;
-                                        Text {
-                                            text: "♪  Lyrics";
-                                            color: #ffffff;
-                                            font-size: 12px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    height: 34px;
-                                    border-radius: 17px;
-                                    background: fs-q-ta.has-hover ? #ffffff30 : #ffffff1c;
-                                    animate background { duration: 150ms; }
-
-                                    fs-q-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            root.show-fullscreen-player = false;
-                                            root.active-tab = 3;
-                                        }
-                                    }
-
-                                    HorizontalLayout {
-                                        padding-left: 14px;
-                                        padding-right: 14px;
-                                        spacing: 6px;
-
-                                        Text {
-                                            text: root.queue-count > 0 ? "☰  Up Next (" + root.queue-count + ")" : "☰  Up Next";
-                                            color: #ffffff;
-                                            font-size: 12px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
 
-                    // Fullscreen Lyrics View (Right Column)
+                    // Fullscreen Lyrics View (Right Column, borderless like Metrolist)
                     if root.fs-show-lyrics : VerticalLayout {
                         min-width: fs-overlay.info-width;
-                        preferred-width: max(380px, min(560px, fs-overlay.width * 0.48));
-                        max-width: max(380px, min(560px, fs-overlay.width * 0.48));
+                        preferred-width: max(380px, min(580px, fs-overlay.width * 0.50));
+                        max-width: max(380px, min(580px, fs-overlay.width * 0.50));
                         padding-top: 12px;
-                        padding-bottom: 12px;
-                        spacing: 12px;
-
-                        HorizontalLayout {
-                            alignment: space-between;
-                            spacing: 10px;
-
-                            VerticalLayout {
-                                spacing: 2px;
-                                Text {
-                                    text: "Lyrics";
-                                    color: #ffffff;
-                                    font-size: 22px;
-                                    font-weight: 700;
-                                }
-                                Text {
-                                    text: root.lyrics-source != "" ? root.lyrics-source : "YouTube Music / LRCLIB";
-                                    color: #ffffff90;
-                                    font-size: 12px;
-                                }
-                            }
-
-                            Rectangle {
-                                height: 30px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 15px;
-                                background: root.lrclib-fallback ? #ffffff : #ffffff1c;
-
-                                fs-lrc-ta := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.toggle-lrclib-fallback(); }
-                                }
-
-                                HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 12px;
-                                    Text {
-                                        text: root.lrclib-fallback ? "LRCLIB Fallback: On" : "LRCLIB Fallback: Off";
-                                        color: root.lrclib-fallback ? #121212 : #ffffff;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                        }
+                        padding-bottom: 8px;
+                        spacing: 10px;
 
                         Rectangle {
                             vertical-stretch: 1;
-                            border-radius: 16px;
-                            background: #00000038;
+                            background: transparent;
                             clip: true;
 
                             if root.current-video-id == "" : VerticalLayout {
@@ -1872,7 +2409,8 @@ export component AppWindow inherits Window {
                                 Text {
                                     text: "Play a song to view lyrics";
                                     color: #ffffffb0;
-                                    font-size: 15px;
+                                    font-size: 18px;
+                                    font-weight: 600;
                                     horizontal-alignment: center;
                                 }
                             }
@@ -1881,8 +2419,9 @@ export component AppWindow inherits Window {
                                 alignment: center;
                                 Text {
                                     text: "Loading lyrics...";
-                                    color: #ffffffc0;
-                                    font-size: 15px;
+                                    color: #ffffffb0;
+                                    font-size: 18px;
+                                    font-weight: 600;
                                     horizontal-alignment: center;
                                 }
                             }
@@ -1892,8 +2431,9 @@ export component AppWindow inherits Window {
                                 padding: 24px;
                                 Text {
                                     text: root.lyrics-error != "" ? root.lyrics-error : "No lyrics available for this track";
-                                    color: #ffffffb0;
-                                    font-size: 15px;
+                                    color: #ffffff99;
+                                    font-size: 18px;
+                                    font-weight: 600;
                                     horizontal-alignment: center;
                                     wrap: word-wrap;
                                 }
@@ -1903,15 +2443,16 @@ export component AppWindow inherits Window {
                                 width: 100%;
                                 height: 100%;
                                 VerticalLayout {
-                                    padding: 20px;
-                                    spacing: 10px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    padding-top: 28px;
+                                    padding-bottom: 36px;
+                                    spacing: 16px;
                                     alignment: start;
 
                                     for line[idx] in root.lyrics-lines : Rectangle {
-                                        border-radius: 10px;
-                                        background: (root.lyrics-synced && idx == root.active-lyric-index)
-                                            ? #ffffff24
-                                            : (line.time-ms >= 0 && fs-line-ta.has-hover ? #ffffff14 : transparent);
+                                        border-radius: 12px;
+                                        background: (line.time-ms >= 0 && fs-line-ta.has-hover) ? #ffffff14 : transparent;
 
                                         fs-line-ta := TouchArea {
                                             enabled: line.time-ms >= 0;
@@ -1924,23 +2465,59 @@ export component AppWindow inherits Window {
                                         }
 
                                         HorizontalLayout {
-                                            padding-left: 10px;
-                                            padding-right: 10px;
-                                            padding-top: 6px;
-                                            padding-bottom: 6px;
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            padding-top: 4px;
+                                            padding-bottom: 4px;
 
                                             Text {
                                                 text: line.text == "" ? " " : line.text;
                                                 color: (root.lyrics-synced && idx == root.active-lyric-index)
                                                     ? #ffffff
-                                                    : (root.lyrics-synced && root.active-lyric-index >= 0 && idx < root.active-lyric-index
-                                                        ? #ffffff66
-                                                        : #ffffffcc);
-                                                font-size: (root.lyrics-synced && idx == root.active-lyric-index) ? 20px : 17px;
-                                                font-weight: (root.lyrics-synced && idx == root.active-lyric-index) ? 700 : 500;
+                                                    : (root.lyrics-synced
+                                                        ? #ffffff55
+                                                        : #ffffffd8);
+                                                font-size: (root.lyrics-synced && idx == root.active-lyric-index) ? 26px : 23px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
                                                 wrap: word-wrap;
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 10px;
+
+                            Text {
+                                text: root.lyrics-source != "" ? root.lyrics-source : "";
+                                color: #ffffff70;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle {
+                                height: 26px;
+                                border-radius: 13px;
+                                background: root.lrclib-fallback ? #ffffff28 : #ffffff14;
+
+                                fs-lrc-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.toggle-lrclib-fallback(); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    Text {
+                                        text: root.lrclib-fallback ? "LRCLIB: On" : "LRCLIB: Off";
+                                        color: #ffffffc8;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
                                     }
                                 }
                             }
