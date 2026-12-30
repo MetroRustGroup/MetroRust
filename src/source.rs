@@ -403,7 +403,7 @@ fn parse_duration_str(s: &str) -> Option<Duration> {
 
 fn upscale_thumbnail(url: &str) -> String {
     if let Some((base, _)) = url.split_once("=w") {
-        format!("{base}=w226-h226-l90-rj")
+        format!("{base}=w544-h544-l90-rj")
     } else {
         url.to_string()
     }

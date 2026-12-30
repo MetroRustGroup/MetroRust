@@ -102,6 +102,139 @@ export component IconButton inherits Rectangle {
     }
 }
 
+export component SuggestionTile inherits Rectangle {
+    in property <TrackItem> item;
+    in property <bool> is-active: false;
+    callback tile-clicked();
+    callback queue-clicked();
+
+    border-radius: 12px;
+    background: Theme.surface-high;
+    border-width: root.is-active ? 2.5px : 0px;
+    border-color: Theme.accent;
+    clip: true;
+
+    // Cover image or fallback icon
+    if root.item.has-cover : Image {
+        source: root.item.cover;
+        width: 100%;
+        height: 100%;
+        image-fit: cover;
+    }
+    if !root.item.has-cover : Text {
+        text: "♪";
+        color: Theme.text-muted;
+        font-size: 36px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    // Bottom scrim for readable title/artist over bright covers
+    Rectangle {
+        x: 0px;
+        y: parent.height * 0.42;
+        width: parent.width;
+        height: parent.height * 0.58;
+        background: @linear-gradient(180deg, #00000000 0%, #00000080 50%, #000000e6 100%);
+    }
+
+    // Hover dim tint
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: (tile-ta.has-hover || add-ta.has-hover) ? #00000026 : #00000000;
+        animate background { duration: 150ms; }
+    }
+
+    // Click anywhere on the tile to play
+    tile-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.tile-clicked(); }
+    }
+
+    // Active badge (top-left)
+    if root.is-active : Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        background: Theme.accent;
+
+        Text {
+            text: "▶";
+            color: Theme.on-accent;
+            font-size: 11px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // Hover "+ Queue" button (top-right)
+    add-btn := Rectangle {
+        x: parent.width - self.width - 8px;
+        y: 8px;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        opacity: (tile-ta.has-hover || add-ta.has-hover) ? 1.0 : 0.0;
+        background: add-ta.pressed
+            ? Theme.accent.darker(15%)
+            : (add-ta.has-hover ? Theme.accent : #000000a6);
+
+        animate opacity { duration: 140ms; }
+        animate background { duration: 140ms; }
+
+        add-ta := TouchArea {
+            enabled: add-btn.opacity > 0.1;
+            mouse-cursor: pointer;
+            clicked => { root.queue-clicked(); }
+        }
+
+        Text {
+            text: "+";
+            color: add-ta.has-hover ? Theme.on-accent : #ffffff;
+            font-size: 18px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // Title & artist footer
+    Rectangle {
+        x: 0px;
+        y: parent.height - self.height;
+        width: parent.width;
+        height: 46px;
+        background: transparent;
+
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-bottom: 9px;
+            alignment: end;
+            spacing: 1px;
+
+            Text {
+                text: root.item.title;
+                color: root.is-active ? Theme.accent : #ffffff;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            if root.item.artist != "" : Text {
+                text: root.item.artist;
+                color: #d0d0da;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 export component TrackRow inherits Rectangle {
     in property <TrackItem> item;
     in property <int> index: -1;

@@ -1,7 +1,7 @@
 import { ScrollView, Slider } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TrackItem } from "types.slint";
-import { RailItem, IconButton, TrackRow } from "components.slint";
+import { RailItem, IconButton, SuggestionTile, TrackRow } from "components.slint";
 
 export { Theme, TrackItem }
 
@@ -9,7 +9,7 @@ export component AppWindow inherits Window {
     title: "MetroRust";
     min-width: 760px;
     min-height: 540px;
-    preferred-width: 980px;
+    preferred-width: 1000px;
     preferred-height: 680px;
     background: Theme.bg;
 
@@ -18,6 +18,7 @@ export component AppWindow inherits Window {
     in-out property <[TrackItem]> queue-items: [];
     in-out property <int> active-tab: 0; // 0 = Home, 1 = Up Next, 2 = Search
     in-out property <bool> is-loading-home: true;
+    in-out property <bool> show-fullscreen-player: false;
     in-out property <string> search-query: "";
     in-out property <string> current-video-id: "";
 
@@ -28,6 +29,7 @@ export component AppWindow inherits Window {
     in-out property <string> total-text: "0:00";
     in-out property <float> progress: 0.0;
     in-out property <image> now-playing-cover;
+    in-out property <image> now-playing-blurred-cover;
     in-out property <bool> has-now-playing-cover: false;
     in-out property <int> queue-count: 0;
     in-out property <bool> is-paused: true;
@@ -47,20 +49,26 @@ export component AppWindow inherits Window {
     callback next-track();
     callback volume-changed(float);
 
-    FocusScope {
+    root-focus := FocusScope {
         key-pressed(event) => {
+            if (event.text == Key.Escape && root.show-fullscreen-player) {
+                root.show-fullscreen-player = false;
+                return accept;
+            }
             if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
+                root.show-fullscreen-player = false;
                 search-input.focus();
                 return accept;
             }
             return reject;
         }
 
+        // Main App Shell
         VerticalLayout {
             spacing: 0px;
             padding: 0px;
 
-            // 1. Top Header Bar (Metrolist-style navigation + centered search)
+            // 1. Top Header Bar
             Rectangle {
                 height: 56px;
                 background: Theme.surface;
@@ -70,7 +78,6 @@ export component AppWindow inherits Window {
                     padding-right: 18px;
                     spacing: 12px;
 
-                    // Left: Back & Refresh
                     HorizontalLayout {
                         horizontal-stretch: 1;
                         alignment: start;
@@ -96,7 +103,6 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // Center: Pill Search Bar
                     Rectangle {
                         width: 440px;
                         height: 38px;
@@ -164,7 +170,6 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // Right: Live status readout
                     HorizontalLayout {
                         horizontal-stretch: 1;
                         alignment: end;
@@ -186,7 +191,7 @@ export component AppWindow inherits Window {
                 background: Theme.border;
             }
 
-            // 2. Workspace: Slim Navigation Rail + Main Content
+            // 2. Workspace: Navigation Rail + Content
             HorizontalLayout {
                 vertical-stretch: 1;
                 spacing: 0px;
@@ -232,13 +237,11 @@ export component AppWindow inherits Window {
                     background: Theme.border;
                 }
 
-                // Main Page Content
                 VerticalLayout {
                     horizontal-stretch: 1;
                     padding: 20px;
                     spacing: 14px;
 
-                    // Page Header
                     HorizontalLayout {
                         spacing: 12px;
                         Text {
@@ -279,14 +282,13 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // Track List Container
                     Rectangle {
                         vertical-stretch: 1;
                         border-radius: 16px;
                         background: Theme.surface;
                         clip: true;
 
-                        // Tab 0: Home Suggestions
+                        // Tab 0: Home Square-Tile Grid (Chunk 8.1)
                         if root.active-tab == 0 && root.home-tracks.length == 0 : VerticalLayout {
                             alignment: center;
                             spacing: 8px;
@@ -306,21 +308,30 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        if root.active-tab == 0 && root.home-tracks.length > 0 : ScrollView {
+                        if root.active-tab == 0 && root.home-tracks.length > 0 : home-scroll := ScrollView {
                             width: 100%;
                             height: 100%;
-                            VerticalLayout {
-                                padding: 8px;
-                                spacing: 4px;
-                                alignment: start;
 
-                                for item[idx] in root.home-tracks : TrackRow {
-                                    item: item;
-                                    is-active: item.video-id == root.current-video-id;
-                                    action-icon: "+";
-                                    row-clicked => { root.play-home(idx); }
-                                    action-clicked => { root.queue-home(idx); }
-                                }
+                            property <length> pad: 14px;
+                            property <length> gap: 12px;
+                            property <length> gutter: 14px;
+                            property <length> usable-w: max(312px, self.width - 2 * self.pad - self.gutter);
+                            property <int> cols: max(2, floor((self.usable-w + self.gap) / (152px + self.gap)));
+                            property <length> tile-size: (self.usable-w - (self.cols - 1) * self.gap) / self.cols;
+                            property <int> rows: max(1, floor((root.home-tracks.length + self.cols - 1) / self.cols));
+                            property <length> grid-height: self.pad * 2 + self.rows * self.tile-size + max(0, self.rows - 1) * self.gap;
+
+                            content-height: self.grid-height;
+
+                            for item[idx] in root.home-tracks : SuggestionTile {
+                                x: home-scroll.pad + mod(idx, home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
+                                y: home-scroll.pad + floor(idx / home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
+                                width: home-scroll.tile-size;
+                                height: home-scroll.tile-size;
+                                item: item;
+                                is-active: item.video-id == root.current-video-id;
+                                tile-clicked => { root.play-home(idx); }
+                                queue-clicked => { root.queue-home(idx); }
                             }
                         }
 
@@ -405,7 +416,7 @@ export component AppWindow inherits Window {
                 background: Theme.border;
             }
 
-            // 3. Docked Bottom Player Bar (unchanged theme)
+            // 3. Docked Bottom Player Bar
             Rectangle {
                 height: 98px;
                 background: Theme.player-bg;
@@ -462,51 +473,68 @@ export component AppWindow inherits Window {
                         spacing: 16px;
                         vertical-stretch: 1;
 
-                        HorizontalLayout {
+                        // Left: Click cover or title to open Fullscreen Player
+                        Rectangle {
                             horizontal-stretch: 1;
                             min-width: 180px;
-                            spacing: 12px;
+                            border-radius: 10px;
+                            background: mini-ta.has-hover ? #ffffff10 : transparent;
+                            animate background { duration: 150ms; }
 
-                            Rectangle {
-                                width: 50px;
-                                height: 50px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 10px;
-                                background: Theme.surface-high;
-                                clip: true;
-
-                                if root.has-now-playing-cover : Image {
-                                    source: root.now-playing-cover;
-                                    width: 100%;
-                                    height: 100%;
-                                    image-fit: cover;
-                                }
-                                if !root.has-now-playing-cover : Text {
-                                    text: "♪";
-                                    color: Theme.text-muted;
-                                    font-size: 20px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+                            mini-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.show-fullscreen-player = true;
+                                    root-focus.focus();
                                 }
                             }
 
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 2px;
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 8px;
+                                spacing: 12px;
 
-                                Text {
-                                    text: root.now-playing;
-                                    color: Theme.text-primary;
-                                    font-size: 14px;
-                                    font-weight: 600;
-                                    overflow: elide;
+                                Rectangle {
+                                    width: 50px;
+                                    height: 50px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 10px;
+                                    background: Theme.surface-high;
+                                    clip: true;
+
+                                    if root.has-now-playing-cover : Image {
+                                        source: root.now-playing-cover;
+                                        width: 100%;
+                                        height: 100%;
+                                        image-fit: cover;
+                                    }
+                                    if !root.has-now-playing-cover : Text {
+                                        text: "♪";
+                                        color: Theme.text-muted;
+                                        font-size: 20px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
                                 }
-                                Text {
-                                    text: root.artist-text != "" ? root.artist-text : root.status-text;
-                                    color: Theme.text-secondary;
-                                    font-size: 12px;
-                                    overflow: elide;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: root.now-playing;
+                                        color: Theme.text-primary;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: root.artist-text != "" ? root.artist-text : root.status-text;
+                                        color: Theme.text-secondary;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                    }
                                 }
                             }
                         }
@@ -543,7 +571,7 @@ export component AppWindow inherits Window {
 
                         HorizontalLayout {
                             horizontal-stretch: 1;
-                            min-width: 160px;
+                            min-width: 180px;
                             alignment: end;
                             spacing: 8px;
 
@@ -555,11 +583,359 @@ export component AppWindow inherits Window {
                             }
 
                             Slider {
-                                width: 120px;
+                                width: 110px;
                                 minimum: 0;
                                 maximum: 100;
                                 value <=> root.volume;
                                 changed(val) => { root.volume-changed(val); }
+                            }
+
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: "⤢";
+                                size: 34px;
+                                icon-size: 15px;
+                                clicked => {
+                                    root.show-fullscreen-player = true;
+                                    root-focus.focus();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Fullscreen Player Overlay (Chunk 8.2)
+        if root.show-fullscreen-player : fs-overlay := Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.player-bg;
+            clip: true;
+
+            property <length> art-size: max(220px, min(420px, min(self.height - 150px, self.width * 0.40)));
+            property <length> info-width: max(320px, min(440px, self.width * 0.38));
+
+            // Blurred album-art atmospheric backdrop
+            if root.has-now-playing-cover : Image {
+                source: root.now-playing-blurred-cover;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
+
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: root.has-now-playing-cover
+                    ? @linear-gradient(135deg, #00000048 0%, #00000080 100%)
+                    : #00000000;
+            }
+
+            // Swallow clicks so nothing bleeds through to the main window
+            TouchArea {}
+
+            VerticalLayout {
+                width: 100%;
+                height: 100%;
+                padding: 24px;
+                spacing: 0px;
+
+                // Top bar: Back button
+                HorizontalLayout {
+                    height: 44px;
+                    alignment: space-between;
+
+                    Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: back-ta.pressed ? #ffffff36 : (back-ta.has-hover ? #ffffff24 : transparent);
+                        animate background { duration: 150ms; }
+
+                        back-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.show-fullscreen-player = false; }
+                        }
+
+                        Text {
+                            text: "←";
+                            color: #ffffff;
+                            font-size: 20px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Text {
+                        text: "Esc to close";
+                        color: #ffffff70;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Centered two-column player content
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    alignment: center;
+                    spacing: 56px;
+
+                    // Left: Large rounded square album art (outer shadow + inner clip)
+                    VerticalLayout {
+                        alignment: center;
+                        min-width: fs-overlay.art-size;
+                        preferred-width: fs-overlay.art-size;
+                        max-width: fs-overlay.art-size;
+
+                        Rectangle {
+                            min-height: fs-overlay.art-size;
+                            preferred-height: fs-overlay.art-size;
+                            max-height: fs-overlay.art-size;
+                            border-radius: 18px;
+                            drop-shadow-blur: 36px;
+                            drop-shadow-color: #0000008c;
+                            background: transparent;
+
+                            Rectangle {
+                                width: 100%;
+                                height: 100%;
+                                border-radius: 18px;
+                                background: Theme.surface-high;
+                                clip: true;
+
+                                if root.has-now-playing-cover : Image {
+                                    source: root.now-playing-cover;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: cover;
+                                }
+                                if !root.has-now-playing-cover : Text {
+                                    text: "♪";
+                                    color: Theme.text-muted;
+                                    font-size: 84px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // Right: Title, Artist, Progress, Transport Controls, Volume
+                    VerticalLayout {
+                        min-width: fs-overlay.info-width;
+                        preferred-width: fs-overlay.info-width;
+                        max-width: fs-overlay.info-width;
+                        alignment: center;
+                        spacing: 22px;
+
+                        // Title & Artist
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: root.now-playing;
+                                color: #ffffff;
+                                font-size: 32px;
+                                font-weight: 800;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.artist-text != "" ? root.artist-text : root.status-text;
+                                color: #e0e0e8;
+                                font-size: 16px;
+                                overflow: elide;
+                            }
+                        }
+
+                        // Progress Bar + Timestamps
+                        VerticalLayout {
+                            spacing: 8px;
+
+                            Rectangle {
+                                height: 16px;
+                                property <length> thumb-size: 12px;
+
+                                Rectangle {
+                                    x: 0px;
+                                    y: (parent.height - 4px) / 2;
+                                    width: parent.width;
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: #ffffff38;
+                                }
+
+                                Rectangle {
+                                    x: 0px;
+                                    y: (parent.height - 4px) / 2;
+                                    width: parent.width * root.progress;
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: #ffffff;
+                                    animate width { duration: 200ms; easing: linear; }
+                                }
+
+                                Rectangle {
+                                    x: max(0px, min(parent.width - parent.thumb-size, parent.width * root.progress - parent.thumb-size / 2));
+                                    y: (parent.height - parent.thumb-size) / 2;
+                                    width: parent.thumb-size;
+                                    height: parent.thumb-size;
+                                    border-radius: parent.thumb-size / 2;
+                                    background: #ffffff;
+                                    animate x { duration: 200ms; easing: linear; }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                alignment: space-between;
+
+                                Text {
+                                    text: root.elapsed-text;
+                                    color: #e0e0ea;
+                                    font-size: 12px;
+                                }
+
+                                Text {
+                                    text: root.total-text;
+                                    color: #e0e0ea;
+                                    font-size: 12px;
+                                }
+                            }
+                        }
+
+                        // Prev | Wide White Pill Play/Pause | Next
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 14px;
+
+                            Rectangle {
+                                width: 58px;
+                                height: 58px;
+                                border-radius: 29px;
+                                background: fs-prev-ta.pressed ? #ffffff42 : (fs-prev-ta.has-hover ? #ffffff30 : #ffffff1f);
+                                animate background { duration: 150ms; }
+
+                                fs-prev-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.prev-track(); }
+                                }
+
+                                Text {
+                                    text: "⏮";
+                                    color: #ffffff;
+                                    font-size: 20px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                width: 176px;
+                                height: 58px;
+                                border-radius: 29px;
+                                background: fs-play-ta.pressed ? #dcdce4 : (fs-play-ta.has-hover ? #f4f4fa : #ffffff);
+                                animate background { duration: 150ms; }
+
+                                fs-play-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.toggle-pause(); }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: root.is-paused ? "▶" : "⏸";
+                                        color: #121212;
+                                        font-size: 19px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: root.is-paused ? "Play" : "Pause";
+                                        color: #121212;
+                                        font-size: 18px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 58px;
+                                height: 58px;
+                                border-radius: 29px;
+                                background: fs-next-ta.pressed ? #ffffff42 : (fs-next-ta.has-hover ? #ffffff30 : #ffffff1f);
+                                animate background { duration: 150ms; }
+
+                                fs-next-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.next-track(); }
+                                }
+
+                                Text {
+                                    text: "⏭";
+                                    color: #ffffff;
+                                    font-size: 20px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Compact Volume + Up Next jump
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 14px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                Text {
+                                    text: root.volume < 1 ? "🔇" : "🔊";
+                                    color: #e0e0ea;
+                                    font-size: 14px;
+                                    vertical-alignment: center;
+                                }
+
+                                Slider {
+                                    width: 130px;
+                                    minimum: 0;
+                                    maximum: 100;
+                                    value <=> root.volume;
+                                    changed(val) => { root.volume-changed(val); }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 34px;
+                                border-radius: 17px;
+                                background: fs-q-ta.has-hover ? #ffffff30 : #ffffff1c;
+                                animate background { duration: 150ms; }
+
+                                fs-q-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.show-fullscreen-player = false;
+                                        root.active-tab = 1;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 6px;
+
+                                    Text {
+                                        text: root.queue-count > 0 ? "☰  Up Next (" + root.queue-count + ")" : "☰  Up Next";
+                                        color: #ffffff;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
                         }
                     }

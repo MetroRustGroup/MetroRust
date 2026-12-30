@@ -11,7 +11,6 @@ use std::time::Duration;
 slint::include_modules!();
 
 type DecodedRgba = (u32, u32, Vec<u8>);
-type CoverCache = Arc<Mutex<HashMap<String, DecodedRgba>>>;
 
 #[derive(Clone, Copy)]
 struct DynamicPalette {
@@ -32,6 +31,15 @@ impl Default for DynamicPalette {
     }
 }
 
+#[derive(Clone)]
+struct CachedCover {
+    rgba: DecodedRgba,
+    blurred: DecodedRgba,
+    palette: DynamicPalette,
+}
+
+type CoverCache = Arc<Mutex<HashMap<String, CachedCover>>>;
+
 fn format_duration(d: Duration) -> String {
     let secs = d.as_secs();
     format!("{}:{:02}", secs / 60, secs % 60)
@@ -42,10 +50,20 @@ fn rgba_to_slint_image((w, h, pixels): &DecodedRgba) -> Image {
     Image::from_rgba8(buf)
 }
 
-fn cached_cover(cache: &CoverCache, url: Option<&str>) -> Option<DecodedRgba> {
+fn cached_cover(cache: &CoverCache, url: Option<&str>) -> Option<CachedCover> {
     let url = url?;
     let guard = cache.lock().ok()?;
     guard.get(url).cloned()
+}
+
+fn make_blurred_cover((w, h, pixels): &DecodedRgba) -> DecodedRgba {
+    if let Some(buf) = image::RgbaImage::from_raw(*w, *h, pixels.clone()) {
+        let small =
+            image::imageops::resize(&buf, 48, 48, image::imageops::FilterType::Triangle);
+        let blurred = image::imageops::blur(&small, 5.0);
+        return (blurred.width(), blurred.height(), blurred.into_raw());
+    }
+    (*w, *h, pixels.clone())
 }
 
 fn extract_palette((_, _, pixels): &DecodedRgba) -> DynamicPalette {
@@ -140,7 +158,7 @@ fn to_ui_items(tracks: &[Track], cache: &CoverCache) -> Vec<TrackItem> {
         .iter()
         .map(|t| {
             let cover = cached_cover(cache, t.thumbnail_url.as_deref())
-                .map(|rgba| rgba_to_slint_image(&rgba));
+                .map(|c| rgba_to_slint_image(&c.rgba));
             TrackItem {
                 video_id: t.video_id.clone().into(),
                 title: t.title.clone().into(),
@@ -189,33 +207,39 @@ fn spawn_cover_fetch(
 
         let decoded = tokio::task::spawn_blocking(move || {
             let img = image::load_from_memory(&bytes).ok()?;
-            let rgba = img.to_rgba8();
-            Some((rgba.width(), rgba.height(), rgba.into_raw()))
+            let rgba_buf = img.to_rgba8();
+            let rgba = (rgba_buf.width(), rgba_buf.height(), rgba_buf.into_raw());
+            let blurred = make_blurred_cover(&rgba);
+            let palette = extract_palette(&rgba);
+            Some(CachedCover {
+                rgba,
+                blurred,
+                palette,
+            })
         })
         .await
         .ok()
         .flatten();
 
-        let Some(rgba) = decoded else {
+        let Some(cover) = decoded else {
             return;
         };
-
-        let palette = extract_palette(&rgba);
 
         if let Ok(mut guard) = cache.lock() {
             if guard.len() > 256 {
                 guard.clear();
             }
-            guard.insert(url, rgba.clone());
+            guard.insert(url, cover.clone());
         }
 
         let _ = ui_weak.upgrade_in_event_loop(move |ui| {
-            let img = rgba_to_slint_image(&rgba);
+            let img = rgba_to_slint_image(&cover.rgba);
 
             if ui.get_current_video_id().as_str() == video_id {
                 ui.set_now_playing_cover(img.clone());
+                ui.set_now_playing_blurred_cover(rgba_to_slint_image(&cover.blurred));
                 ui.set_has_now_playing_cover(true);
-                apply_palette(&ui, palette);
+                apply_palette(&ui, cover.palette);
             }
 
             patch_model_cover(ui.get_home_tracks(), &video_id, &img);
@@ -350,7 +374,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let rt_handle = rt.handle().clone();
     let mut evt_rx = handle.subscribe();
 
-    // Load Home suggestions automatically once subscribed
     handle.send(Command::LoadHome {
         force_refresh: false,
     });
@@ -432,12 +455,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                             );
                             ui.set_progress(0.0);
 
-                            if let Some(rgba) =
+                            if let Some(cover) =
                                 cached_cover(&cache_ui, track.thumbnail_url.as_deref())
                             {
-                                ui.set_now_playing_cover(rgba_to_slint_image(&rgba));
+                                ui.set_now_playing_cover(rgba_to_slint_image(&cover.rgba));
+                                ui.set_now_playing_blurred_cover(rgba_to_slint_image(
+                                    &cover.blurred,
+                                ));
                                 ui.set_has_now_playing_cover(true);
-                                apply_palette(&ui, extract_palette(&rgba));
+                                apply_palette(&ui, cover.palette);
                             } else {
                                 ui.set_has_now_playing_cover(false);
                                 apply_palette(&ui, DynamicPalette::default());
