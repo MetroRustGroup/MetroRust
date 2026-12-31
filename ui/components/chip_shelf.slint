@@ -1,0 +1,70 @@
+import { Theme } from "../theme/theme.slint";
+
+export component ExpressiveFilterChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: root.checked ? 16px : 8px;
+    background: root.checked
+        ? Theme.accent-container
+        : (ta.pressed ? Theme.surface-hover : (ta.has-hover ? Theme.surface-hover : Theme.surface-high));
+    border-width: 1px;
+    border-color: root.checked ? Theme.accent : Theme.border;
+
+    animate border-radius { duration: 160ms; easing: ease-out; }
+    animate background { duration: 150ms; easing: ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+
+        Text {
+            text: root.label;
+            color: root.checked ? Theme.accent : Theme.text-primary;
+            font-size: 12px;
+            font-weight: root.checked ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component ChipShelf inherits Rectangle {
+    in property <[string]> options: [
+        "Podcasts", "Romance", "Relax", "Feel good", "Sleep",
+        "Energize", "Party", "Sad", "Workout", "Commute", "Focus"
+    ];
+    in-out property <string> selected-option: "";
+    callback option-clicked(string);
+
+    height: 44px;
+    background: transparent;
+    clip: true;
+
+    HorizontalLayout {
+        x: 0px;
+        y: (parent.height - 32px) / 2;
+        height: 32px;
+        spacing: 8px;
+        alignment: start;
+
+        for mood in root.options : ExpressiveFilterChip {
+            label: mood;
+            checked: root.selected-option == mood;
+            clicked => {
+                if (root.selected-option == mood) {
+                    root.selected-option = "";
+                } else {
+                    root.selected-option = mood;
+                }
+                root.option-clicked(mood);
+            }
+        }
+    }
+}

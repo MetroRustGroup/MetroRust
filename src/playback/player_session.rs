@@ -1,9 +1,18 @@
 use crate::api::youtube_repository::{ActiveDownload, AudioStream, YouTubeSource};
 use crate::db::history_store::LocalLibrary;
-use crate::model::models::{Command, Event, LyricsData, PlaybackStatus, Track};
+use crate::model::models::{Command, Event, LyricsData, PlaybackStatus, SongItem, Track};
+use crate::model::repeat_mode::RepeatMode;
 use crate::playback::audio_output_device::{self as audio, AudioOutput};
+use crate::playback::music_queue::MusicQueue;
+use crate::playback::queue_checkpoint_persistence::{
+    QueueCheckpointPersistence, QueueStateInput, write_queue_file,
+};
+use crate::playback::queue_enqueue::enqueue_songs;
+use crate::playback::queue_undo::QueueUndo;
 use crate::repository::lyrics_repository::{LyricsRepository, RepositoryConfig, to_ui_lyrics_data};
-use std::collections::{HashSet, VecDeque};
+use crate::youtube::playback::playback_event::PlaybackEventKind;
+use crate::youtube::playback::playback_event_log::shared_playback_event_log;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -12,7 +21,7 @@ use tokio::sync::{broadcast, mpsc};
 const MAX_HISTORY: usize = 50;
 const DEFAULT_SEARCH_LIMIT: usize = 10;
 const DEFAULT_HISTORY_DISPLAY: usize = 100;
-const DEFAULT_SPEED_DIAL_LIMIT: usize = 12;
+const DEFAULT_SPEED_DIAL_LIMIT: usize = 23;
 const DEFAULT_SUGGESTIONS_LIMIT: usize = 7;
 const SUGGESTION_DEBOUNCE: Duration = Duration::from_millis(180);
 const RADIO_LOW_WATERMARK: usize = 3;
@@ -111,12 +120,15 @@ pub fn start() -> Result<EngineHandle, String> {
 struct PlayerState {
     status: PlaybackStatus,
     current: Option<Track>,
-    queue: VecDeque<Track>,
+    queue: MusicQueue,
     history: Vec<Track>,
     library: LocalLibrary,
     volume: f32,
     autoplay: bool,
+    repeat_mode: RepeatMode,
     lrclib_fallback: bool,
+    queue_undo: Option<QueueUndo>,
+    queue_persistence: QueueCheckpointPersistence,
     radio_seed: Option<String>,
     radio_continuation: Option<String>,
     radio_fetching: bool,
@@ -134,12 +146,15 @@ impl PlayerState {
         Self {
             status: PlaybackStatus::Stopped,
             current: None,
-            queue: VecDeque::new(),
+            queue: MusicQueue::new(),
             history: Vec::new(),
             library: LocalLibrary::load(),
             volume: 1.0,
             autoplay: true,
+            repeat_mode: RepeatMode::Off,
             lrclib_fallback: true,
+            queue_undo: None,
+            queue_persistence: QueueCheckpointPersistence::new(),
             radio_seed: None,
             radio_continuation: None,
             radio_fetching: false,
@@ -157,8 +172,67 @@ impl PlayerState {
         let _ = self.evt_tx.send(evt);
     }
 
+    fn upcoming_tracks(&self) -> Vec<Track> {
+        let start = (self.queue.current_index() + 1).max(0) as usize;
+        self.queue
+            .songs()
+            .into_iter()
+            .skip(start)
+            .map(|s| s.to_track())
+            .collect()
+    }
+
+    fn upcoming_len(&self) -> usize {
+        let start = (self.queue.current_index() + 1).max(0) as usize;
+        self.queue.len().saturating_sub(start)
+    }
+
+    fn sync_queue_with_current(&mut self) {
+        let mut songs: Vec<SongItem> = self.history.iter().map(SongItem::from_track).collect();
+        let cur_idx = if let Some(curr) = &self.current {
+            let idx = songs.len() as isize;
+            songs.push(SongItem::from_track(curr));
+            idx
+        } else {
+            -1
+        };
+        let upcoming: Vec<SongItem> = self.upcoming_tracks().into_iter().map(SongItem::from).collect();
+        songs.extend(upcoming);
+        let was_shuffled = self.queue.is_shuffled();
+        self.queue.set_queue(songs, cur_idx, false);
+        self.queue.restore_shuffle_mode(was_shuffled);
+    }
+
     fn emit_queue(&self) {
-        self.emit(Event::QueueChanged(self.queue.iter().cloned().collect()));
+        self.emit(Event::QueueChanged(self.upcoming_tracks()));
+    }
+
+    fn persist_checkpoint(&mut self, position_ms: u64) {
+        if self.queue.is_empty() {
+            self.queue_persistence.persist(
+                None,
+                |q| write_queue_file("queue_state.json", q),
+                |p| write_queue_file("queue_position.json", p),
+            );
+            return;
+        }
+        let input = QueueStateInput {
+            snapshot: self.queue.snapshot(),
+            position_ms,
+            repeat_mode: self.repeat_mode,
+            queue_title: None,
+            explicit_radio_queue: false,
+            radio_seed_song_id: self.radio_seed.clone(),
+            radio_playlist_id: None,
+            radio_params: None,
+            radio_queue_finite: None,
+            was_playing: matches!(self.status, PlaybackStatus::Playing | PlaybackStatus::Loading),
+        };
+        self.queue_persistence.persist(
+            Some(&input),
+            |q| write_queue_file("queue_state.json", q),
+            |p| write_queue_file("queue_position.json", p),
+        );
     }
 
     fn emit_library(&self) {
@@ -175,6 +249,9 @@ impl PlayerState {
         self.emit(Event::PlaybackStateChanged(self.status));
         self.emit(Event::VolumeChanged(self.volume));
         self.emit(Event::AutoplayChanged(self.autoplay));
+        self.emit(Event::ShuffleChanged(self.queue.is_shuffled()));
+        self.emit(Event::RepeatModeChanged(self.repeat_mode));
+        self.emit(Event::QueueUndoAvailable(self.queue_undo.is_some()));
         self.emit_queue();
         if let Some(track) = &self.current {
             self.emit(Event::Progress {
@@ -215,7 +292,8 @@ impl PlayerState {
     }
 
     fn prewarm_next(&self, source: &Arc<YouTubeSource>) {
-        if let Some(next_track) = self.queue.front().cloned() {
+        if let Some(next_song) = self.queue.peek_next() {
+            let next_track = next_song.to_track();
             let source = Arc::clone(source);
             tokio::spawn(async move {
                 source.prewarm(&next_track).await;
@@ -229,7 +307,7 @@ impl PlayerState {
         internal_tx: &mpsc::UnboundedSender<InternalEvent>,
         force_new_seed: bool,
     ) {
-        if !self.autoplay || self.queue.len() >= RADIO_LOW_WATERMARK {
+        if !self.autoplay || self.upcoming_len() >= RADIO_LOW_WATERMARK {
             return;
         }
         if self.radio_fetching && !force_new_seed {
@@ -354,6 +432,7 @@ impl PlayerState {
         audio.clear();
 
         self.current = Some(track.clone());
+        self.sync_queue_with_current();
         self.status = PlaybackStatus::Loading;
         self.emit(Event::TrackChanged(Some(track.clone())));
         self.emit(Event::PlaybackStateChanged(PlaybackStatus::Loading));
@@ -361,6 +440,7 @@ impl PlayerState {
             position: Duration::ZERO,
             duration: track.duration,
         });
+        self.persist_checkpoint(0);
 
         if track.artist.is_empty() || track.duration.is_none() {
             let meta_source = Arc::clone(source);
@@ -574,11 +654,50 @@ impl PlayerState {
         if self.current.is_none() && self.status == PlaybackStatus::Stopped {
             self.start_track(track, false, true, source, audio, internal_tx);
         } else {
-            self.queue.push_back(track);
+            let was_empty = self.upcoming_len() == 0;
+            enqueue_songs(
+                &mut self.queue,
+                vec![SongItem::from_track(&track)],
+                false,
+                false,
+                false,
+            );
             self.emit_queue();
-            if self.queue.len() == 1 {
+            self.persist_checkpoint(audio.position().as_millis() as u64);
+            if was_empty {
                 self.prewarm_next(source);
             }
+        }
+    }
+
+    fn advance_next(
+        &mut self,
+        source: &Arc<YouTubeSource>,
+        audio: &AudioOutput,
+        internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+        is_auto_end: bool,
+    ) {
+        if is_auto_end && self.repeat_mode == RepeatMode::One {
+            if let Some(curr) = self.current.clone() {
+                self.start_track(curr, false, false, source, audio, internal_tx);
+                return;
+            }
+        }
+
+        if let Some(next_song) = self.queue.next() {
+            let next_track = next_song.to_track();
+            self.emit_queue();
+            self.start_track(next_track, true, false, source, audio, internal_tx);
+        } else if self.repeat_mode == RepeatMode::All && !self.queue.is_empty() {
+            if let Some(first_song) = self.queue.skip_to(0) {
+                self.history.clear();
+                self.emit_queue();
+                self.start_track(first_song.to_track(), false, false, source, audio, internal_tx);
+            } else {
+                self.stop_playback(audio, true);
+            }
+        } else {
+            self.stop_playback(audio, true);
         }
     }
 }
@@ -717,12 +836,7 @@ async fn engine_loop(
             _ = tick.tick() => {
                 if state.status == PlaybackStatus::Playing && !state.is_seeking {
                     if audio.is_empty() {
-                        if let Some(next_track) = state.queue.pop_front() {
-                            state.emit_queue();
-                            state.start_track(next_track, true, false, &source, &audio, &internal_tx);
-                        } else {
-                            state.stop_playback(&audio, true);
-                        }
+                        state.advance_next(&source, &audio, &internal_tx, true);
                     } else {
                         state.emit(Event::Progress {
                             position: audio.position(),
@@ -774,28 +888,28 @@ async fn engine_loop(
                             state.radio_continuation = continuation;
 
                             if state.autoplay {
-                                let was_empty = state.queue.is_empty();
+                                let was_empty = state.upcoming_len() == 0;
                                 let mut existing: HashSet<String> = HashSet::new();
                                 if let Some(curr) = &state.current {
                                     existing.insert(curr.video_id.clone());
                                 }
-                                for t in &state.queue {
+                                for t in &state.upcoming_tracks() {
                                     existing.insert(t.video_id.clone());
                                 }
                                 for t in &state.history {
                                     existing.insert(t.video_id.clone());
                                 }
 
-                                let mut added = 0;
-                                for track in tracks {
-                                    if existing.insert(track.video_id.clone()) {
-                                        state.queue.push_back(track);
-                                        added += 1;
-                                    }
-                                }
-
+                                let new_recs: Vec<SongItem> = tracks
+                                    .into_iter()
+                                    .filter(|track| existing.insert(track.video_id.clone()))
+                                    .map(|track| SongItem::from_track(&track).as_recommended())
+                                    .collect();
+                                let added = new_recs.len();
                                 if added > 0 {
+                                    state.queue.append_page(new_recs);
                                     state.emit_queue();
+                                    state.persist_checkpoint(audio.position().as_millis() as u64);
                                     if was_empty {
                                         state.prewarm_next(&source);
                                     }
@@ -870,12 +984,19 @@ async fn engine_loop(
                             if let Some(track) = state.current.clone() {
                                 state.library.record_play(&track);
                                 state.emit_library();
+                                shared_playback_event_log().info(
+                                    PlaybackEventKind::Player,
+                                    &format!("Loaded '{}'", track.title),
+                                    Some(&track.video_id),
+                                    BTreeMap::new(),
+                                );
                             }
                             state.emit(Event::PlaybackStateChanged(PlaybackStatus::Playing));
                             state.emit(Event::Progress {
                                 position: Duration::ZERO,
                                 duration: state.current.as_ref().and_then(|t| t.duration),
                             });
+                            state.persist_checkpoint(0);
                         }
                     }
                     InternalEvent::SeekApplied { load_id, position, was_paused } => {
@@ -904,6 +1025,12 @@ async fn engine_loop(
                     InternalEvent::LoadFailed { load_id, title, error } => {
                         if state.is_current_load(load_id) {
                             eprintln!("[error] Failed to play '{title}': {error}");
+                            shared_playback_event_log().error(
+                                PlaybackEventKind::Player,
+                                "PlayerSession",
+                                &format!("Failed to play '{title}': {error}"),
+                                None,
+                            );
                             state.is_seeking = false;
                             state.cancel_active_download();
                             state.status = PlaybackStatus::Stopped;
@@ -950,6 +1077,39 @@ async fn engine_loop(
                             state.cancel_pending_radio();
                         }
                     }
+                    Command::ToggleShuffle => {
+                        state.queue.toggle_shuffle(true, false);
+                        let shuffled = state.queue.is_shuffled();
+                        state.emit(Event::ShuffleChanged(shuffled));
+                        state.emit_queue();
+                        state.persist_checkpoint(audio.position().as_millis() as u64);
+                        state.prewarm_next(&source);
+                        shared_playback_event_log().info(
+                            PlaybackEventKind::Queue,
+                            &format!("Shuffle set to {shuffled}"),
+                            None,
+                            BTreeMap::new(),
+                        );
+                    }
+                    Command::SetShuffle(enabled) => {
+                        if state.queue.is_shuffled() != enabled {
+                            state.queue.toggle_shuffle(true, false);
+                            state.emit(Event::ShuffleChanged(state.queue.is_shuffled()));
+                            state.emit_queue();
+                            state.persist_checkpoint(audio.position().as_millis() as u64);
+                            state.prewarm_next(&source);
+                        }
+                    }
+                    Command::CycleRepeatMode => {
+                        state.repeat_mode = state.repeat_mode.cycle();
+                        state.emit(Event::RepeatModeChanged(state.repeat_mode));
+                        state.persist_checkpoint(audio.position().as_millis() as u64);
+                    }
+                    Command::SetRepeatMode(mode) => {
+                        state.repeat_mode = mode;
+                        state.emit(Event::RepeatModeChanged(mode));
+                        state.persist_checkpoint(audio.position().as_millis() as u64);
+                    }
                     Command::SetLrclibFallback(enabled) => {
                         state.lrclib_fallback = enabled;
                         state.emit(Event::LrclibFallbackChanged(enabled));
@@ -984,10 +1144,45 @@ async fn engine_loop(
                     Command::EnqueueTrack(track) => {
                         state.enqueue_or_play(track, &source, &audio, &internal_tx);
                     }
-                    Command::RemoveFromQueue(idx) => {
-                        if state.queue.remove(idx).is_some() {
+                    Command::MoveQueueItem { from, to } => {
+                        let base = (state.queue.current_index() + 1).max(0) as usize;
+                        if state.queue.move_item(base + from, base + to, None) {
                             state.emit_queue();
+                            state.persist_checkpoint(audio.position().as_millis() as u64);
+                            if from == 0 || to == 0 {
+                                state.prewarm_next(&source);
+                            }
+                        }
+                    }
+                    Command::RemoveFromQueue(idx) => {
+                        let base = (state.queue.current_index() + 1).max(0) as usize;
+                        let before = state.queue.snapshot();
+                        if let Some(removal) = state.queue.remove_at(base + idx, None) {
+                            let after = state.queue.snapshot();
+                            let prev_undo = state.queue_undo.take();
+                            state.queue_undo = Some(QueueUndo::append(
+                                prev_undo,
+                                before,
+                                after,
+                                removal,
+                                None,
+                                None,
+                                None,
+                            ));
+                            state.emit(Event::QueueUndoAvailable(true));
+                            state.emit_queue();
+                            state.persist_checkpoint(audio.position().as_millis() as u64);
                             if idx == 0 {
+                                state.prewarm_next(&source);
+                            }
+                        }
+                    }
+                    Command::UndoQueueRemoval => {
+                        if let Some(undo) = state.queue_undo.take() {
+                            if state.queue.restore_removals(&undo.removals) {
+                                state.emit(Event::QueueUndoAvailable(false));
+                                state.emit_queue();
+                                state.persist_checkpoint(audio.position().as_millis() as u64);
                                 state.prewarm_next(&source);
                             }
                         }
@@ -995,8 +1190,11 @@ async fn engine_loop(
                     Command::ClearQueue => {
                         state.cancel_pending_radio();
                         state.radio_continuation = None;
-                        state.queue.clear();
+                        state.queue_undo = None;
+                        state.emit(Event::QueueUndoAvailable(false));
+                        state.queue.replace_upcoming_queue(Vec::new());
                         state.emit_queue();
+                        state.persist_checkpoint(audio.position().as_millis() as u64);
                     }
                     Command::Pause => {
                         if state.status == PlaybackStatus::Playing {
@@ -1026,12 +1224,7 @@ async fn engine_loop(
                         PlaybackStatus::Stopped | PlaybackStatus::Loading => {}
                     },
                     Command::Next => {
-                        if let Some(next_track) = state.queue.pop_front() {
-                            state.emit_queue();
-                            state.start_track(next_track, true, false, &source, &audio, &internal_tx);
-                        } else {
-                            state.stop_playback(&audio, true);
-                        }
+                        state.advance_next(&source, &audio, &internal_tx, false);
                     }
                     Command::Previous => {
                         if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused)
@@ -1041,7 +1234,12 @@ async fn engine_loop(
                         } else if let Some(prev_track) = state.history.pop() {
                             if let Some(curr) = state.current.take() {
                                 if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
-                                    state.queue.push_front(curr);
+                                    let insert_at = (state.queue.current_index() + 1).max(0) as usize;
+                                    state.queue.add_to_queue(
+                                        vec![SongItem::from_track(&curr)],
+                                        insert_at,
+                                        false,
+                                    );
                                     state.emit_queue();
                                 }
                             }

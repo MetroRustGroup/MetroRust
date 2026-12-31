@@ -1,0 +1,92 @@
+import { Theme } from "../theme/theme.slint";
+import { RailItem, IconButton } from "../components/home_components.slint";
+
+export component DesktopWideNavigationRail inherits Rectangle {
+    in-out property <int> active-tab: 0;
+    in property <int> queue-count: 0;
+    in-out property <bool> expanded: false;
+    callback tab-selected(int);
+
+    width: root.expanded ? 220px : 88px;
+    animate width { duration: 220ms; easing: ease-out; }
+    background: Theme.surface;
+    clip: true;
+
+    VerticalLayout {
+        padding-top: 10px;
+        padding-bottom: 12px;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+
+        RailItem {
+            icon: "⌂";
+            label: "Home";
+            expanded: root.expanded;
+            active: root.active-tab == 0;
+            clicked => {
+                root.active-tab = 0;
+                root.tab-selected(0);
+            }
+        }
+
+        RailItem {
+            icon: "♥";
+            label: "Library";
+            expanded: root.expanded;
+            active: root.active-tab == 1;
+            clicked => {
+                root.active-tab = 1;
+                root.tab-selected(1);
+            }
+        }
+
+        RailItem {
+            icon: "↺";
+            label: "History";
+            expanded: root.expanded;
+            active: root.active-tab == 2;
+            clicked => {
+                root.active-tab = 2;
+                root.tab-selected(2);
+            }
+        }
+
+        RailItem {
+            icon: "☰";
+            label: "Up Next";
+            badge: root.queue-count;
+            expanded: root.expanded;
+            active: root.active-tab == 3;
+            clicked => {
+                root.active-tab = 3;
+                root.tab-selected(3);
+            }
+        }
+
+        RailItem {
+            icon: "⌕";
+            label: "Search";
+            expanded: root.expanded;
+            active: root.active-tab == 4;
+            clicked => {
+                root.active-tab = 4;
+                root.tab-selected(4);
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            IconButton {
+                icon: root.expanded ? "«" : "»";
+                size: 32px;
+                icon-size: 14px;
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+    }
+}

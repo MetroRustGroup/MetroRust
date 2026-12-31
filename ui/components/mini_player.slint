@@ -1,0 +1,410 @@
+import { Theme } from "../theme/theme.slint";
+import { SeekBar } from "sliders/playback_progress_slider.slint";
+import { MiniPlayerActions } from "mini_player_actions.slint";
+
+export component MiniPlayer inherits Rectangle {
+    in property <string> current-video-id: "";
+    in property <string> now-playing: "Nothing playing";
+    in property <string> artist-text: "";
+    in property <string> status-text: "";
+    in property <string> elapsed-text: "0:00";
+    in property <string> total-text: "0:00";
+    in property <float> progress: 0.0;
+    in property <int> duration-secs: 0;
+    in property <bool> can-seek: false;
+    in property <image> artwork;
+    in property <bool> has-cover: false;
+    in property <bool> is-liked: false;
+    in property <bool> is-paused: true;
+    in property <bool> shuffle-enabled: false;
+    in property <int> repeat-mode: 0;
+    in property <float> volume: 100;
+    in property <bool> show-side-panel: false;
+    in property <int> side-panel-tab: 0;
+    in property <bool> show-volume-popup: false;
+
+    callback open-fullscreen();
+    callback toggle-like();
+    callback prev-track();
+    callback toggle-pause();
+    callback next-track();
+    callback seek-to(float);
+    callback toggle-queue-panel();
+    callback toggle-lyrics-panel();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback toggle-volume-popup();
+
+    pure function format-secs(total: int) -> string {
+        return floor(total / 60) + ":" + (mod(total, 60) < 10 ? "0" : "") + mod(total, 60);
+    }
+
+    height: 92px;
+    background: Theme.player-bg;
+    animate background { duration: 350ms; easing: ease-out; }
+
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 8px;
+        padding-bottom: 10px;
+        spacing: 6px;
+
+        // Top Linear Progress Slider
+        HorizontalLayout {
+            spacing: 10px;
+
+            Text {
+                text: seek.scrubbing
+                    ? root.format-secs(round(seek.display-progress * root.duration-secs))
+                    : root.elapsed-text;
+                color: Theme.text-muted;
+                font-size: 11px;
+                vertical-alignment: center;
+                width: 34px;
+                horizontal-alignment: right;
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+
+                seek := SeekBar {
+                    progress: root.progress;
+                    interactive: root.can-seek;
+                    track-color: #ffffff30;
+                    fill-color: #ffffff;
+                    thumb-color: #ffffff;
+                    always-show-thumb: true;
+                    seek-requested(ratio) => { root.seek-to(ratio); }
+                }
+            }
+
+            Text {
+                text: root.total-text;
+                color: Theme.text-muted;
+                font-size: 11px;
+                vertical-alignment: center;
+                width: 34px;
+            }
+        }
+
+        // Bottom Controls Row
+        HorizontalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+
+            // Left: Artwork + Title/Artist + Actions
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: 190px;
+                spacing: 8px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 10px;
+                    background: info-ta.has-hover ? #ffffff10 : transparent;
+                    animate background { duration: 150ms; }
+
+                    info-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-fullscreen(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 8px;
+                        spacing: 12px;
+
+                        Rectangle {
+                            width: 46px;
+                            height: 46px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 8px;
+                            background: Theme.surface-high;
+                            clip: true;
+
+                            if root.has-cover : Image {
+                                source: root.artwork;
+                                width: 100%;
+                                height: 100%;
+                                image-fit: cover;
+                            }
+                            if !root.has-cover : Text {
+                                text: "♪";
+                                color: Theme.text-muted;
+                                font-size: 19px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: root.now-playing;
+                                color: Theme.text-primary;
+                                font-size: 14px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.artist-text != "" ? root.artist-text : root.status-text;
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                MiniPlayerActions {
+                    y: (parent.height - self.height) / 2;
+                    visible-actions: root.current-video-id != "";
+                    is-liked: root.is-liked;
+                    like-clicked => { root.toggle-like(); }
+                    more-clicked => { root.open-fullscreen(); }
+                }
+            }
+
+            // Center: Prev + Play/Pause Pill + Next
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: center;
+
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 20px;
+                    background: prev-ta.pressed ? #ffffff30 : (prev-ta.has-hover ? #ffffff24 : #ffffff16);
+                    animate background { duration: 150ms; }
+
+                    prev-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.prev-track(); }
+                    }
+
+                    Text {
+                        text: "⏮";
+                        color: #ffffff;
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    width: 120px;
+                    height: 42px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 21px;
+                    background: play-ta.pressed ? #ffffff36 : (play-ta.has-hover ? #ffffff28 : #ffffff1c);
+                    animate background { duration: 150ms; }
+
+                    play-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-pause(); }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+
+                        Text {
+                            text: root.is-paused ? "▶" : "⏸";
+                            color: #ffffff;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: root.is-paused ? "Play" : "Pause";
+                            color: #ffffff;
+                            font-size: 15px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 20px;
+                    background: next-ta.pressed ? #ffffff30 : (next-ta.has-hover ? #ffffff24 : #ffffff16);
+                    animate background { duration: 150ms; }
+
+                    next-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.next-track(); }
+                    }
+
+                    Text {
+                        text: "⏭";
+                        color: #ffffff;
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Right: Queue, Lyrics, Shuffle, Repeat, Volume, Expand
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: 240px;
+                alignment: end;
+                spacing: 4px;
+
+                Rectangle {
+                    width: 38px;
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 10px;
+                    background: (root.show-side-panel && root.side-panel-tab == 0)
+                        ? #ffffff
+                        : (q-ta.has-hover ? #ffffff26 : #ffffff16);
+                    animate background { duration: 150ms; }
+
+                    q-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-queue-panel(); }
+                    }
+
+                    Text {
+                        text: "☰";
+                        color: (root.show-side-panel && root.side-panel-tab == 0) ? #121212 : #ffffff;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    width: 38px;
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 10px;
+                    background: (root.show-side-panel && root.side-panel-tab == 1)
+                        ? #ffffff
+                        : (lyr-ta.has-hover ? #ffffff26 : #ffffff16);
+                    animate background { duration: 150ms; }
+
+                    lyr-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-lyrics-panel(); }
+                    }
+
+                    Text {
+                        text: "♪";
+                        color: (root.show-side-panel && root.side-panel-tab == 1) ? #121212 : #ffffff;
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    width: 42px;
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 17px;
+                    background: root.shuffle-enabled
+                        ? #ffffff
+                        : (shuf-ta.has-hover ? #ffffff26 : #ffffff16);
+                    animate background { duration: 150ms; }
+
+                    shuf-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-shuffle(); }
+                    }
+
+                    Text {
+                        text: "⇄";
+                        color: root.shuffle-enabled ? #121212 : #ffffff;
+                        font-size: 15px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    width: 38px;
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 10px;
+                    background: root.repeat-mode > 0
+                        ? #ffffff
+                        : (rep-ta.has-hover ? #ffffff26 : #ffffff16);
+                    animate background { duration: 150ms; }
+
+                    rep-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.cycle-repeat(); }
+                    }
+
+                    Text {
+                        text: root.repeat-mode == 2 ? "🔂" : "🔁";
+                        color: root.repeat-mode > 0 ? #121212 : #ffffff;
+                        font-size: 14px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    width: 38px;
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 10px;
+                    background: root.show-volume-popup
+                        ? #ffffff
+                        : (vol-ta.has-hover ? #ffffff26 : #ffffff16);
+                    animate background { duration: 150ms; }
+
+                    vol-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-volume-popup(); }
+                    }
+
+                    Text {
+                        text: root.volume < 1 ? "🔇" : "🔊";
+                        color: root.show-volume-popup ? #121212 : #ffffff;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 17px;
+                    background: fs-ta.has-hover ? #ffffff26 : #ffffff16;
+                    animate background { duration: 150ms; }
+
+                    fs-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-fullscreen(); }
+                    }
+
+                    Text {
+                        text: "⤢";
+                        color: #ffffff;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

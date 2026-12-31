@@ -6,9 +6,10 @@ export component RailItem inherits Rectangle {
     in property <string> label;
     in property <int> badge: 0;
     in property <bool> active: false;
+    in property <bool> expanded: false;
     callback clicked();
 
-    height: 58px;
+    height: root.expanded ? 48px : 64px;
     background: transparent;
 
     ta := TouchArea {
@@ -16,16 +17,16 @@ export component RailItem inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    VerticalLayout {
+    if !root.expanded : VerticalLayout {
         alignment: center;
         spacing: 4px;
 
         HorizontalLayout {
             alignment: center;
             Rectangle {
-                width: 52px;
-                height: 30px;
-                border-radius: 15px;
+                width: 56px;
+                height: 32px;
+                border-radius: 16px;
                 background: root.active
                     ? Theme.accent-container
                     : (ta.has-hover ? Theme.surface-hover : transparent);
@@ -69,6 +70,63 @@ export component RailItem inherits Rectangle {
             overflow: elide;
         }
     }
+
+    if root.expanded : HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 44px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 22px;
+            background: root.active
+                ? Theme.accent-container
+                : (ta.has-hover ? Theme.surface-hover : transparent);
+            animate background { duration: 180ms; easing: ease-out; }
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 12px;
+
+                Text {
+                    text: root.icon;
+                    color: root.active ? Theme.accent : Theme.text-secondary;
+                    font-size: 16px;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.label;
+                    color: root.active ? Theme.text-primary : Theme.text-secondary;
+                    font-size: 13px;
+                    font-weight: root.active ? 600 : 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if root.badge > 0 : Rectangle {
+                    width: root.badge > 9 ? 24px : 18px;
+                    height: 18px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 9px;
+                    background: Theme.accent;
+
+                    Text {
+                        text: root.badge;
+                        color: Theme.on-accent;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
 }
 
 export component IconButton inherits Rectangle {
@@ -102,9 +160,133 @@ export component IconButton inherits Rectangle {
     }
 }
 
+export component SectionActionButton inherits Rectangle {
+    in property <string> icon: "›";
+    callback clicked();
+
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+    background: ta.pressed ? #d0d0d8 : (ta.has-hover ? #ffffff : #e8e8ee);
+    animate background { duration: 140ms; easing: ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Text {
+        text: root.icon;
+        color: #121212;
+        font-size: 16px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component SectionTitle inherits Rectangle {
+    in property <string> title;
+    in property <string> label: "";
+    in property <image> artwork;
+    in property <bool> has-artwork: false;
+    in property <string> action-icon: "›";
+    in property <bool> show-action: true;
+    callback action-clicked();
+
+    height: root.label != "" ? 56px : 44px;
+    background: transparent;
+
+    HorizontalLayout {
+        alignment: space-between;
+        spacing: 12px;
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 12px;
+
+            if root.has-artwork : Rectangle {
+                width: 44px;
+                height: 44px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 8px;
+                background: Theme.surface-high;
+                clip: true;
+
+                Image {
+                    source: root.artwork;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: cover;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 1px;
+
+                if root.label != "" : Text {
+                    text: root.label;
+                    color: Theme.text-secondary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: root.title;
+                    color: Theme.text-primary;
+                    font-size: 22px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+            }
+        }
+
+        if root.show-action : SectionActionButton {
+            y: (parent.height - self.height) / 2;
+            icon: root.action-icon;
+            clicked => { root.action-clicked(); }
+        }
+    }
+}
+
+export component GenreCard inherits Rectangle {
+    in property <string> title;
+    callback clicked();
+
+    height: 52px;
+    border-radius: 12px;
+    background: ta.pressed ? Theme.surface-hover : (ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+    border-width: 1px;
+    border-color: Theme.border;
+    animate background { duration: 140ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+
+        Text {
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
 export component SuggestionTile inherits Rectangle {
     in property <TrackItem> item;
     in property <bool> is-active: false;
+    in property <bool> show-artist: false;
     callback tile-clicked();
     callback queue-clicked();
 
@@ -139,7 +321,7 @@ export component SuggestionTile inherits Rectangle {
     Rectangle {
         width: 100%;
         height: 100%;
-        background: (tile-ta.has-hover || add-ta.has-hover) ? #00000026 : #00000000;
+        background: tile-ta.has-hover ? #00000026 : #00000000;
         animate background { duration: 150ms; }
     }
 
@@ -166,47 +348,17 @@ export component SuggestionTile inherits Rectangle {
         }
     }
 
-    add-btn := Rectangle {
-        x: parent.width - self.width - 8px;
-        y: 8px;
-        width: 32px;
-        height: 32px;
-        border-radius: 16px;
-        opacity: (tile-ta.has-hover || add-ta.has-hover) ? 1.0 : 0.0;
-        background: add-ta.pressed
-            ? Theme.accent.darker(15%)
-            : (add-ta.has-hover ? Theme.accent : #000000a6);
-
-        animate opacity { duration: 140ms; }
-        animate background { duration: 140ms; }
-
-        add-ta := TouchArea {
-            enabled: add-btn.opacity > 0.1;
-            mouse-cursor: pointer;
-            clicked => { root.queue-clicked(); }
-        }
-
-        Text {
-            text: "+";
-            color: add-ta.has-hover ? Theme.on-accent : #ffffff;
-            font-size: 18px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
     Rectangle {
         x: 0px;
         y: parent.height - self.height;
         width: parent.width;
-        height: 46px;
+        height: root.show-artist ? 46px : 34px;
         background: transparent;
 
         VerticalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            padding-bottom: 9px;
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 7px;
             alignment: end;
             spacing: 1px;
 
@@ -215,7 +367,7 @@ export component SuggestionTile inherits Rectangle {
 
                 if root.item.is-liked : Text {
                     text: "♥";
-                    color: Theme.accent;
+                    color: #f48fb1;
                     font-size: 11px;
                     vertical-alignment: center;
                 }
@@ -223,14 +375,14 @@ export component SuggestionTile inherits Rectangle {
                 Text {
                     text: root.item.title;
                     color: root.is-active ? Theme.accent : #ffffff;
-                    font-size: 13px;
+                    font-size: 12.5px;
                     font-weight: 600;
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
             }
 
-            if root.item.artist != "" : Text {
+            if root.show-artist && root.item.artist != "" : Text {
                 text: root.item.artist;
                 color: #d0d0da;
                 font-size: 11px;
@@ -249,13 +401,13 @@ export component TrackRow inherits Rectangle {
     callback row-clicked();
     callback action-clicked();
 
-    height: 64px;
-    border-radius: 12px;
+    height: 60px;
+    border-radius: 10px;
     background: root.is-active
         ? Theme.accent-container
         : (row-ta.has-hover ? Theme.surface-hover : transparent);
 
-    animate background { duration: 180ms; easing: ease-out; }
+    animate background { duration: 160ms; easing: ease-out; }
 
     row-ta := TouchArea {
         mouse-cursor: pointer;
@@ -263,8 +415,8 @@ export component TrackRow inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 10px;
+        padding-right: 10px;
         spacing: 12px;
 
         if root.show-index : Text {
@@ -278,10 +430,10 @@ export component TrackRow inherits Rectangle {
         }
 
         Rectangle {
-            width: 46px;
-            height: 46px;
+            width: 44px;
+            height: 44px;
             y: (parent.height - self.height) / 2;
-            border-radius: 8px;
+            border-radius: 6px;
             background: Theme.surface-high;
             clip: true;
 
@@ -303,12 +455,12 @@ export component TrackRow inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 3px;
+            spacing: 2px;
 
             Text {
                 text: (root.is-active ? "▶  " : "") + root.item.title;
                 color: root.is-active ? Theme.accent : Theme.text-primary;
-                font-size: 14px;
+                font-size: 13.5px;
                 font-weight: root.is-active ? 600 : 500;
                 overflow: elide;
             }
@@ -331,10 +483,9 @@ export component TrackRow inherits Rectangle {
         IconButton {
             y: (parent.height - self.height) / 2;
             icon: root.action-icon;
-            size: 34px;
-            icon-size: 15px;
+            size: 32px;
+            icon-size: root.action-icon == "⋮" ? 16px : 14px;
             clicked => { root.action-clicked(); }
         }
     }
 }
-

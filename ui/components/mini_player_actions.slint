@@ -1,0 +1,60 @@
+export component MiniPlayerActions inherits Rectangle {
+    in property <bool> visible-actions: true;
+    in property <bool> is-liked: false;
+    callback like-clicked();
+    callback more-clicked();
+
+    height: 34px;
+    width: root.visible-actions ? 72px : 0px;
+    clip: true;
+    background: transparent;
+
+    if root.visible-actions : HorizontalLayout {
+        spacing: 4px;
+
+        Rectangle {
+            width: 34px;
+            height: 34px;
+            border-radius: 17px;
+            background: root.is-liked
+                ? #ffffff
+                : (like-ta.has-hover ? #ffffff28 : #ffffff16);
+            animate background { duration: 150ms; }
+
+            like-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.like-clicked(); }
+            }
+
+            Text {
+                text: root.is-liked ? "♥" : "♡";
+                color: root.is-liked ? #121212 : #ffffff;
+                font-size: 16px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle {
+            width: 34px;
+            height: 34px;
+            border-radius: 17px;
+            background: more-ta.has-hover ? #ffffff28 : #ffffff16;
+            animate background { duration: 150ms; }
+
+            more-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.more-clicked(); }
+            }
+
+            Text {
+                text: "⋮";
+                color: #ffffff;
+                font-size: 16px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

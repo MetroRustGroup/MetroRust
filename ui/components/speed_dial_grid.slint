@@ -1,0 +1,193 @@
+import { TrackItem } from "../types.slint";
+import { SuggestionTile } from "home_components.slint";
+
+export component SpeedDialSurpriseTile inherits Rectangle {
+    callback clicked();
+
+    border-radius: 12px;
+    background: ta.pressed ? #50505a : (ta.has-hover ? #45454e : #3a3a42);
+    animate background { duration: 150ms; easing: ease-out; }
+
+    property <length> pip-size: max(10px, min(18px, self.width * 0.125));
+    property <length> pip-offset: self.width * 0.24;
+    property <color> pip-color: #d6d6de;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        x: parent.width / 2 - root.pip-offset - root.pip-size / 2;
+        y: parent.height / 2 - root.pip-offset - root.pip-size / 2;
+        width: root.pip-size;
+        height: root.pip-size;
+        border-radius: root.pip-size / 2;
+        background: root.pip-color;
+    }
+
+    Rectangle {
+        x: parent.width / 2 + root.pip-offset - root.pip-size / 2;
+        y: parent.height / 2 - root.pip-offset - root.pip-size / 2;
+        width: root.pip-size;
+        height: root.pip-size;
+        border-radius: root.pip-size / 2;
+        background: root.pip-color;
+    }
+
+    Rectangle {
+        x: (parent.width - root.pip-size) / 2;
+        y: (parent.height - root.pip-size) / 2;
+        width: root.pip-size;
+        height: root.pip-size;
+        border-radius: root.pip-size / 2;
+        background: root.pip-color;
+    }
+
+    Rectangle {
+        x: parent.width / 2 - root.pip-offset - root.pip-size / 2;
+        y: parent.height / 2 + root.pip-offset - root.pip-size / 2;
+        width: root.pip-size;
+        height: root.pip-size;
+        border-radius: root.pip-size / 2;
+        background: root.pip-color;
+    }
+
+    Rectangle {
+        x: parent.width / 2 + root.pip-offset - root.pip-size / 2;
+        y: parent.height / 2 + root.pip-offset - root.pip-size / 2;
+        width: root.pip-size;
+        height: root.pip-size;
+        border-radius: root.pip-size / 2;
+        background: root.pip-color;
+    }
+}
+
+export component SpeedDialGrid inherits Rectangle {
+    in property <[TrackItem]> items: [];
+    in property <string> current-video-id: "";
+    in property <int> rows: 3;
+    in property <length> tile-size: 156px;
+    in property <length> gap: 8px;
+    in property <bool> show-surprise: true;
+    callback item-clicked(int);
+    callback queue-clicked(int);
+    callback surprise-clicked();
+
+    property <int> offset: root.show-surprise ? 1 : 0;
+    property <int> raw-total-slots: root.items.length + root.offset;
+    property <int> total-cols: self.raw-total-slots >= root.rows
+        ? floor(self.raw-total-slots / root.rows)
+        : 1;
+    property <int> display-slots: self.raw-total-slots >= root.rows
+        ? self.total-cols * root.rows
+        : self.raw-total-slots;
+    property <length> grid-w: root.total-cols * root.tile-size + max(0, root.total-cols - 1) * root.gap;
+    property <length> min-scroll-x: min(0px, self.width - root.grid-w);
+    property <length> raw-scroll-x: 0px;
+    property <length> scroll-x: max(root.min-scroll-x, min(0px, root.raw-scroll-x));
+
+    height: root.rows * root.tile-size + max(0, root.rows - 1) * root.gap;
+    background: transparent;
+    clip: true;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+
+        scroll-event(ev) => {
+            if (abs(ev.delta-x) > abs(ev.delta-y) && abs(ev.delta-x) > 0px) {
+                root.raw-scroll-x = max(root.min-scroll-x, min(0px, root.scroll-x + ev.delta-x));
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            x: root.scroll-x;
+            y: 0px;
+            width: root.grid-w;
+            height: root.height;
+            background: transparent;
+
+            animate x { duration: 180ms; easing: ease-out; }
+
+            if root.show-surprise : SpeedDialSurpriseTile {
+                x: 0px;
+                y: 0px;
+                width: root.tile-size;
+                height: root.tile-size;
+                clicked => { root.surprise-clicked(); }
+            }
+
+            // Row-major horizontal layout matching SpeedDialRowMajorSlots in SpeedDialGrid.kt
+            for item[idx] in root.items : SuggestionTile {
+                property <int> slot: idx + root.offset;
+                x: floor(self.slot / root.rows) * (root.tile-size + root.gap);
+                y: mod(self.slot, root.rows) * (root.tile-size + root.gap);
+                width: root.tile-size;
+                height: root.tile-size;
+                visible: self.slot < root.display-slots;
+                item: item;
+                is-active: false;
+                show-artist: false;
+                tile-clicked => { root.item-clicked(idx); }
+                queue-clicked => { root.queue-clicked(idx); }
+            }
+        }
+    }
+
+    if root.scroll-x < -2px : Rectangle {
+        x: 8px;
+        y: (parent.height - self.height) / 2;
+        width: 34px;
+        height: 34px;
+        border-radius: 17px;
+        background: sd-prev-ta.has-hover ? #2e2e36e6 : #1e1e24cc;
+        border-width: 1px;
+        border-color: #ffffff24;
+
+        sd-prev-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.raw-scroll-x = min(0px, root.scroll-x + (root.tile-size + root.gap) * 3);
+            }
+        }
+
+        Text {
+            text: "‹";
+            color: #ffffff;
+            font-size: 18px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.grid-w > self.width && root.scroll-x > root.min-scroll-x + 2px : Rectangle {
+        x: parent.width - 42px;
+        y: (parent.height - self.height) / 2;
+        width: 34px;
+        height: 34px;
+        border-radius: 17px;
+        background: sd-next-ta.has-hover ? #2e2e36e6 : #1e1e24cc;
+        border-width: 1px;
+        border-color: #ffffff24;
+
+        sd-next-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.raw-scroll-x = max(root.min-scroll-x, root.scroll-x - (root.tile-size + root.gap) * 3);
+            }
+        }
+
+        Text {
+            text: "›";
+            color: #ffffff;
+            font-size: 18px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

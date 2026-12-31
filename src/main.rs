@@ -1,4 +1,5 @@
 use metro_cli::model::models::{Command, Event, PlaybackStatus, Track};
+use metro_cli::model::repeat_mode::RepeatMode;
 use metro_cli::network::http_client_provider;
 use metro_cli::playback::{mpris, player_session as engine};
 use metro_cli::update::latest_release as updater;
@@ -348,13 +349,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let tx = handle.cmd_tx.clone();
-    ui.on_seek_to_ms(move |ms| {
-        if ms >= 0 {
-            let _ = tx.send(Command::Seek(Duration::from_millis(ms as u64)));
-        }
-    });
-
-    let tx = handle.cmd_tx.clone();
     let ui_weak = ui.as_weak();
     ui.on_refresh_home(move || {
         if let Some(ui) = ui_weak.upgrade() {
@@ -384,6 +378,47 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let _ = tx.send(Command::EnqueueTrack(track));
             }
         }
+    });
+
+    let sd_surp = Arc::clone(&speed_dial_tracks);
+    let home_surp = Arc::clone(&home_tracks);
+    let recent_rolls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let tx = handle.cmd_tx.clone();
+    ui.on_surprise_me(move || {
+        let mut pool = sd_surp
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        if pool.is_empty() {
+            pool = home_surp.lock().map(|g| g.clone()).unwrap_or_default();
+        }
+        if pool.is_empty() {
+            return;
+        }
+        let mut recent = recent_rolls.lock().ok();
+        let candidates: Vec<&Track> = match recent.as_ref() {
+            Some(r) => {
+                let filtered: Vec<&Track> = pool
+                    .iter()
+                    .filter(|t| !r.contains(&t.video_id))
+                    .collect();
+                if filtered.is_empty() {
+                    pool.iter().collect()
+                } else {
+                    filtered
+                }
+            }
+            None => pool.iter().collect(),
+        };
+        let mut rng = metro_cli::playback::spread_shuffle::SimpleRng::from_time();
+        let pick = candidates[rng.gen_range(candidates.len())].clone();
+        if let Some(ref mut r) = recent {
+            r.push(pick.video_id.clone());
+            if r.len() > 3 {
+                r.remove(0);
+            }
+        }
+        let _ = tx.send(Command::PlayTrack(pick));
     });
 
     let tx = handle.cmd_tx.clone();
@@ -536,6 +571,21 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let _ = tx.send(Command::Seek(Duration::from_secs_f64(target_secs)));
             }
         }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_toggle_shuffle(move || {
+        let _ = tx.send(Command::ToggleShuffle);
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_cycle_repeat(move || {
+        let _ = tx.send(Command::CycleRepeatMode);
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_undo_queue_removal(move || {
+        let _ = tx.send(Command::UndoQueueRemoval);
     });
 
     let tx = handle.cmd_tx.clone();
@@ -1053,6 +1103,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                         Event::LrclibFallbackChanged(enabled) => {
                             ui.set_lrclib_fallback(enabled);
+                        }
+                        Event::ShuffleChanged(enabled) => {
+                            ui.set_shuffle_enabled(enabled);
+                        }
+                        Event::RepeatModeChanged(mode) => {
+                            let idx = match mode {
+                                RepeatMode::Off => 0,
+                                RepeatMode::All => 1,
+                                RepeatMode::One => 2,
+                            };
+                            ui.set_repeat_mode(idx);
+                        }
+                        Event::QueueUndoAvailable(avail) => {
+                            ui.set_queue_undo_available(avail);
                         }
                         Event::Error(err) => {
                             ui.set_is_loading_home(false);

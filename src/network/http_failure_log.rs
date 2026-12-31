@@ -1,3 +1,5 @@
+use crate::youtube::playback::playback_event::PlaybackEventKind;
+use crate::youtube::playback::playback_event_log::shared_playback_event_log;
 use std::collections::HashSet;
 use std::error::Error;
 use std::future::Future;
@@ -84,7 +86,9 @@ pub fn log_http_response(
         return;
     }
     let safe_host = if host.is_empty() { "<unknown>" } else { host };
-    eprintln!("[HttpClient] HTTP {status} from {safe_host}");
+    let msg = format!("HTTP {status} from {safe_host}");
+    shared_playback_event_log().error(PlaybackEventKind::Network, "HttpClient", &msg, None);
+    eprintln!("[HttpClient] {msg}");
 }
 
 /// Logs HTTP failures while deduplicating transport errors and ignoring routine cancellations.
@@ -106,7 +110,14 @@ pub fn log_http_failure(
         return;
     }
     let safe_host = if host.is_empty() { "<unknown>" } else { host };
-    eprintln!("[HttpClient] Request to {safe_host} failed: {err}");
+    let msg = format!("Request to {safe_host} failed");
+    shared_playback_event_log().error(
+        PlaybackEventKind::Network,
+        "HttpClient",
+        &msg,
+        Some(err),
+    );
+    eprintln!("[HttpClient] {msg}: {err}");
 }
 
 #[cfg(test)]

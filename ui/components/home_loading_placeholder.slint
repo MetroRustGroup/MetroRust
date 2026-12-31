@@ -1,0 +1,80 @@
+import { SkeletonBox } from "loading_shimmer.slint";
+
+export component SpeedDialSkeleton inherits Rectangle {
+    in property <int> rows: 3;
+    in property <length> tile-size: 156px;
+    in property <length> gap: 8px;
+    in property <float> shimmer-pos: 0.0;
+
+    property <int> cols: max(1, floor((self.width + root.gap) / (root.tile-size + root.gap)) + 1);
+    height: root.rows * root.tile-size + max(0, root.rows - 1) * root.gap;
+    background: transparent;
+    clip: true;
+
+    for idx in 27 : SkeletonBox {
+        x: floor(idx / root.rows) * (root.tile-size + root.gap);
+        y: mod(idx, root.rows) * (root.tile-size + root.gap);
+        width: root.tile-size;
+        height: root.tile-size;
+        visible: floor(idx / root.rows) < root.cols;
+        border-radius: 12px;
+        shimmer-pos: root.shimmer-pos;
+    }
+}
+
+export component TrendingRowsSkeleton inherits Rectangle {
+    in property <int> cols: 3;
+    in property <int> rows: 4;
+    in property <length> col-w: 340px;
+    in property <length> row-h: 56px;
+    in property <length> gap-x: 16px;
+    in property <length> gap-y: 4px;
+    in property <float> shimmer-pos: 0.0;
+
+    height: root.rows * root.row-h + max(0, root.rows - 1) * root.gap-y;
+    background: transparent;
+    clip: true;
+
+    for idx in 12 : Rectangle {
+        x: mod(idx, root.cols) * (root.col-w + root.gap-x);
+        y: floor(idx / root.cols) * (root.row-h + root.gap-y);
+        visible: floor(idx / root.cols) < root.rows;
+        width: root.col-w;
+        height: root.row-h;
+        border-radius: 10px;
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 12px;
+
+            SkeletonBox {
+                width: 44px;
+                height: 44px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 6px;
+                shimmer-pos: root.shimmer-pos;
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 6px;
+
+                SkeletonBox {
+                    width: 68%;
+                    height: 12px;
+                    border-radius: 4px;
+                    shimmer-pos: root.shimmer-pos;
+                }
+
+                SkeletonBox {
+                    width: 44%;
+                    height: 10px;
+                    border-radius: 4px;
+                    shimmer-pos: root.shimmer-pos;
+                }
+            }
+        }
+    }
+}

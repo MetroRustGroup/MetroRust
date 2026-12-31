@@ -1,0 +1,337 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { TrackItem } from "../types.slint";
+import { ChipShelf } from "../components/chip_shelf.slint";
+import { SectionTitle, TrackRow } from "../components/home_components.slint";
+import { SpeedDialGrid } from "../components/speed_dial_grid.slint";
+import { SpeedDialSkeleton, TrendingRowsSkeleton } from "../components/home_loading_placeholder.slint";
+
+export component HomeContent inherits Rectangle {
+    in property <[TrackItem]> speed-dial-tracks: [];
+    in property <[TrackItem]> home-tracks: [];
+    in property <[TrackItem]> history-tracks: [];
+    in property <string> current-video-id: "";
+    in property <bool> is-loading-home: true;
+    in-out property <string> selected-chip: "";
+
+    callback chip-selected(string);
+    callback play-speed-dial(int);
+    callback queue-speed-dial(int);
+    callback surprise-me();
+    callback open-history();
+    callback refresh-home();
+    callback play-home(int);
+    callback queue-home(int);
+    callback play-history(int);
+
+    background: transparent;
+
+    if !root.is-loading-home && root.home-tracks.length == 0 && root.speed-dial-tracks.length == 0 : VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        Text {
+            text: "♪";
+            color: Theme.text-muted;
+            font-size: 36px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "No suggestions loaded — click ↻ above to retry";
+            color: Theme.text-secondary;
+            font-size: 14px;
+            horizontal-alignment: center;
+        }
+    }
+
+    if root.is-loading-home || root.home-tracks.length > 0 || root.speed-dial-tracks.length > 0 : home-scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+
+        property <bool> show-sd-skel: root.is-loading-home && root.speed-dial-tracks.length == 0;
+        property <bool> show-sugg-skel: root.is-loading-home && root.home-tracks.length == 0;
+        property <float> shimmer: (self.show-sd-skel || self.show-sugg-skel)
+            ? (mod(animation-tick(), 1400ms) / 1400ms)
+            : 0.0;
+
+        property <length> pad: 24px;
+        property <length> top-pad: 16px;
+        property <length> gutter: 14px;
+        property <length> usable-w: max(312px, self.width - 2 * self.pad - self.gutter);
+        property <length> chips-h: 52px;
+
+        // 1. Speed Dial: 3-row horizontal grid matching Metrolist desktop screenshot
+        property <int> sd-rows: 3;
+        property <length> sd-tile-size: max(132px, min(164px, (self.usable-w - 6 * 8px) / 6.75));
+        property <length> sd-gap: 8px;
+        property <bool> has-sd-section: root.speed-dial-tracks.length > 0 || self.show-sd-skel;
+        property <length> sd-top: self.top-pad + self.chips-h;
+        property <length> sd-grid-h: self.sd-rows * self.sd-tile-size + (self.sd-rows - 1) * self.sd-gap;
+        property <length> sd-block-h: self.has-sd-section ? (52px + self.sd-grid-h + 24px) : 0px;
+
+        // 2. Trending songs for you: directly after Speed dial, 3 songs per row vertically
+        property <length> sugg-header-y: self.sd-top + self.sd-block-h;
+        property <bool> has-sugg-section: root.home-tracks.length > 0 || self.show-sugg-skel;
+        property <length> sugg-top: self.sugg-header-y + (self.has-sugg-section ? 52px : 0px);
+        property <int> tr-cols: 3;
+        property <int> tr-rows: root.home-tracks.length > 0
+            ? max(1, floor((root.home-tracks.length + self.tr-cols - 1) / self.tr-cols))
+            : 4;
+        property <length> tr-gap-x: 16px;
+        property <length> tr-gap-y: 4px;
+        property <length> tr-col-w: (self.usable-w - (self.tr-cols - 1) * self.tr-gap-x) / self.tr-cols;
+        property <length> tr-row-h: 56px;
+        property <length> tr-grid-h: self.tr-rows * self.tr-row-h + max(0, self.tr-rows - 1) * self.tr-gap-y;
+        property <length> sugg-block-h: self.has-sugg-section ? (52px + self.tr-grid-h + 24px) : 0px;
+
+        // 3. Listen again: single-row horizontal carousel after Trending songs
+        property <length> la-header-y: self.sugg-header-y + self.sugg-block-h;
+        property <bool> has-la-section: root.history-tracks.length > 0;
+        property <length> la-top: self.la-header-y + (self.has-la-section ? 56px : 0px);
+        property <length> la-block-h: self.has-la-section ? (56px + 174px + 16px) : 0px;
+
+        content-height: self.la-header-y + self.la-block-h + self.top-pad;
+
+        ChipShelf {
+            x: home-scroll.pad;
+            y: home-scroll.top-pad;
+            width: home-scroll.usable-w;
+            selected-option <=> root.selected-chip;
+            option-clicked(mood) => { root.chip-selected(mood); }
+        }
+
+        if home-scroll.has-sd-section : SectionTitle {
+            x: home-scroll.pad;
+            y: home-scroll.sd-top;
+            width: home-scroll.usable-w;
+            title: "Speed dial";
+            action-clicked => { root.open-history(); }
+        }
+
+        if home-scroll.show-sd-skel : SpeedDialSkeleton {
+            x: home-scroll.pad;
+            y: home-scroll.sd-top + 52px;
+            width: home-scroll.usable-w;
+            rows: home-scroll.sd-rows;
+            tile-size: home-scroll.sd-tile-size;
+            gap: home-scroll.sd-gap;
+            shimmer-pos: home-scroll.shimmer;
+        }
+
+        if root.speed-dial-tracks.length > 0 : SpeedDialGrid {
+            x: home-scroll.pad;
+            y: home-scroll.sd-top + 52px;
+            width: home-scroll.usable-w;
+            items: root.speed-dial-tracks;
+            current-video-id: root.current-video-id;
+            rows: home-scroll.sd-rows;
+            tile-size: home-scroll.sd-tile-size;
+            gap: home-scroll.sd-gap;
+            show-surprise: true;
+            item-clicked(idx) => { root.play-speed-dial(idx); }
+            queue-clicked(idx) => { root.queue-speed-dial(idx); }
+            surprise-clicked => { root.surprise-me(); }
+        }
+
+        if home-scroll.has-sugg-section : SectionTitle {
+            x: home-scroll.pad;
+            y: home-scroll.sugg-header-y;
+            width: home-scroll.usable-w;
+            title: "Trending songs for you";
+            action-clicked => { root.refresh-home(); }
+        }
+
+        if home-scroll.show-sugg-skel : TrendingRowsSkeleton {
+            x: home-scroll.pad;
+            y: home-scroll.sugg-top;
+            width: home-scroll.usable-w;
+            cols: home-scroll.tr-cols;
+            rows: home-scroll.tr-rows;
+            col-w: home-scroll.tr-col-w;
+            row-h: home-scroll.tr-row-h;
+            gap-x: home-scroll.tr-gap-x;
+            gap-y: home-scroll.tr-gap-y;
+            shimmer-pos: home-scroll.shimmer;
+        }
+
+        if root.home-tracks.length > 0 : Rectangle {
+            x: home-scroll.pad;
+            y: home-scroll.sugg-top;
+            width: home-scroll.usable-w;
+            height: home-scroll.tr-grid-h;
+            background: transparent;
+
+            for item[idx] in root.home-tracks : TrackRow {
+                x: mod(idx, home-scroll.tr-cols) * (home-scroll.tr-col-w + home-scroll.tr-gap-x);
+                y: floor(idx / home-scroll.tr-cols) * (home-scroll.tr-row-h + home-scroll.tr-gap-y);
+                width: home-scroll.tr-col-w;
+                height: home-scroll.tr-row-h;
+                item: item;
+                is-active: false;
+                action-icon: "⋮";
+                row-clicked => { root.play-home(idx); }
+                action-clicked => { root.queue-home(idx); }
+            }
+        }
+
+        if home-scroll.has-la-section : SectionTitle {
+            x: home-scroll.pad;
+            y: home-scroll.la-header-y;
+            width: home-scroll.usable-w;
+            label: "RECENTLY PLAYED";
+            title: "Listen again";
+            has-artwork: root.history-tracks[0].has-cover;
+            artwork: root.history-tracks[0].cover;
+            action-clicked => { root.open-history(); }
+        }
+
+        if home-scroll.has-la-section : la-wrap := Rectangle {
+            x: home-scroll.pad;
+            y: home-scroll.la-top;
+            width: home-scroll.usable-w;
+            height: 174px;
+            clip: true;
+
+            property <length> la-content-w: max(0px, root.history-tracks.length * 130px - 10px);
+            property <length> min-scroll-x: min(0px, self.width - self.la-content-w);
+            property <length> raw-scroll-x: 0px;
+            property <length> scroll-x: max(self.min-scroll-x, min(0px, self.raw-scroll-x));
+
+            TouchArea {
+                width: 100%;
+                height: 100%;
+
+                scroll-event(ev) => {
+                    if (abs(ev.delta-x) > abs(ev.delta-y) && abs(ev.delta-x) > 0px) {
+                        la-wrap.raw-scroll-x = max(la-wrap.min-scroll-x, min(0px, la-wrap.scroll-x + ev.delta-x));
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                Rectangle {
+                    x: la-wrap.scroll-x;
+                    y: 0px;
+                    width: la-wrap.la-content-w;
+                    height: 174px;
+                    background: transparent;
+
+                    animate x { duration: 180ms; easing: ease-out; }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+
+                        for item[idx] in root.history-tracks : Rectangle {
+                            width: 120px;
+                            height: 168px;
+                            border-radius: 10px;
+                            background: la-card-ta.has-hover ? Theme.surface-high : transparent;
+                            animate background { duration: 140ms; }
+
+                            la-card-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.play-history(idx); }
+                            }
+
+                            VerticalLayout {
+                                padding: 3px;
+                                spacing: 5px;
+
+                                Rectangle {
+                                    width: 114px;
+                                    height: 114px;
+                                    border-radius: 10px;
+                                    background: Theme.surface-high;
+                                    clip: true;
+
+                                    if item.has-cover : Image {
+                                        source: item.cover;
+                                        width: 100%;
+                                        height: 100%;
+                                        image-fit: cover;
+                                    }
+                                    if !item.has-cover : Text {
+                                        text: "♪";
+                                        color: Theme.text-muted;
+                                        font-size: 28px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    text: item.title;
+                                    color: Theme.text-primary;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: (item.is-liked ? "♥ " : "") + item.artist + (item.duration != "" ? " • " + item.duration : "");
+                                    color: Theme.text-secondary;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if la-wrap.scroll-x < -2px : Rectangle {
+                x: 8px;
+                y: 42px;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: la-prev-ta.has-hover ? #2e2e36e6 : #1e1e24cc;
+                border-width: 1px;
+                border-color: #ffffff24;
+
+                la-prev-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        la-wrap.raw-scroll-x = min(0px, la-wrap.scroll-x + 390px);
+                    }
+                }
+
+                Text {
+                    text: "‹";
+                    color: #ffffff;
+                    font-size: 17px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if la-wrap.la-content-w > la-wrap.width && la-wrap.scroll-x > la-wrap.min-scroll-x + 2px : Rectangle {
+                x: parent.width - 38px;
+                y: 42px;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: la-next-ta.has-hover ? #2e2e36e6 : #1e1e24cc;
+                border-width: 1px;
+                border-color: #ffffff24;
+
+                la-next-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        la-wrap.raw-scroll-x = max(la-wrap.min-scroll-x, la-wrap.scroll-x - 390px);
+                    }
+                }
+
+                Text {
+                    text: "›";
+                    color: #ffffff;
+                    font-size: 17px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
