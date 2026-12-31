@@ -1238,6 +1238,17 @@ async fn engine_loop(
                         state.selection_id += 1;
                         state.start_track(track, true, true, &source, &audio, &internal_tx);
                     }
+                    Command::PlayNext(track) => {
+                        if state.current.is_none() && state.status == PlaybackStatus::Stopped {
+                            state.selection_id += 1;
+                            state.start_track(track, false, true, &source, &audio, &internal_tx);
+                        } else {
+                            state.queue.play_next(vec![SongItem::from_track(&track)]);
+                            state.emit_queue();
+                            state.persist_checkpoint(audio.position().as_millis() as u64);
+                            state.prewarm_next(&source);
+                        }
+                    }
                     Command::EnqueueTrack(track) => {
                         state.enqueue_or_play(track, &source, &audio, &internal_tx);
                     }

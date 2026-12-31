@@ -1,6 +1,6 @@
 import { ScrollView, Slider } from "std-widgets.slint";
 import { Theme } from "theme/theme.slint";
-import { TrackItem, LyricLine, StatArtistItem } from "types.slint";
+import { TrackItem, LyricLine, StatArtistItem, SongMenu } from "types.slint";
 import { IconButton, TrackRow } from "components/home_components.slint";
 import { SeekBar } from "components/sliders/playback_progress_slider.slint";
 import { DesktopWideNavigationRail } from "navigation/adaptive_navigation_scaffold.slint";
@@ -12,6 +12,7 @@ import { MiniPlayer } from "components/mini_player.slint";
 import { FullscreenPlayer } from "player/fullscreen_player.slint";
 import { LyricsView } from "components/lyrics/lyrics_view.slint";
 import { QueueScreen } from "player/queue_screen.slint";
+import { SongOptionsMenu } from "components/dropdown_menus.slint";
 import { PlayerGroupToggleButton } from "components/static_player_button_shapes.slint";
 import {
     SearchIcon,
@@ -20,7 +21,7 @@ import {
     CloseIcon,
 } from "icons/metrolist_icons.slint";
 
-export { Theme, TrackItem, LyricLine, StatArtistItem }
+export { Theme, TrackItem, LyricLine, StatArtistItem, SongMenu }
 
 export component AppWindow inherits Window {
     title: "MetroRust";
@@ -118,6 +119,10 @@ export component AppWindow inherits Window {
     callback stats-period-changed(int);
     callback play-stat-track(int);
     callback queue-stat-track(int);
+    callback menu-play-now(string);
+    callback menu-play-next(string);
+    callback menu-add-to-queue(string);
+    callback menu-toggle-like(string);
     callback play-result(int);
     callback queue-result(int);
     callback play-queue-item(int);
@@ -146,6 +151,10 @@ export component AppWindow inherits Window {
         height: 100%;
         key-pressed(event) => {
             if (event.text == Key.Escape) {
+                if (SongMenu.open) {
+                    SongMenu.hide();
+                    return accept;
+                }
                 if (root.show-fullscreen-player) {
                     if (root.fs-drawer-mode != 0) {
                         root.fs-drawer-mode = 0;
@@ -1274,6 +1283,30 @@ export component AppWindow inherits Window {
             remove-queue-item(idx) => { root.remove-queue-item(idx); }
             clear-queue => { root.clear-queue(); }
             undo-queue-removal => { root.undo-queue-removal(); }
+        }
+
+        // 6. Global Song Options Menu (3-dots click & right-click everywhere)
+        if SongMenu.open : SongOptionsMenu {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            track: SongMenu.track;
+            anchor-x: SongMenu.anchor-x;
+            anchor-y: SongMenu.anchor-y;
+            play-now(id) => { root.menu-play-now(id); }
+            play-next(id) => { root.menu-play-next(id); }
+            add-to-queue(id) => { root.menu-add-to-queue(id); }
+            toggle-like(id) => { root.menu-toggle-like(id); }
+            search-artist(artist) => {
+                root.show-fullscreen-player = false;
+                root.show-suggestions = false;
+                root.search-query = artist;
+                root.active-tab = 4;
+                root.status-text = "Searching '" + artist + "'...";
+                root.search(artist);
+            }
+            dismiss => { SongMenu.hide(); }
         }
     }
 }

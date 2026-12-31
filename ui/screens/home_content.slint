@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme/theme.slint";
-import { TrackItem } from "../types.slint";
+import { TrackItem, SongMenu } from "../types.slint";
 import { ChipShelf } from "../components/chip_shelf.slint";
 import { SectionTitle, TrackRow } from "../components/home_components.slint";
 import { SpeedDialGrid } from "../components/speed_dial_grid.slint";
@@ -232,6 +232,15 @@ export component HomeContent inherits Rectangle {
                             la-card-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { root.play-history(idx); }
+                                pointer-event(ev) => {
+                                    if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                                        SongMenu.show(
+                                            item,
+                                            self.absolute-position.x + self.mouse-x,
+                                            self.absolute-position.y + self.mouse-y
+                                        );
+                                    }
+                                }
                             }
 
                             VerticalLayout {

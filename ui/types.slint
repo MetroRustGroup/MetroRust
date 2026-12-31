@@ -18,3 +18,21 @@ export struct StatArtistItem {
     plays-text: string,
     rank: int,
 }
+
+export global SongMenu {
+    in-out property <bool> open: false;
+    in-out property <TrackItem> track;
+    in-out property <length> anchor-x: 0px;
+    in-out property <length> anchor-y: 0px;
+
+    public function show(item: TrackItem, ax: length, ay: length) {
+        self.track = item;
+        self.anchor-x = ax;
+        self.anchor-y = ay;
+        self.open = true;
+    }
+
+    public function hide() {
+        self.open = false;
+    }
+}

@@ -456,6 +456,58 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    let all_lists = vec![
+        Arc::clone(&speed_dial_tracks),
+        Arc::clone(&home_tracks),
+        Arc::clone(&liked_tracks),
+        Arc::clone(&history_tracks),
+        Arc::clone(&search_tracks),
+        Arc::clone(&queue_tracks),
+        Arc::clone(&stats_tracks),
+    ];
+    let find_track = move |lists: &[Arc<Mutex<Vec<Track>>>], video_id: &str| -> Option<Track> {
+        for list in lists {
+            if let Ok(guard) = list.lock()
+                && let Some(t) = guard.iter().find(|t| t.video_id == video_id)
+            {
+                return Some(t.clone());
+            }
+        }
+        None
+    };
+
+    let tx = handle.cmd_tx.clone();
+    let lists_ref = all_lists.clone();
+    ui.on_menu_play_now(move |id| {
+        if let Some(t) = find_track(&lists_ref, id.as_str()) {
+            let _ = tx.send(Command::PlayTrack(t));
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let lists_ref = all_lists.clone();
+    ui.on_menu_play_next(move |id| {
+        if let Some(t) = find_track(&lists_ref, id.as_str()) {
+            let _ = tx.send(Command::PlayNext(t));
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let lists_ref = all_lists.clone();
+    ui.on_menu_add_to_queue(move |id| {
+        if let Some(t) = find_track(&lists_ref, id.as_str()) {
+            let _ = tx.send(Command::EnqueueTrack(t));
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let lists_ref = all_lists;
+    ui.on_menu_toggle_like(move |id| {
+        if let Some(t) = find_track(&lists_ref, id.as_str()) {
+            let _ = tx.send(Command::ToggleLike(t));
+        }
+    });
+
     let tx = handle.cmd_tx.clone();
     let ui_weak = ui.as_weak();
     ui.on_toggle_autoplay(move || {

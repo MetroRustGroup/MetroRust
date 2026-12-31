@@ -1,5 +1,5 @@
 import { Theme } from "../theme/theme.slint";
-import { TrackItem } from "../types.slint";
+import { TrackItem, SongMenu } from "../types.slint";
 import {
     HomeIcon,
     LibraryMusicIcon,
@@ -403,6 +403,15 @@ export component SuggestionTile inherits Rectangle {
     tile-ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.tile-clicked(); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                SongMenu.show(
+                    root.item,
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
     }
 
     if root.is-active : Rectangle {
@@ -486,6 +495,15 @@ export component TrackRow inherits Rectangle {
     row-ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.row-clicked(); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                SongMenu.show(
+                    root.item,
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
     }
 
     HorizontalLayout {
@@ -564,7 +582,13 @@ export component TrackRow inherits Rectangle {
 
             act-m-ta := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { root.action-clicked(); }
+                clicked => {
+                    SongMenu.show(
+                        root.item,
+                        self.absolute-position.x + self.mouse-x,
+                        self.absolute-position.y + self.mouse-y
+                    );
+                }
             }
 
             MoreVertIcon {

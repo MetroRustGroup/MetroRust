@@ -1,0 +1,223 @@
+import { Theme } from "../theme/theme.slint";
+import { TrackItem } from "../types.slint";
+import {
+    PlayIcon,
+    SkipNextIcon,
+    QueueMusicIcon,
+    FavoriteIcon,
+    FavoriteBorderIcon,
+    SearchIcon,
+} from "../icons/metrolist_icons.slint";
+
+component SongMenuItem inherits Rectangle {
+    in property <string> label;
+    in property <color> text-color: Theme.text-primary;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 10px;
+    background: ta.pressed ? Theme.surface-hover : (ta.has-hover ? #ffffff16 : transparent);
+    animate background { duration: 120ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        @children
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.text-color;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component SongOptionsMenu inherits Rectangle {
+    in property <TrackItem> track;
+    in property <length> anchor-x: 0px;
+    in property <length> anchor-y: 0px;
+
+    callback play-now(string);
+    callback play-next(string);
+    callback add-to-queue(string);
+    callback toggle-like(string);
+    callback search-artist(string);
+    callback dismiss();
+
+    property <length> menu-w: 248px;
+    property <int> item-count: root.track.artist != "" ? 5 : 4;
+    property <length> menu-h: 52px + 1px + 16px + self.item-count * 40px + (self.item-count + 1) * 2px;
+
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    TouchArea {
+        clicked => { root.dismiss(); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                root.dismiss();
+            }
+        }
+    }
+
+    Rectangle {
+        x: max(12px, min(root.width - root.menu-w - 12px, root.anchor-x));
+        y: max(12px, min(root.height - self.height - 12px, root.anchor-y));
+        width: root.menu-w;
+        height: root.menu-h;
+        border-radius: 16px;
+        background: #1b1b22f5;
+        border-width: 1px;
+        border-color: #ffffff24;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000a0;
+        clip: true;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            alignment: start;
+
+            // Track header preview matching Metrolist song options menu
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 4px;
+                padding-bottom: 8px;
+                spacing: 10px;
+
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 6px;
+                    background: Theme.surface-high;
+                    clip: true;
+
+                    if root.track.has-cover : Image {
+                        source: root.track.cover;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: cover;
+                    }
+                    if !root.track.has-cover : Text {
+                        text: "♪";
+                        color: Theme.text-muted;
+                        font-size: 16px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+
+                    Text {
+                        text: root.track.title;
+                        color: #ffffff;
+                        font-size: 13px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    if root.track.artist != "" : Text {
+                        text: root.track.artist;
+                        color: #b8b8c6;
+                        font-size: 11.5px;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: #ffffff18;
+            }
+
+            SongMenuItem {
+                label: "Play";
+                clicked => {
+                    root.play-now(root.track.video-id);
+                    root.dismiss();
+                }
+                PlayIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: #ffffff;
+                }
+            }
+
+            SongMenuItem {
+                label: "Play next";
+                clicked => {
+                    root.play-next(root.track.video-id);
+                    root.dismiss();
+                }
+                SkipNextIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: #ffffff;
+                }
+            }
+
+            SongMenuItem {
+                label: "Add to queue";
+                clicked => {
+                    root.add-to-queue(root.track.video-id);
+                    root.dismiss();
+                }
+                QueueMusicIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: #ffffff;
+                }
+            }
+
+            SongMenuItem {
+                label: root.track.is-liked ? "Remove from liked" : "Like";
+                clicked => {
+                    root.toggle-like(root.track.video-id);
+                    root.dismiss();
+                }
+                if root.track.is-liked : FavoriteIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: #f48fb1;
+                }
+                if !root.track.is-liked : FavoriteBorderIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: #ffffff;
+                }
+            }
+
+            if root.track.artist != "" : SongMenuItem {
+                label: "Search artist";
+                clicked => {
+                    root.search-artist(root.track.artist);
+                    root.dismiss();
+                }
+                SearchIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: #ffffff;
+                }
+            }
+        }
+    }
+}

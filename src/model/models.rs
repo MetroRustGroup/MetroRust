@@ -163,6 +163,7 @@ pub enum Command {
     PlayQuery(String),
     EnqueueQuery(String),
     PlayTrack(Track),
+    PlayNext(Track),
     EnqueueTrack(Track),
     MoveQueueItem { from: usize, to: usize },
     RemoveFromQueue(usize),
