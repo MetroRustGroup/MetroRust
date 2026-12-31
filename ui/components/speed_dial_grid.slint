@@ -1,5 +1,6 @@
 import { TrackItem } from "../types.slint";
 import { SuggestionTile } from "home_components.slint";
+import { ChevronLeftIcon, ChevronRightIcon } from "../icons/metrolist_icons.slint";
 
 export component SpeedDialSurpriseTile inherits Rectangle {
     callback clicked();
@@ -154,13 +155,11 @@ export component SpeedDialGrid inherits Rectangle {
             }
         }
 
-        Text {
-            text: "‹";
-            color: #ffffff;
-            font-size: 18px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        ChevronLeftIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: 20px;
+            tint: #ffffff;
         }
     }
 
@@ -181,13 +180,11 @@ export component SpeedDialGrid inherits Rectangle {
             }
         }
 
-        Text {
-            text: "›";
-            color: #ffffff;
-            font-size: 18px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        ChevronRightIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: 20px;
+            tint: #ffffff;
         }
     }
 }

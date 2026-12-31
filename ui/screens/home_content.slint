@@ -5,6 +5,7 @@ import { ChipShelf } from "../components/chip_shelf.slint";
 import { SectionTitle, TrackRow } from "../components/home_components.slint";
 import { SpeedDialGrid } from "../components/speed_dial_grid.slint";
 import { SpeedDialSkeleton, TrendingRowsSkeleton } from "../components/home_loading_placeholder.slint";
+import { ChevronLeftIcon, ChevronRightIcon, FavoriteIcon } from "../icons/metrolist_icons.slint";
 
 export component HomeContent inherits Rectangle {
     in property <[TrackItem]> speed-dial-tracks: [];
@@ -71,7 +72,7 @@ export component HomeContent inherits Rectangle {
         // 2. Trending songs for you: directly after Speed dial, 3 songs per row vertically
         property <length> sugg-header-y: self.sd-top + self.sd-block-h;
         property <bool> has-sugg-section: root.home-tracks.length > 0 || self.show-sugg-skel;
-        property <length> sugg-top: self.sugg-header-y + (self.has-sugg-section ? 52px : 0px);
+        property <length> sugg-top: self.sugg-header-y + (self.has-sugg-section ? 56px : 0px);
         property <int> tr-cols: 3;
         property <int> tr-rows: root.home-tracks.length > 0
             ? max(1, floor((root.home-tracks.length + self.tr-cols - 1) / self.tr-cols))
@@ -79,15 +80,15 @@ export component HomeContent inherits Rectangle {
         property <length> tr-gap-x: 16px;
         property <length> tr-gap-y: 4px;
         property <length> tr-col-w: (self.usable-w - (self.tr-cols - 1) * self.tr-gap-x) / self.tr-cols;
-        property <length> tr-row-h: 56px;
+        property <length> tr-row-h: 60px;
         property <length> tr-grid-h: self.tr-rows * self.tr-row-h + max(0, self.tr-rows - 1) * self.tr-gap-y;
-        property <length> sugg-block-h: self.has-sugg-section ? (52px + self.tr-grid-h + 24px) : 0px;
+        property <length> sugg-block-h: self.has-sugg-section ? (56px + self.tr-grid-h + 24px) : 0px;
 
         // 3. Listen again: single-row horizontal carousel after Trending songs
         property <length> la-header-y: self.sugg-header-y + self.sugg-block-h;
         property <bool> has-la-section: root.history-tracks.length > 0;
-        property <length> la-top: self.la-header-y + (self.has-la-section ? 56px : 0px);
-        property <length> la-block-h: self.has-la-section ? (56px + 174px + 16px) : 0px;
+        property <length> la-top: self.la-header-y + (self.has-la-section ? 66px : 0px);
+        property <length> la-block-h: self.has-la-section ? (66px + 174px + 16px) : 0px;
 
         content-height: self.la-header-y + self.la-block-h + self.top-pad;
 
@@ -267,11 +268,22 @@ export component HomeContent inherits Rectangle {
                                     overflow: elide;
                                 }
 
-                                Text {
-                                    text: (item.is-liked ? "♥ " : "") + item.artist + (item.duration != "" ? " • " + item.duration : "");
-                                    color: Theme.text-secondary;
-                                    font-size: 11px;
-                                    overflow: elide;
+                                HorizontalLayout {
+                                    spacing: 4px;
+
+                                    if item.is-liked : FavoriteIcon {
+                                        y: (parent.height - self.height) / 2;
+                                        size: 11px;
+                                        tint: #f48fb1;
+                                    }
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: item.artist + (item.duration != "" ? " • " + item.duration : "");
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
                                 }
                             }
                         }
@@ -296,13 +308,11 @@ export component HomeContent inherits Rectangle {
                     }
                 }
 
-                Text {
-                    text: "‹";
-                    color: #ffffff;
-                    font-size: 17px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                ChevronLeftIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: #ffffff;
                 }
             }
 
@@ -323,13 +333,11 @@ export component HomeContent inherits Rectangle {
                     }
                 }
 
-                Text {
-                    text: "›";
-                    color: #ffffff;
-                    font-size: 17px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                ChevronRightIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: #ffffff;
                 }
             }
         }

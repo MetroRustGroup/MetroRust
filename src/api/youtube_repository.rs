@@ -1,8 +1,14 @@
 use crate::model::models::Track;
 use crate::network::http_client_provider::shared_http;
+use crate::playback::playback_failure::PlaybackFailure;
+use crate::playback::playback_recovery_policy::{
+    PlaybackRecoveryAction, PlaybackRecoveryBudget, PlaybackRecoveryPolicy,
+};
+use crate::youtube::playback::playback_event::PlaybackEventKind;
+use crate::youtube::playback::playback_event_log::shared_playback_event_log;
 use innertube_rs::models::music::{MusicHomeItem, MusicSearchFilter, MusicTrackItem};
 use innertube_rs::{FormatFilter, FormatType, Innertube, QualityPreference};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -27,7 +33,7 @@ fn audio_cache_dir() -> PathBuf {
     base.join("metrorust").join("audio")
 }
 
-fn audio_cache_path(video_id: &str) -> Option<PathBuf> {
+fn audio_cache_path_with_ext(video_id: &str, ext: &str) -> Option<PathBuf> {
     if video_id.is_empty()
         || !video_id
             .chars()
@@ -35,7 +41,7 @@ fn audio_cache_path(video_id: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    Some(audio_cache_dir().join(format!("{video_id}.m4a")))
+    Some(audio_cache_dir().join(format!("{video_id}.{ext}")))
 }
 
 fn prune_audio_cache() {
@@ -47,7 +53,10 @@ fn prune_audio_cache() {
         .flatten()
         .filter_map(|e| {
             let path = e.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("m4a") {
+            if !matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("m4a" | "webm")
+            ) {
                 return None;
             }
             let modified = e
@@ -265,9 +274,23 @@ impl YouTubeSource {
     }
 
     pub fn cached_audio_file(&self, video_id: &str) -> Option<(PathBuf, u64)> {
-        let path = audio_cache_path(video_id)?;
-        let len = fs::metadata(&path).ok()?.len();
-        (len > 0).then_some((path, len))
+        let (path, len, _) = self.cached_audio_file_with_hint(video_id)?;
+        Some((path, len))
+    }
+
+    pub fn cached_audio_file_with_hint(
+        &self,
+        video_id: &str,
+    ) -> Option<(PathBuf, u64, &'static str)> {
+        for (ext, hint) in [("m4a", "mp4"), ("webm", "webm")] {
+            if let Some(path) = audio_cache_path_with_ext(video_id, ext)
+                && let Ok(meta) = fs::metadata(&path)
+                && meta.len() >= crate::playback::audio_cache_reuse::MIN_REUSABLE_CACHED_AUDIO_BYTES
+            {
+                return Some((path, meta.len(), hint));
+            }
+        }
+        None
     }
 
     pub async fn get_home_suggestions(
@@ -582,36 +605,160 @@ impl YouTubeSource {
     }
 
     pub async fn open_audio_stream(&self, video_id: &str) -> Result<AudioStream, String> {
-        if let Some((path, byte_len)) = self.cached_audio_file(video_id) {
-            eprintln!("[perf] disk cache hit [{video_id}]: 0ms");
+        if let Some((path, byte_len, hint)) = self.cached_audio_file_with_hint(video_id) {
+            eprintln!("[perf] disk cache hit [{video_id}] ({hint}): 0ms");
             return Ok(AudioStream::CachedFile {
                 path,
                 byte_len,
-                hint: "mp4",
+                hint,
             });
         }
 
-        let (stream_url, from_cache) = self.resolve_stream_url(video_id).await?;
+        let containers: [Option<&'static str>; 3] = [Some("mp4"), Some("webm"), None];
+        let mut container_idx = 0usize;
+        let mut budget = PlaybackRecoveryBudget::starting(now_unix_millis());
+        let mut attempt = 0u32;
+        let mut current_url: Option<String> = None;
 
-        match self.connect_stream(video_id, &stream_url).await {
-            Ok(stream) => Ok(stream),
-            Err(first_err) if from_cache => {
-                self.url_cache.write().await.remove(video_id);
-                let (fresh_url, _) = self.resolve_stream_url(video_id).await?;
-                self.connect_stream(video_id, &fresh_url)
-                    .await
-                    .map_err(|e| format!("{first_err}; retry failed: {e}"))
+        loop {
+            attempt += 1;
+            let container = containers[container_idx.min(containers.len() - 1)];
+            let hint = match container {
+                Some("webm") => "webm",
+                _ => "mp4",
+            };
+
+            let stream_url = match current_url.take() {
+                Some(url) => url,
+                None => match self.resolve_stream_url_with_container(video_id, container).await {
+                    Ok((url, _from_cache)) => url,
+                    Err(err) => {
+                        let failure = PlaybackFailure::from_error(
+                            "resolve_stream",
+                            &err,
+                            Some(video_id.to_string()),
+                            0,
+                        );
+                        let decision = PlaybackRecoveryPolicy::decide(
+                            failure.category,
+                            budget,
+                            now_unix_millis(),
+                            false,
+                        );
+                        budget = decision.budget;
+                        if decision.action == PlaybackRecoveryAction::None {
+                            return Err(err);
+                        }
+                        if container_idx + 1 < containers.len() {
+                            container_idx += 1;
+                        }
+                        let mut details = BTreeMap::new();
+                        details.insert("attempt".to_string(), attempt.to_string());
+                        details.insert("category".to_string(), failure.category.as_str().to_string());
+                        details.insert("action".to_string(), format!("{:?}", decision.action));
+                        shared_playback_event_log().warn(
+                            PlaybackEventKind::Recovery,
+                            "Retrying stream resolution with fallback container",
+                            Some(video_id),
+                            details,
+                            None,
+                        );
+                        tokio::time::sleep(Duration::from_millis(
+                            (350u64 * (1u64 << attempt.min(3))).min(2_000),
+                        ))
+                        .await;
+                        continue;
+                    }
+                },
+            };
+
+            match self.connect_stream(video_id, &stream_url, hint).await {
+                Ok(stream) => return Ok(stream),
+                Err(err) => {
+                    let failure = PlaybackFailure::from_error(
+                        "connect_stream",
+                        &err,
+                        Some(video_id.to_string()),
+                        0,
+                    );
+                    let decision = PlaybackRecoveryPolicy::decide(
+                        failure.category,
+                        budget,
+                        now_unix_millis(),
+                        false,
+                    );
+                    budget = decision.budget;
+
+                    let mut details = BTreeMap::new();
+                    details.insert("attempt".to_string(), attempt.to_string());
+                    details.insert("category".to_string(), failure.category.as_str().to_string());
+                    details.insert("action".to_string(), format!("{:?}", decision.action));
+                    if let Some(code) = failure.http_status_code {
+                        details.insert("httpStatus".to_string(), code.to_string());
+                    }
+
+                    if decision.action == PlaybackRecoveryAction::None {
+                        shared_playback_event_log().error(
+                            PlaybackEventKind::Stream,
+                            "YouTubeSource",
+                            &format!("Audio stream exhausted retries: {err}"),
+                            None,
+                        );
+                        return Err(err);
+                    }
+
+                    shared_playback_event_log().warn(
+                        PlaybackEventKind::Recovery,
+                        "Recovering failed audio stream connection",
+                        Some(video_id),
+                        details,
+                        None,
+                    );
+
+                    match decision.action {
+                        PlaybackRecoveryAction::RetrySameUrl => {
+                            current_url = Some(stream_url);
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                        }
+                        PlaybackRecoveryAction::RefreshUrl
+                        | PlaybackRecoveryAction::ReloadPlayerConfig
+                        | PlaybackRecoveryAction::RetryClient
+                        | PlaybackRecoveryAction::InvalidateNetwork
+                        | PlaybackRecoveryAction::RefreshToken
+                        | PlaybackRecoveryAction::RebuildRenderer => {
+                            self.url_cache.write().await.remove(video_id);
+                            if container_idx + 1 < containers.len() {
+                                container_idx += 1;
+                            }
+                            tokio::time::sleep(Duration::from_millis(
+                                (350u64 * (1u64 << attempt.min(3))).min(2_000),
+                            ))
+                            .await;
+                        }
+                        PlaybackRecoveryAction::None => return Err(err),
+                    }
+                }
             }
-            Err(err) => Err(err),
         }
     }
 
     async fn resolve_stream_url(&self, video_id: &str) -> Result<(String, bool), String> {
+        self.resolve_stream_url_with_container(video_id, Some("mp4"))
+            .await
+    }
+
+    async fn resolve_stream_url_with_container(
+        &self,
+        video_id: &str,
+        container: Option<&str>,
+    ) -> Result<(String, bool), String> {
         let now = now_unix_secs();
-        if let Some(cached) = self.url_cache.read().await.get(video_id) {
-            if now < cached.expires_at_secs {
-                eprintln!("[perf] resolve [{video_id}]: 0ms (cache hit)");
-                return Ok((cached.url.clone(), true));
+        if container == Some("mp4") {
+            if let Some(cached) = self.url_cache.read().await.get(video_id) {
+                if now < cached.expires_at_secs {
+                    eprintln!("[perf] resolve [{video_id}]: 0ms (cache hit)");
+                    return Ok((cached.url.clone(), true));
+                }
             }
         }
 
@@ -619,7 +766,7 @@ impl YouTubeSource {
         let filter = FormatFilter {
             format_type: FormatType::AudioOnly,
             quality: QualityPreference::Highest,
-            container: Some("mp4".to_string()),
+            container: container.map(str::to_string),
         };
 
         let stream_url = self
@@ -628,28 +775,39 @@ impl YouTubeSource {
             .await
             .map_err(|e| format!("Stream URL error: {e}"))?;
 
-        eprintln!("[perf] resolve [{video_id}]: {}ms", t.elapsed().as_millis());
+        eprintln!(
+            "[perf] resolve [{video_id}] ({}): {}ms",
+            container.unwrap_or("any"),
+            t.elapsed().as_millis()
+        );
 
         let expires_at_secs = parse_query_u64(&stream_url, "expire=")
             .map(|exp| exp.saturating_sub(URL_EXPIRY_MARGIN_SECS))
             .unwrap_or_else(|| now + FALLBACK_URL_TTL_SECS);
 
-        let mut cache = self.url_cache.write().await;
-        if cache.len() >= MAX_CACHE_ENTRIES {
-            cache.clear();
+        if container == Some("mp4") {
+            let mut cache = self.url_cache.write().await;
+            if cache.len() >= MAX_CACHE_ENTRIES {
+                cache.clear();
+            }
+            cache.insert(
+                video_id.to_string(),
+                CachedUrl {
+                    url: stream_url.clone(),
+                    expires_at_secs,
+                },
+            );
         }
-        cache.insert(
-            video_id.to_string(),
-            CachedUrl {
-                url: stream_url.clone(),
-                expires_at_secs,
-            },
-        );
 
         Ok((stream_url, false))
     }
 
-    async fn connect_stream(&self, video_id: &str, stream_url: &str) -> Result<AudioStream, String> {
+    async fn connect_stream(
+        &self,
+        video_id: &str,
+        stream_url: &str,
+        hint: &'static str,
+    ) -> Result<AudioStream, String> {
         let t = Instant::now();
         let mut resp = shared_http()
             .get(stream_url)
@@ -670,8 +828,9 @@ impl YouTubeSource {
         fs::create_dir_all(&dir).map_err(|e| format!("Cache dir error: {e}"))?;
 
         let nonce = PART_NONCE.fetch_add(1, Ordering::Relaxed);
-        let final_path = audio_cache_path(video_id)
-            .unwrap_or_else(|| dir.join(format!("track_{nonce}.m4a")));
+        let ext = if hint == "webm" { "webm" } else { "m4a" };
+        let final_path = audio_cache_path_with_ext(video_id, ext)
+            .unwrap_or_else(|| dir.join(format!("track_{nonce}.{ext}")));
         let part_path = dir.join(format!("{video_id}.{nonce}.part"));
 
         let mut writer =
@@ -814,7 +973,7 @@ impl YouTubeSource {
         Ok(AudioStream::LiveStream {
             reader,
             download: ActiveDownload { inner },
-            hint: "mp4",
+            hint,
         })
     }
 }
@@ -877,6 +1036,13 @@ fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn now_unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 

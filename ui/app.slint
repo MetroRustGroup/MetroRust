@@ -9,6 +9,13 @@ import { MiniPlayer } from "components/mini_player.slint";
 import { FullscreenPlayer } from "player/fullscreen_player.slint";
 import { LyricsView } from "components/lyrics/lyrics_view.slint";
 import { QueueScreen } from "player/queue_screen.slint";
+import { PlayerGroupToggleButton } from "components/static_player_button_shapes.slint";
+import {
+    SearchIcon,
+    QueueMusicIcon,
+    LyricsIcon,
+    CloseIcon,
+} from "icons/metrolist_icons.slint";
 
 export { Theme, TrackItem, LyricLine }
 
@@ -233,11 +240,10 @@ export component AppWindow inherits Window {
                             padding-right: 10px;
                             spacing: 8px;
 
-                            Text {
-                                text: "⌕";
-                                color: Theme.text-secondary;
-                                font-size: 16px;
-                                vertical-alignment: center;
+                            SearchIcon {
+                                y: (parent.height - self.height) / 2;
+                                size: 17px;
+                                tint: Theme.text-secondary;
                             }
 
                             Rectangle {
@@ -731,72 +737,88 @@ export component AppWindow inherits Window {
                                         padding-right: 10px;
                                         spacing: 6px;
 
-                                        // Segmented Queue / Lyrics Tabs
-                                        Rectangle {
+                                        // Connected Queue / Lyrics Toggle matching Metrolist ButtonGroup
+                                        HorizontalLayout {
                                             horizontal-stretch: 1;
-                                            height: 34px;
-                                            y: (parent.height - self.height) / 2;
-                                            border-radius: 17px;
-                                            background: Theme.surface-high;
+                                            spacing: 2px;
 
-                                            HorizontalLayout {
-                                                padding: 3px;
-                                                spacing: 3px;
+                                            sp-q-btn := PlayerGroupToggleButton {
+                                                horizontal-stretch: 1;
+                                                checked: root.side-panel-tab == 0;
+                                                leading: true;
+                                                trailing: false;
+                                                btn-height: 34px;
+                                                btn-width: 112px;
+                                                clicked => { root.side-panel-tab = 0; }
 
-                                                Rectangle {
-                                                    horizontal-stretch: 1;
-                                                    border-radius: 14px;
-                                                    background: root.side-panel-tab == 0
-                                                        ? Theme.accent-container
-                                                        : (sp-q-ta.has-hover ? Theme.surface-hover : transparent);
-                                                    animate background { duration: 140ms; }
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    spacing: 5px;
 
-                                                    sp-q-ta := TouchArea {
-                                                        mouse-cursor: pointer;
-                                                        clicked => { root.side-panel-tab = 0; }
+                                                    QueueMusicIcon {
+                                                        y: (parent.height - self.height) / 2;
+                                                        size: 16px;
+                                                        tint: sp-q-btn.content-color;
                                                     }
 
                                                     Text {
                                                         text: root.queue-count > 0 ? "Queue (" + root.queue-count + ")" : "Queue";
-                                                        color: root.side-panel-tab == 0 ? Theme.accent : Theme.text-secondary;
+                                                        color: sp-q-btn.content-color;
                                                         font-size: 12px;
                                                         font-weight: 600;
-                                                        horizontal-alignment: center;
                                                         vertical-alignment: center;
                                                     }
                                                 }
+                                            }
 
-                                                Rectangle {
-                                                    horizontal-stretch: 1;
-                                                    border-radius: 14px;
-                                                    background: root.side-panel-tab == 1
-                                                        ? Theme.accent-container
-                                                        : (sp-l-ta.has-hover ? Theme.surface-hover : transparent);
-                                                    animate background { duration: 140ms; }
+                                            sp-l-btn := PlayerGroupToggleButton {
+                                                horizontal-stretch: 1;
+                                                checked: root.side-panel-tab == 1;
+                                                leading: false;
+                                                trailing: true;
+                                                btn-height: 34px;
+                                                btn-width: 96px;
+                                                clicked => { root.side-panel-tab = 1; }
 
-                                                    sp-l-ta := TouchArea {
-                                                        mouse-cursor: pointer;
-                                                        clicked => { root.side-panel-tab = 1; }
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    spacing: 5px;
+
+                                                    LyricsIcon {
+                                                        y: (parent.height - self.height) / 2;
+                                                        size: 16px;
+                                                        tint: sp-l-btn.content-color;
                                                     }
 
                                                     Text {
                                                         text: "Lyrics";
-                                                        color: root.side-panel-tab == 1 ? Theme.accent : Theme.text-secondary;
+                                                        color: sp-l-btn.content-color;
                                                         font-size: 12px;
                                                         font-weight: 600;
-                                                        horizontal-alignment: center;
                                                         vertical-alignment: center;
                                                     }
                                                 }
                                             }
                                         }
 
-                                        IconButton {
+                                        Rectangle {
+                                            width: 30px;
+                                            height: 30px;
                                             y: (parent.height - self.height) / 2;
-                                            icon: "✕";
-                                            size: 30px;
-                                            icon-size: 13px;
-                                            clicked => { root.show-side-panel = false; }
+                                            border-radius: 15px;
+                                            background: sp-cls-ta.has-hover ? Theme.surface-high : transparent;
+
+                                            sp-cls-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.show-side-panel = false; }
+                                            }
+
+                                            CloseIcon {
+                                                x: (parent.width - self.width) / 2;
+                                                y: (parent.height - self.height) / 2;
+                                                size: 16px;
+                                                tint: Theme.text-secondary;
+                                            }
                                         }
                                     }
                                 }

@@ -1,5 +1,6 @@
 import { Theme } from "../theme/theme.slint";
-import { RailItem, IconButton } from "../components/home_components.slint";
+import { RailItem } from "../components/home_components.slint";
+import { ChevronLeftIcon, ChevronRightIcon } from "../icons/metrolist_icons.slint";
 
 export component DesktopWideNavigationRail inherits Rectangle {
     in-out property <int> active-tab: 0;
@@ -7,7 +8,8 @@ export component DesktopWideNavigationRail inherits Rectangle {
     in-out property <bool> expanded: false;
     callback tab-selected(int);
 
-    width: root.expanded ? 220px : 88px;
+    // Matches Dimensions.kt: WideNavigationRailCollapsedWidth = 96dp, ExpandedWidth = 220dp
+    width: root.expanded ? 220px : 96px;
     animate width { duration: 220ms; easing: ease-out; }
     background: Theme.surface;
     clip: true;
@@ -20,7 +22,7 @@ export component DesktopWideNavigationRail inherits Rectangle {
         spacing: 4px;
 
         RailItem {
-            icon: "⌂";
+            icon-kind: 0;
             label: "Home";
             expanded: root.expanded;
             active: root.active-tab == 0;
@@ -31,7 +33,7 @@ export component DesktopWideNavigationRail inherits Rectangle {
         }
 
         RailItem {
-            icon: "♥";
+            icon-kind: 1;
             label: "Library";
             expanded: root.expanded;
             active: root.active-tab == 1;
@@ -42,7 +44,7 @@ export component DesktopWideNavigationRail inherits Rectangle {
         }
 
         RailItem {
-            icon: "↺";
+            icon-kind: 2;
             label: "History";
             expanded: root.expanded;
             active: root.active-tab == 2;
@@ -53,7 +55,7 @@ export component DesktopWideNavigationRail inherits Rectangle {
         }
 
         RailItem {
-            icon: "☰";
+            icon-kind: 3;
             label: "Up Next";
             badge: root.queue-count;
             expanded: root.expanded;
@@ -65,7 +67,7 @@ export component DesktopWideNavigationRail inherits Rectangle {
         }
 
         RailItem {
-            icon: "⌕";
+            icon-kind: 4;
             label: "Search";
             expanded: root.expanded;
             active: root.active-tab == 4;
@@ -81,11 +83,30 @@ export component DesktopWideNavigationRail inherits Rectangle {
 
         HorizontalLayout {
             alignment: center;
-            IconButton {
-                icon: root.expanded ? "«" : "»";
-                size: 32px;
-                icon-size: 14px;
-                clicked => { root.expanded = !root.expanded; }
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: exp-ta.has-hover ? Theme.surface-high : transparent;
+                animate background { duration: 150ms; }
+
+                exp-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.expanded = !root.expanded; }
+                }
+
+                if root.expanded : ChevronLeftIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: Theme.text-secondary;
+                }
+                if !root.expanded : ChevronRightIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: Theme.text-secondary;
+                }
             }
         }
     }

@@ -1,8 +1,20 @@
 import { Theme } from "../theme/theme.slint";
 import { TrackItem } from "../types.slint";
+import {
+    HomeIcon,
+    LibraryMusicIcon,
+    HistoryIcon,
+    QueueMusicIcon,
+    SearchIcon,
+    ChevronRightIcon,
+    MoreVertIcon,
+    CloseIcon,
+    FavoriteIcon,
+} from "../icons/metrolist_icons.slint";
 
 export component RailItem inherits Rectangle {
-    in property <string> icon;
+    in property <int> icon-kind: 0;
+    in property <string> icon: "";
     in property <string> label;
     in property <int> badge: 0;
     in property <bool> active: false;
@@ -33,12 +45,35 @@ export component RailItem inherits Rectangle {
 
                 animate background { duration: 180ms; easing: ease-out; }
 
-                Text {
-                    text: root.icon;
-                    color: root.active ? Theme.accent : Theme.text-secondary;
-                    font-size: 16px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                if root.icon-kind == 0 : HomeIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 1 : LibraryMusicIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 19px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 2 : HistoryIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 3 : QueueMusicIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 4 : SearchIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
                 }
 
                 if root.badge > 0 : Rectangle {
@@ -91,11 +126,30 @@ export component RailItem inherits Rectangle {
                 padding-right: 14px;
                 spacing: 12px;
 
-                Text {
-                    text: root.icon;
-                    color: root.active ? Theme.accent : Theme.text-secondary;
-                    font-size: 16px;
-                    vertical-alignment: center;
+                if root.icon-kind == 0 : HomeIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 1 : LibraryMusicIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 19px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 2 : HistoryIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 3 : QueueMusicIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 4 : SearchIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
                 }
 
                 Text {
@@ -164,9 +218,10 @@ export component SectionActionButton inherits Rectangle {
     in property <string> icon: "›";
     callback clicked();
 
-    width: 30px;
-    height: 30px;
-    border-radius: 15px;
+    // Matches HomeComponents.kt SectionActionButton: 40x32dp full pill
+    width: 40px;
+    height: 32px;
+    border-radius: 16px;
     background: ta.pressed ? #d0d0d8 : (ta.has-hover ? #ffffff : #e8e8ee);
     animate background { duration: 140ms; easing: ease-out; }
 
@@ -175,13 +230,11 @@ export component SectionActionButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    Text {
-        text: root.icon;
-        color: #121212;
-        font-size: 16px;
-        font-weight: 700;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    ChevronRightIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: 20px;
+        tint: #121212;
     }
 }
 
@@ -194,22 +247,32 @@ export component SectionTitle inherits Rectangle {
     in property <bool> show-action: true;
     callback action-clicked();
 
-    height: root.label != "" ? 56px : 44px;
-    background: transparent;
+    // Matches HomeComponents.kt SectionTitle heights & typography
+    height: root.label != "" ? 60px : 50px;
+    border-radius: 12px;
+    background: row-ta.has-hover && root.show-action ? #ffffff0d : transparent;
+    animate background { duration: 140ms; }
+
+    row-ta := TouchArea {
+        enabled: root.show-action;
+        mouse-cursor: root.show-action ? pointer : default;
+        clicked => { root.action-clicked(); }
+    }
 
     HorizontalLayout {
+        padding-right: 4px;
         alignment: space-between;
-        spacing: 12px;
+        spacing: 10px;
 
         HorizontalLayout {
             horizontal-stretch: 1;
-            spacing: 12px;
+            spacing: 10px;
 
             if root.has-artwork : Rectangle {
-                width: 44px;
-                height: 44px;
+                width: 48px;
+                height: 48px;
                 y: (parent.height - self.height) / 2;
-                border-radius: 8px;
+                border-radius: 4px;
                 background: Theme.surface-high;
                 clip: true;
 
@@ -228,16 +291,16 @@ export component SectionTitle inherits Rectangle {
 
                 if root.label != "" : Text {
                     text: root.label;
-                    color: Theme.text-secondary;
-                    font-size: 11px;
-                    font-weight: 600;
+                    color: Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 500;
                     overflow: elide;
                 }
 
                 Text {
                     text: root.title;
                     color: Theme.text-primary;
-                    font-size: 22px;
+                    font-size: 24px;
                     font-weight: 700;
                     overflow: elide;
                 }
@@ -365,11 +428,10 @@ export component SuggestionTile inherits Rectangle {
             HorizontalLayout {
                 spacing: 4px;
 
-                if root.item.is-liked : Text {
-                    text: "♥";
-                    color: #f48fb1;
-                    font-size: 11px;
-                    vertical-alignment: center;
+                if root.item.is-liked : FavoriteIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 12px;
+                    tint: #f48fb1;
                 }
 
                 Text {
@@ -430,8 +492,8 @@ export component TrackRow inherits Rectangle {
         }
 
         Rectangle {
-            width: 44px;
-            height: 44px;
+            width: 48px;
+            height: 48px;
             y: (parent.height - self.height) / 2;
             border-radius: 6px;
             background: Theme.surface-high;
@@ -480,11 +542,51 @@ export component TrackRow inherits Rectangle {
             vertical-alignment: center;
         }
 
-        IconButton {
+        if root.action-icon == "⋮" : Rectangle {
+            width: 32px;
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: act-m-ta.pressed ? Theme.surface-hover : (act-m-ta.has-hover ? Theme.surface-high : transparent);
+            animate background { duration: 150ms; }
+
+            act-m-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.action-clicked(); }
+            }
+
+            MoreVertIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: Theme.text-secondary;
+            }
+        }
+        if root.action-icon == "✕" : Rectangle {
+            width: 32px;
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: act-x-ta.pressed ? Theme.surface-hover : (act-x-ta.has-hover ? Theme.surface-high : transparent);
+            animate background { duration: 150ms; }
+
+            act-x-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.action-clicked(); }
+            }
+
+            CloseIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 16px;
+                tint: Theme.text-secondary;
+            }
+        }
+        if root.action-icon != "⋮" && root.action-icon != "✕" : IconButton {
             y: (parent.height - self.height) / 2;
             icon: root.action-icon;
             size: 32px;
-            icon-size: root.action-icon == "⋮" ? 16px : 14px;
+            icon-size: 14px;
             clicked => { root.action-clicked(); }
         }
     }

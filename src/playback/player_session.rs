@@ -4,6 +4,10 @@ use crate::model::models::{Command, Event, LyricsData, PlaybackStatus, SongItem,
 use crate::model::repeat_mode::RepeatMode;
 use crate::playback::audio_output_device::{self as audio, AudioOutput};
 use crate::playback::music_queue::MusicQueue;
+use crate::playback::playback_failure::PlaybackFailure;
+use crate::playback::playback_failure_auto_skip::{
+    PlaybackFailureSkipBudget, should_skip_after_playback_failure,
+};
 use crate::playback::queue_checkpoint_persistence::{
     QueueCheckpointPersistence, QueueStateInput, write_queue_file,
 };
@@ -136,6 +140,8 @@ struct PlayerState {
     radio_counter: Arc<AtomicU64>,
     suggest_counter: Arc<AtomicU64>,
     load_counter: Arc<AtomicU64>,
+    selection_id: u64,
+    skip_budget: PlaybackFailureSkipBudget,
     active_download: Option<ActiveDownload>,
     is_seeking: bool,
     lyrics_repo: Arc<LyricsRepository>,
@@ -163,6 +169,8 @@ impl PlayerState {
             radio_counter: Arc::new(AtomicU64::new(0)),
             suggest_counter: Arc::new(AtomicU64::new(0)),
             load_counter: Arc::new(AtomicU64::new(0)),
+            selection_id: 0,
+            skip_budget: PlaybackFailureSkipBudget::new(),
             active_download: None,
             is_seeking: false,
             lyrics_repo: Arc::new(LyricsRepository::new()),
@@ -856,8 +864,13 @@ async fn engine_loop(
                     if audio.is_empty() {
                         state.advance_next(&source, &audio, &internal_tx, true);
                     } else {
+                        let pos = audio.position();
+                        let cur_load = state.load_counter.load(Ordering::Acquire);
+                        state
+                            .skip_budget
+                            .observe_progress(cur_load, pos.as_millis() as u64);
                         state.emit(Event::Progress {
-                            position: audio.position(),
+                            position: pos,
                             duration: state.current.as_ref().and_then(|t| t.duration),
                         });
                     }
@@ -881,6 +894,7 @@ async fn engine_loop(
                         }
                         SearchAction::PlayTop => {
                             if let Some(top) = tracks.into_iter().next() {
+                                state.selection_id += 1;
                                 state.start_track(top, true, true, &source, &audio, &internal_tx);
                             } else {
                                 state.emit(Event::Error(format!("No tracks found for '{query}'")));
@@ -1044,18 +1058,67 @@ async fn engine_loop(
                     }
                     InternalEvent::LoadFailed { load_id, title, error } => {
                         if state.is_current_load(load_id) {
-                            eprintln!("[error] Failed to play '{title}': {error}");
+                            let video_id = state.current.as_ref().map(|t| t.video_id.clone());
+                            let failure = PlaybackFailure::from_error(
+                                "load",
+                                &error,
+                                video_id.clone(),
+                                0,
+                            );
+                            let summary = failure.user_summary();
+                            eprintln!(
+                                "[error] Failed to play '{title}' [{}]: {error}",
+                                failure.category.as_str()
+                            );
                             shared_playback_event_log().error(
                                 PlaybackEventKind::Player,
                                 "PlayerSession",
-                                &format!("Failed to play '{title}': {error}"),
+                                &format!(
+                                    "Failed to play '{title}' [{}]: {error}",
+                                    failure.category.as_str()
+                                ),
                                 None,
                             );
                             state.is_seeking = false;
                             state.cancel_active_download();
-                            state.status = PlaybackStatus::Stopped;
-                            state.emit(Event::PlaybackStateChanged(PlaybackStatus::Stopped));
-                            state.emit(Event::Error(format!("Failed to play '{title}': {error}")));
+
+                            let can_skip = should_skip_after_playback_failure(
+                                true,
+                                true,
+                                true,
+                                state.repeat_mode == RepeatMode::One,
+                                false,
+                            ) && state.queue.peek_next().is_some()
+                                && state.skip_budget.try_advance(load_id, state.selection_id);
+
+                            if can_skip {
+                                let mut details = BTreeMap::new();
+                                details.insert(
+                                    "category".to_string(),
+                                    failure.category.as_str().to_string(),
+                                );
+                                details.insert(
+                                    "consecutiveSkips".to_string(),
+                                    state.skip_budget.consecutive_skips().to_string(),
+                                );
+                                shared_playback_event_log().warn(
+                                    PlaybackEventKind::Recovery,
+                                    "Auto-skipping track after unrecoverable load failure",
+                                    video_id.as_deref(),
+                                    details,
+                                    None,
+                                );
+                                state.emit(Event::Error(format!(
+                                    "Skipped '{title}': {summary}"
+                                )));
+                                state.advance_next(&source, &audio, &internal_tx, true);
+                            } else {
+                                state.status = PlaybackStatus::Stopped;
+                                state.emit(Event::PlaybackStateChanged(PlaybackStatus::Stopped));
+                                state.emit(Event::Error(format!(
+                                    "Failed to play '{title}': {summary}"
+                                )));
+                            }
                         }
                     }
                 }
@@ -1159,6 +1222,7 @@ async fn engine_loop(
                         spawn_search(&source, &internal_tx, query, SearchAction::EnqueueTop);
                     }
                     Command::PlayTrack(track) => {
+                        state.selection_id += 1;
                         state.start_track(track, true, true, &source, &audio, &internal_tx);
                     }
                     Command::EnqueueTrack(track) => {
