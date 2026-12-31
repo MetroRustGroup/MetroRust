@@ -1,7 +1,9 @@
 import { ScrollView, Slider } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { Theme } from "theme/theme.slint";
 import { TrackItem, LyricLine } from "types.slint";
-import { RailItem, IconButton, SuggestionTile, TrackRow, SeekBar, SkeletonBox } from "components.slint";
+import { RailItem, IconButton, SuggestionTile, TrackRow } from "components/home_components.slint";
+import { SeekBar } from "components/sliders/playback_progress_slider.slint";
+import { SkeletonBox } from "components/loading_shimmer.slint";
 
 export { Theme, TrackItem, LyricLine }
 

@@ -1,8 +1,7 @@
-use metro_cli::engine;
-use metro_cli::models::{Command, Event, PlaybackStatus, Track};
-use metro_cli::mpris;
-use metro_cli::source;
-use metro_cli::updater;
+use metro_cli::api::youtube_repository as source;
+use metro_cli::model::models::{Command, Event, PlaybackStatus, Track};
+use metro_cli::playback::{mpris, player_session as engine};
+use metro_cli::update::latest_release as updater;
 use slint::{
     Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
     VecModel,

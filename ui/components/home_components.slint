@@ -1,0 +1,340 @@
+import { Theme } from "../theme/theme.slint";
+import { TrackItem } from "../types.slint";
+
+export component RailItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <int> badge: 0;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 58px;
+    background: transparent;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 52px;
+                height: 30px;
+                border-radius: 15px;
+                background: root.active
+                    ? Theme.accent-container
+                    : (ta.has-hover ? Theme.surface-hover : transparent);
+
+                animate background { duration: 180ms; easing: ease-out; }
+
+                Text {
+                    text: root.icon;
+                    color: root.active ? Theme.accent : Theme.text-secondary;
+                    font-size: 16px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                if root.badge > 0 : Rectangle {
+                    width: root.badge > 9 ? 22px : 16px;
+                    height: 16px;
+                    x: parent.width - self.width - 2px;
+                    y: 1px;
+                    border-radius: 8px;
+                    background: Theme.accent;
+
+                    Text {
+                        text: root.badge;
+                        color: Theme.on-accent;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            font-size: 11px;
+            font-weight: root.active ? 600 : 500;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> filled: false;
+    in property <length> size: 38px;
+    in property <length> icon-size: 16px;
+    callback clicked();
+
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.filled
+        ? (ta.pressed ? Theme.accent.darker(15%) : (ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent))
+        : (ta.pressed ? Theme.surface-hover : (ta.has-hover ? Theme.surface-high : transparent));
+
+    animate background { duration: 150ms; easing: ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Text {
+        text: root.icon;
+        color: root.filled ? Theme.on-accent : Theme.text-primary;
+        font-size: root.icon-size;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component SuggestionTile inherits Rectangle {
+    in property <TrackItem> item;
+    in property <bool> is-active: false;
+    callback tile-clicked();
+    callback queue-clicked();
+
+    border-radius: 12px;
+    background: Theme.surface-high;
+    border-width: root.is-active ? 2.5px : 0px;
+    border-color: Theme.accent;
+    clip: true;
+
+    if root.item.has-cover : Image {
+        source: root.item.cover;
+        width: 100%;
+        height: 100%;
+        image-fit: cover;
+    }
+    if !root.item.has-cover : Text {
+        text: "♪";
+        color: Theme.text-muted;
+        font-size: 36px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: parent.height * 0.42;
+        width: parent.width;
+        height: parent.height * 0.58;
+        background: @linear-gradient(180deg, #00000000 0%, #00000080 50%, #000000e6 100%);
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: (tile-ta.has-hover || add-ta.has-hover) ? #00000026 : #00000000;
+        animate background { duration: 150ms; }
+    }
+
+    tile-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.tile-clicked(); }
+    }
+
+    if root.is-active : Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        background: Theme.accent;
+
+        Text {
+            text: "▶";
+            color: Theme.on-accent;
+            font-size: 11px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    add-btn := Rectangle {
+        x: parent.width - self.width - 8px;
+        y: 8px;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        opacity: (tile-ta.has-hover || add-ta.has-hover) ? 1.0 : 0.0;
+        background: add-ta.pressed
+            ? Theme.accent.darker(15%)
+            : (add-ta.has-hover ? Theme.accent : #000000a6);
+
+        animate opacity { duration: 140ms; }
+        animate background { duration: 140ms; }
+
+        add-ta := TouchArea {
+            enabled: add-btn.opacity > 0.1;
+            mouse-cursor: pointer;
+            clicked => { root.queue-clicked(); }
+        }
+
+        Text {
+            text: "+";
+            color: add-ta.has-hover ? Theme.on-accent : #ffffff;
+            font-size: 18px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: parent.height - self.height;
+        width: parent.width;
+        height: 46px;
+        background: transparent;
+
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-bottom: 9px;
+            alignment: end;
+            spacing: 1px;
+
+            HorizontalLayout {
+                spacing: 4px;
+
+                if root.item.is-liked : Text {
+                    text: "♥";
+                    color: Theme.accent;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.item.title;
+                    color: root.is-active ? Theme.accent : #ffffff;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+
+            if root.item.artist != "" : Text {
+                text: root.item.artist;
+                color: #d0d0da;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component TrackRow inherits Rectangle {
+    in property <TrackItem> item;
+    in property <int> index: -1;
+    in property <bool> show-index: false;
+    in property <bool> is-active: false;
+    in property <string> action-icon: "+";
+    callback row-clicked();
+    callback action-clicked();
+
+    height: 64px;
+    border-radius: 12px;
+    background: root.is-active
+        ? Theme.accent-container
+        : (row-ta.has-hover ? Theme.surface-hover : transparent);
+
+    animate background { duration: 180ms; easing: ease-out; }
+
+    row-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.row-clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        if root.show-index : Text {
+            text: (root.index + 1);
+            color: Theme.text-muted;
+            font-size: 13px;
+            font-weight: 600;
+            width: 22px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            width: 46px;
+            height: 46px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            background: Theme.surface-high;
+            clip: true;
+
+            if root.item.has-cover : Image {
+                source: root.item.cover;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
+            if !root.item.has-cover : Text {
+                text: "♪";
+                color: Theme.text-muted;
+                font-size: 18px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+
+            Text {
+                text: (root.is-active ? "▶  " : "") + root.item.title;
+                color: root.is-active ? Theme.accent : Theme.text-primary;
+                font-size: 14px;
+                font-weight: root.is-active ? 600 : 500;
+                overflow: elide;
+            }
+
+            if root.item.artist != "" : Text {
+                text: root.item.artist;
+                color: Theme.text-secondary;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+
+        if root.item.duration != "" : Text {
+            text: root.item.duration;
+            color: Theme.text-muted;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: root.action-icon;
+            size: 34px;
+            icon-size: 15px;
+            clicked => { root.action-clicked(); }
+        }
+    }
+}
+
