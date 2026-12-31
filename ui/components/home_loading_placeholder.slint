@@ -11,7 +11,7 @@ export component SpeedDialSkeleton inherits Rectangle {
     background: transparent;
     clip: true;
 
-    for idx in 27 : SkeletonBox {
+    for idx in 45 : SkeletonBox {
         x: floor(idx / root.rows) * (root.tile-size + root.gap);
         y: mod(idx, root.rows) * (root.tile-size + root.gap);
         width: root.tile-size;

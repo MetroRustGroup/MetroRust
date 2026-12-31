@@ -1,0 +1,206 @@
+import { PlayerGroupToggleButton } from "static_player_button_shapes.slint";
+import {
+    SkipPreviousIcon,
+    SkipNextIcon,
+    PlayIcon,
+    PauseIcon,
+    ShareIcon,
+    CheckIcon,
+    FavoriteIcon,
+    FavoriteBorderIcon,
+} from "../icons/metrolist_icons.slint";
+
+// Replicates Metrolist's PlayerPrimaryControls from PlayerControls.kt:
+// - Resting weights: Prev 0.6 | Play 1.9 | Next 0.6
+// - Press-responsive morphing weights & corner radius (full pill when paused, rounded rect when playing)
+export component PlayerPrimaryControls inherits Rectangle {
+    in property <bool> is-paused: true;
+    in property <bool> compact: false;
+    in property <length> button-height: root.compact ? 48px : 68px;
+
+    callback prev-clicked();
+    callback play-pause-clicked();
+    callback next-clicked();
+
+    property <length> gap: root.compact ? 6px : 8px;
+    property <length> icon-sz: root.compact ? 21px : 26px;
+    property <float> compact-factor: root.compact ? 0.72 : 1.0;
+
+    property <float> back-weight: prev-ta.pressed ? 0.9 : (play-ta.pressed ? 0.42 : (next-ta.pressed ? 0.5 : 0.6));
+    property <float> play-weight: play-ta.pressed ? 2.2 * root.compact-factor : ((prev-ta.pressed || next-ta.pressed) ? 1.3 * root.compact-factor : 1.9 * root.compact-factor);
+    property <float> next-weight: next-ta.pressed ? 0.9 : (play-ta.pressed ? 0.42 : (prev-ta.pressed ? 0.5 : 0.6));
+    property <float> total-weight: self.back-weight + self.play-weight + self.next-weight;
+    property <length> usable-w: max(180px, self.width - 2 * self.gap);
+
+    property <length> prev-w: self.usable-w * (self.back-weight / self.total-weight);
+    property <length> next-w: self.usable-w * (self.next-weight / self.total-weight);
+    property <length> play-w: self.usable-w - self.prev-w - self.next-w;
+
+    property <length> play-corner: play-ta.pressed
+        ? 8px
+        : (root.is-paused ? (root.button-height / 2) : (root.compact ? 14px : 20px));
+
+    height: root.button-height;
+    background: transparent;
+
+    // Previous button
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.prev-w;
+        height: root.button-height;
+        border-radius: root.button-height / 2;
+        background: prev-ta.pressed ? #ffffff50 : (prev-ta.has-hover ? #ffffff44 : #ffffff38);
+
+        animate width { duration: 190ms; easing: ease-out; }
+        animate background { duration: 140ms; }
+
+        prev-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.prev-clicked(); }
+        }
+
+        SkipPreviousIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: root.icon-sz;
+            tint: #ffffff;
+        }
+    }
+
+    // Play / Pause morphing pill
+    Rectangle {
+        x: root.prev-w + root.gap;
+        y: 0px;
+        width: root.play-w;
+        height: root.button-height;
+        border-radius: root.play-corner;
+        background: play-ta.pressed ? #dcdce4 : (play-ta.has-hover ? #f4f4fa : #ffffff);
+
+        animate x { duration: 190ms; easing: ease-out; }
+        animate width { duration: 190ms; easing: ease-out; }
+        animate border-radius { duration: 180ms; easing: ease-out; }
+        animate background { duration: 140ms; }
+
+        play-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.play-pause-clicked(); }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: root.compact ? 6px : 10px;
+
+            if root.is-paused : PlayIcon {
+                y: (parent.height - self.height) / 2;
+                size: root.compact ? 22px : 28px;
+                tint: #121212;
+            }
+            if !root.is-paused : PauseIcon {
+                y: (parent.height - self.height) / 2;
+                size: root.compact ? 22px : 28px;
+                tint: #121212;
+            }
+
+            Text {
+                text: root.is-paused ? "Play" : "Pause";
+                color: #121212;
+                font-size: root.compact ? 15px : 19px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Next button
+    Rectangle {
+        x: root.prev-w + root.gap + root.play-w + root.gap;
+        y: 0px;
+        width: root.next-w;
+        height: root.button-height;
+        border-radius: root.button-height / 2;
+        background: next-ta.pressed ? #ffffff50 : (next-ta.has-hover ? #ffffff44 : #ffffff38);
+
+        animate x { duration: 190ms; easing: ease-out; }
+        animate width { duration: 190ms; easing: ease-out; }
+        animate background { duration: 140ms; }
+
+        next-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.next-clicked(); }
+        }
+
+        SkipNextIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: root.icon-sz;
+            tint: #ffffff;
+        }
+    }
+}
+
+// Replicates Metrolist's PlayerLikeShareButtons from PlayerControls.kt:
+// Connected [Share | Like] pill pair with 2px spacing.
+export component PlayerLikeShareButtons inherits Rectangle {
+    in property <bool> is-liked: false;
+    in property <bool> is-copied: false;
+    in property <length> group-height: 40px;
+    in property <bool> compact: false;
+
+    callback share-clicked();
+    callback like-clicked();
+
+    property <length> icon-sz: root.compact ? 18px : 20px;
+
+    height: root.group-height;
+    width: root.group-height * 2 + 2px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 2px;
+
+        share-btn := PlayerGroupToggleButton {
+            checked: root.is-copied;
+            leading: true;
+            trailing: false;
+            btn-height: root.group-height;
+            btn-width: root.group-height;
+            clicked => { root.share-clicked(); }
+
+            if !root.is-copied : ShareIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: root.icon-sz;
+                tint: share-btn.content-color;
+            }
+            if root.is-copied : CheckIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: root.icon-sz;
+                tint: share-btn.content-color;
+            }
+        }
+
+        like-btn := PlayerGroupToggleButton {
+            checked: root.is-liked;
+            leading: false;
+            trailing: true;
+            btn-height: root.group-height;
+            btn-width: root.group-height;
+            clicked => { root.like-clicked(); }
+
+            if root.is-liked : FavoriteIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: root.icon-sz;
+                tint: like-btn.content-color;
+            }
+            if !root.is-liked : FavoriteBorderIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: root.icon-sz;
+                tint: like-btn.content-color;
+            }
+        }
+    }
+}

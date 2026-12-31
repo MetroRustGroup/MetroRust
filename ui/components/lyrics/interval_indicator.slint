@@ -1,0 +1,25 @@
+export component IntervalIndicator inherits Rectangle {
+    in property <float> progress: 0.0;
+    in property <bool> active: false;
+
+    height: root.active ? 28px : 0px;
+    opacity: root.active ? 1.0 : 0.0;
+    clip: true;
+
+    animate height { duration: 220ms; easing: ease-out; }
+    animate opacity { duration: 220ms; easing: ease-out; }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+
+        for dot[i] in [0, 1, 2] : Rectangle {
+            width: 8px;
+            height: 8px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: root.progress >= (i * 0.33 + 0.1) ? #ffffff : #ffffff45;
+            animate background { duration: 200ms; }
+        }
+    }
+}

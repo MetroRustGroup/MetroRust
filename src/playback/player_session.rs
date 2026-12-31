@@ -21,7 +21,7 @@ use tokio::sync::{broadcast, mpsc};
 const MAX_HISTORY: usize = 50;
 const DEFAULT_SEARCH_LIMIT: usize = 10;
 const DEFAULT_HISTORY_DISPLAY: usize = 100;
-const DEFAULT_SPEED_DIAL_LIMIT: usize = 23;
+const DEFAULT_SPEED_DIAL_LIMIT: usize = 44;
 const DEFAULT_SUGGESTIONS_LIMIT: usize = 7;
 const SUGGESTION_DEBOUNCE: Duration = Duration::from_millis(180);
 const RADIO_LOW_WATERMARK: usize = 3;
@@ -123,6 +123,7 @@ struct PlayerState {
     queue: MusicQueue,
     history: Vec<Track>,
     library: LocalLibrary,
+    cached_home: Vec<Track>,
     volume: f32,
     autoplay: bool,
     repeat_mode: RepeatMode,
@@ -149,6 +150,7 @@ impl PlayerState {
             queue: MusicQueue::new(),
             history: Vec::new(),
             library: LocalLibrary::load(),
+            cached_home: Vec::new(),
             volume: 1.0,
             autoplay: true,
             repeat_mode: RepeatMode::Off,
@@ -235,11 +237,27 @@ impl PlayerState {
         );
     }
 
+    fn build_speed_dial_tracks(&self) -> Vec<Track> {
+        let mut items = self.library.speed_dial_tracks(DEFAULT_SPEED_DIAL_LIMIT);
+        if items.len() < DEFAULT_SPEED_DIAL_LIMIT && !self.cached_home.is_empty() {
+            let mut seen: HashSet<String> = items.iter().map(|t| t.video_id.clone()).collect();
+            for track in &self.cached_home {
+                if seen.insert(track.video_id.clone()) {
+                    items.push(track.clone());
+                    if items.len() >= DEFAULT_SPEED_DIAL_LIMIT {
+                        break;
+                    }
+                }
+            }
+        }
+        items
+    }
+
     fn emit_library(&self) {
         self.emit(Event::LibraryUpdated {
             liked: self.library.liked_tracks(),
             history: self.library.history_tracks(DEFAULT_HISTORY_DISPLAY),
-            speed_dial: self.library.speed_dial_tracks(DEFAULT_SPEED_DIAL_LIMIT),
+            speed_dial: self.build_speed_dial_tracks(),
         });
     }
 
@@ -849,7 +867,9 @@ async fn engine_loop(
             Some(internal) = internal_rx.recv() => {
                 match internal {
                     InternalEvent::HomeDone(tracks) => {
+                        state.cached_home = tracks.clone();
                         state.emit(Event::HomeLoaded(tracks));
+                        state.emit_library();
                     }
                     InternalEvent::HomeFailed(error) => {
                         eprintln!("[error] Home load failed: {error}");

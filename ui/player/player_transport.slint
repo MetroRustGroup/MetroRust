@@ -1,0 +1,25 @@
+import { PlayerPrimaryControls } from "../components/player_controls.slint";
+
+export component PlayerTransport inherits Rectangle {
+    in property <bool> is-paused: true;
+    in property <bool> compact: false;
+
+    callback prev-clicked();
+    callback play-pause-clicked();
+    callback next-clicked();
+
+    property <length> btn-h: root.compact ? 48px : 68px;
+    height: root.btn-h;
+    background: transparent;
+
+    PlayerPrimaryControls {
+        width: 100%;
+        height: root.btn-h;
+        button-height: root.btn-h;
+        is-paused: root.is-paused;
+        compact: root.compact;
+        prev-clicked => { root.prev-clicked(); }
+        play-pause-clicked => { root.play-pause-clicked(); }
+        next-clicked => { root.next-clicked(); }
+    }
+}

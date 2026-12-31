@@ -1,0 +1,91 @@
+import { Theme } from "../theme/theme.slint";
+import { PlayerLikeShareButtons } from "../components/player_controls.slint";
+
+export component PlayerTrackHeader inherits Rectangle {
+    in property <string> now-playing: "Nothing playing";
+    in property <string> artist-text: "";
+    in property <string> status-text: "";
+    in property <string> current-video-id: "";
+    in property <bool> is-liked: false;
+    in property <bool> is-copied: false;
+    in property <bool> compact: false;
+
+    callback toggle-like();
+    callback share-clicked();
+
+    height: root.compact ? 50px : 72px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: root.compact ? 2px : 6px;
+
+            Text {
+                text: root.now-playing;
+                color: #ffffff;
+                font-size: root.compact ? 19px : 32px;
+                font-weight: root.compact ? 700 : 800;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.artist-text != "" ? root.artist-text : root.status-text;
+                color: #e0e0e8;
+                font-size: root.compact ? 13px : 16px;
+                overflow: elide;
+            }
+        }
+
+        if root.current-video-id != "" : VerticalLayout {
+            alignment: center;
+
+            PlayerLikeShareButtons {
+                is-liked: root.is-liked;
+                is-copied: root.is-copied;
+                group-height: root.compact ? 36px : 40px;
+                compact: root.compact;
+                like-clicked => { root.toggle-like(); }
+                share-clicked => { root.share-clicked(); }
+            }
+        }
+    }
+}
+
+export component PlayerArtworkCard inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> has-cover: false;
+    in property <length> size: 360px;
+
+    width: root.size;
+    height: root.size;
+    border-radius: 26px;
+    drop-shadow-blur: 36px;
+    drop-shadow-color: #00000090;
+    background: transparent;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 26px;
+        background: Theme.surface-high;
+        clip: true;
+
+        if root.has-cover : Image {
+            source: root.artwork;
+            width: 100%;
+            height: 100%;
+            image-fit: cover;
+        }
+        if !root.has-cover : Text {
+            text: "♪";
+            color: Theme.text-muted;
+            font-size: 84px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

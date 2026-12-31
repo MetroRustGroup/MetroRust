@@ -1,0 +1,109 @@
+import { PlayerGroupToggleButton } from "static_player_button_shapes.slint";
+import {
+    QueueMusicIcon,
+    ShuffleIcon,
+    LyricsIcon,
+    RepeatIcon,
+    RepeatOneIcon,
+} from "../icons/metrolist_icons.slint";
+
+// Replicates Metrolist's PlayerConnectedButtonGroup.kt
+// Exact action order: Queue | Shuffle | Lyrics | Repeat, 2px connected gap.
+export component PlayerConnectedButtonGroup inherits Rectangle {
+    in property <bool> is-queue-active: false;
+    in property <bool> is-shuffled: false;
+    in property <bool> is-lyrics-active: false;
+    in property <int> repeat-mode: 0; // 0 = Off, 1 = All, 2 = One
+    in property <length> touch-target: 40px;
+    in property <bool> compact: false;
+
+    callback queue-clicked();
+    callback shuffle-clicked();
+    callback lyrics-clicked();
+    callback repeat-clicked();
+
+    property <length> icon-sz: root.compact ? 19px : 22px;
+    property <length> btn-w: root.touch-target + 8px;
+
+    height: root.touch-target;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 2px;
+        alignment: start;
+
+        // 1. Queue (leading)
+        q-btn := PlayerGroupToggleButton {
+            checked: root.is-queue-active;
+            leading: true;
+            trailing: false;
+            btn-height: root.touch-target;
+            btn-width: root.btn-w;
+            clicked => { root.queue-clicked(); }
+
+            QueueMusicIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: root.icon-sz;
+                tint: q-btn.content-color;
+            }
+        }
+
+        // 2. Shuffle (middle)
+        shuf-btn := PlayerGroupToggleButton {
+            checked: root.is-shuffled;
+            leading: false;
+            trailing: false;
+            btn-height: root.touch-target;
+            btn-width: root.btn-w;
+            clicked => { root.shuffle-clicked(); }
+
+            ShuffleIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: root.icon-sz;
+                tint: shuf-btn.content-color;
+            }
+        }
+
+        // 3. Lyrics (middle)
+        lyr-btn := PlayerGroupToggleButton {
+            checked: root.is-lyrics-active;
+            leading: false;
+            trailing: false;
+            btn-height: root.touch-target;
+            btn-width: root.btn-w;
+            clicked => { root.lyrics-clicked(); }
+
+            LyricsIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: root.icon-sz;
+                tint: lyr-btn.content-color;
+            }
+        }
+
+        // 4. Repeat (trailing)
+        rep-btn := PlayerGroupToggleButton {
+            checked: root.repeat-mode > 0;
+            leading: false;
+            trailing: true;
+            btn-height: root.touch-target;
+            btn-width: root.btn-w;
+            clicked => { root.repeat-clicked(); }
+
+            if root.repeat-mode != 2 : RepeatIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: root.icon-sz;
+                tint: rep-btn.content-color;
+            }
+            if root.repeat-mode == 2 : RepeatOneIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: root.icon-sz;
+                tint: rep-btn.content-color;
+            }
+        }
+    }
+}

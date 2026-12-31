@@ -1,0 +1,47 @@
+// Replicates Metrolist's StaticPlayerButtonShapes.kt connected button group geometry.
+// Checked buttons morph into a full pill (height / 2); unchecked leading/middle/trailing
+// buttons connect with 8px inner corners and pill outer corners.
+
+export component PlayerGroupToggleButton inherits Rectangle {
+    in property <bool> checked: false;
+    in property <bool> leading: false;
+    in property <bool> trailing: false;
+    in property <length> btn-height: 40px;
+    in property <length> btn-width: self.btn-height + 8px;
+    in property <bool> enabled: true;
+
+    out property <color> content-color: root.checked ? #121212 : #ffffff;
+
+    callback clicked();
+
+    property <length> full-r: root.btn-height / 2;
+    property <length> inner-r: ta.pressed ? 6px : 8px;
+    property <bool> lone: root.leading && root.trailing;
+
+    width: root.btn-width;
+    height: root.btn-height;
+    border-top-left-radius: (root.checked || root.lone || root.leading) ? root.full-r : root.inner-r;
+    border-bottom-left-radius: (root.checked || root.lone || root.leading) ? root.full-r : root.inner-r;
+    border-top-right-radius: (root.checked || root.lone || root.trailing) ? root.full-r : root.inner-r;
+    border-bottom-right-radius: (root.checked || root.lone || root.trailing) ? root.full-r : root.inner-r;
+
+    // adaptivePlayerControlContainerColor() on dark backdrop: white @ 0.22 alpha
+    background: root.checked
+        ? (ta.pressed ? #e2e2ea : (ta.has-hover ? #f4f4fa : #ffffff))
+        : (ta.pressed ? #ffffff50 : (ta.has-hover ? #ffffff44 : #ffffff38));
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    animate border-top-left-radius { duration: 180ms; easing: ease-out; }
+    animate border-bottom-left-radius { duration: 180ms; easing: ease-out; }
+    animate border-top-right-radius { duration: 180ms; easing: ease-out; }
+    animate border-bottom-right-radius { duration: 180ms; easing: ease-out; }
+    animate background { duration: 160ms; easing: ease-out; }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    @children
+}

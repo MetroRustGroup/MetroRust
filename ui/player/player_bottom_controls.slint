@@ -1,0 +1,110 @@
+import { PlayerConnectedButtonGroup } from "../components/player_connected_button_group.slint";
+import {
+    VolumeUpIcon,
+    VolumeOffIcon,
+    MoreVertIcon,
+} from "../icons/metrolist_icons.slint";
+
+// Replicates Metrolist's PlayerBottomControls.kt:
+// - Left: PlayerConnectedButtonGroup (Queue | Shuffle | Lyrics | Repeat)
+// - Right: Volume pill toggle + standalone circular MoreVert (⋮) FilledTonalIconButton
+export component PlayerBottomControls inherits Rectangle {
+    in property <bool> queue-active: false;
+    in property <bool> lyrics-active: false;
+    in property <bool> shuffle-enabled: false;
+    in property <int> repeat-mode: 0; // 0 = Off, 1 = All, 2 = One
+    in property <float> volume: 100;
+    in property <bool> volume-popup-open: false;
+    in property <bool> more-menu-open: false;
+    in property <bool> compact: false;
+
+    callback queue-clicked();
+    callback lyrics-clicked();
+    callback shuffle-clicked();
+    callback repeat-clicked();
+    callback volume-clicked();
+    callback more-clicked();
+
+    property <length> touch-target: root.compact ? 36px : 40px;
+
+    height: root.touch-target + 4px;
+    background: transparent;
+
+    HorizontalLayout {
+        alignment: space-between;
+        spacing: 8px;
+
+        PlayerConnectedButtonGroup {
+            y: (parent.height - self.height) / 2;
+            is-queue-active: root.queue-active;
+            is-shuffled: root.shuffle-enabled;
+            is-lyrics-active: root.lyrics-active;
+            repeat-mode: root.repeat-mode;
+            touch-target: root.touch-target;
+            compact: root.compact;
+            queue-clicked => { root.queue-clicked(); }
+            shuffle-clicked => { root.shuffle-clicked(); }
+            lyrics-clicked => { root.lyrics-clicked(); }
+            repeat-clicked => { root.repeat-clicked(); }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+
+            // Volume toggle button (opens floating volume slider popup)
+            Rectangle {
+                width: root.touch-target;
+                height: root.touch-target;
+                y: (parent.height - self.height) / 2;
+                border-radius: root.touch-target / 2;
+                background: root.volume-popup-open
+                    ? #ffffff
+                    : (vol-ta.pressed ? #ffffff50 : (vol-ta.has-hover ? #ffffff44 : #ffffff38));
+                animate background { duration: 150ms; }
+
+                vol-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.volume-clicked(); }
+                }
+
+                if root.volume >= 1 : VolumeUpIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: root.compact ? 18px : 20px;
+                    tint: root.volume-popup-open ? #121212 : #ffffff;
+                }
+                if root.volume < 1 : VolumeOffIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: root.compact ? 18px : 20px;
+                    tint: root.volume-popup-open ? #121212 : #ffffff;
+                }
+            }
+
+            // Standalone MoreVert (⋮) FilledTonalIconButton matching PlayerBottomControls.kt
+            Rectangle {
+                width: root.touch-target;
+                height: root.touch-target;
+                y: (parent.height - self.height) / 2;
+                border-radius: root.touch-target / 2;
+                background: root.more-menu-open
+                    ? #ffffff
+                    : (more-ta.pressed ? #ffffff50 : (more-ta.has-hover ? #ffffff44 : #ffffff38));
+                animate background { duration: 150ms; }
+
+                more-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.more-clicked(); }
+                }
+
+                MoreVertIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: root.compact ? 20px : 22px;
+                    tint: root.more-menu-open ? #121212 : #ffffff;
+                }
+            }
+        }
+    }
+}

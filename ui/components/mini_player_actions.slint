@@ -1,59 +1,59 @@
+import { PlayerGroupToggleButton } from "static_player_button_shapes.slint";
+import {
+    FavoriteIcon,
+    FavoriteBorderIcon,
+    MoreVertIcon,
+} from "../icons/metrolist_icons.slint";
+
 export component MiniPlayerActions inherits Rectangle {
     in property <bool> visible-actions: true;
     in property <bool> is-liked: false;
     callback like-clicked();
     callback more-clicked();
 
-    height: 34px;
-    width: root.visible-actions ? 72px : 0px;
+    height: 36px;
+    width: root.visible-actions ? 74px : 0px;
     clip: true;
     background: transparent;
 
     if root.visible-actions : HorizontalLayout {
-        spacing: 4px;
+        spacing: 2px;
 
-        Rectangle {
-            width: 34px;
-            height: 34px;
-            border-radius: 17px;
-            background: root.is-liked
-                ? #ffffff
-                : (like-ta.has-hover ? #ffffff28 : #ffffff16);
-            animate background { duration: 150ms; }
+        like-btn := PlayerGroupToggleButton {
+            checked: root.is-liked;
+            leading: true;
+            trailing: false;
+            btn-height: 36px;
+            btn-width: 36px;
+            clicked => { root.like-clicked(); }
 
-            like-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.like-clicked(); }
+            if root.is-liked : FavoriteIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: like-btn.content-color;
             }
-
-            Text {
-                text: root.is-liked ? "♥" : "♡";
-                color: root.is-liked ? #121212 : #ffffff;
-                font-size: 16px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            if !root.is-liked : FavoriteBorderIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: like-btn.content-color;
             }
         }
 
-        Rectangle {
-            width: 34px;
-            height: 34px;
-            border-radius: 17px;
-            background: more-ta.has-hover ? #ffffff28 : #ffffff16;
-            animate background { duration: 150ms; }
+        more-btn := PlayerGroupToggleButton {
+            checked: false;
+            leading: false;
+            trailing: true;
+            btn-height: 36px;
+            btn-width: 36px;
+            clicked => { root.more-clicked(); }
 
-            more-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.more-clicked(); }
-            }
-
-            Text {
-                text: "⋮";
-                color: #ffffff;
-                font-size: 16px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            MoreVertIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: more-btn.content-color;
             }
         }
     }

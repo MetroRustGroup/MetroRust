@@ -1,0 +1,535 @@
+import { Slider } from "std-widgets.slint";
+import { TrackItem, LyricLine } from "../types.slint";
+import { PlayerArtworkBackground } from "player_artwork_background.slint";
+import { PlayerArtworkCard, PlayerTrackHeader } from "player_layout.slint";
+import { PlayerProgressSlider } from "player_progress_slider.slint";
+import { PlayerTransport } from "player_transport.slint";
+import { PlayerBottomControls } from "player_bottom_controls.slint";
+import { LyricsView } from "../components/lyrics/lyrics_view.slint";
+import { QueueScreen } from "queue_screen.slint";
+import {
+    ArrowBackIcon,
+    VolumeUpIcon,
+    VolumeOffIcon,
+    CheckIcon,
+} from "../icons/metrolist_icons.slint";
+
+export component FullscreenPlayer inherits Rectangle {
+    in property <string> current-video-id: "";
+    in property <string> now-playing: "Nothing playing";
+    in property <string> artist-text: "";
+    in property <string> status-text: "";
+    in property <string> elapsed-text: "0:00";
+    in property <string> total-text: "0:00";
+    in property <float> progress: 0.0;
+    in property <int> duration-secs: 0;
+    in property <bool> can-seek: false;
+    in property <image> artwork;
+    in property <image> blurred-artwork;
+    in property <bool> has-cover: false;
+    in property <bool> is-liked: false;
+    in property <bool> is-paused: true;
+    in property <bool> shuffle-enabled: false;
+    in property <int> repeat-mode: 0;
+    in-out property <float> volume: 100;
+
+    in property <[LyricLine]> lyrics-lines: [];
+    in property <bool> lyrics-loading: false;
+    in property <bool> lyrics-synced: false;
+    in property <string> lyrics-source: "";
+    in property <string> lyrics-error: "";
+    in property <int> active-lyric-index: -1;
+    in property <bool> lrclib-fallback: true;
+
+    in property <[TrackItem]> queue-items: [];
+    in property <int> queue-count: 0;
+    in property <bool> queue-undo-available: false;
+
+    // 0 = Normal split player, 1 = Split Lyrics, 2 = Split Queue drawer
+    in-out property <int> drawer-mode: 0;
+
+    callback close-requested();
+    callback toggle-like();
+    callback prev-track();
+    callback toggle-pause();
+    callback next-track();
+    callback seek-to(float);
+    callback seek-to-ms(int);
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback volume-changed(float);
+    callback toggle-lrclib-fallback();
+    callback play-queue-item(int);
+    callback remove-queue-item(int);
+    callback clear-queue();
+    callback undo-queue-removal();
+
+    property <bool> split-screen: root.drawer-mode != 0;
+    property <bool> show-volume-popup: false;
+    property <bool> show-more-menu: false;
+    property <bool> share-copied: false;
+
+    property <length> art-size: root.split-screen
+        ? max(172px, min(296px, min(self.height - 320px, self.width * 0.28)))
+        : max(220px, min(420px, min(self.height - 150px, self.width * 0.40)));
+    property <length> info-width: max(320px, min(450px, self.width * 0.40));
+
+    changed current-video-id => {
+        root.share-copied = false;
+    }
+
+    width: 100%;
+    height: 100%;
+    clip: true;
+
+    PlayerArtworkBackground {
+        blurred-artwork: root.blurred-artwork;
+        has-cover: root.has-cover;
+        is-split-screen: root.split-screen;
+    }
+
+    // Dismiss floating popups when clicking anywhere on background
+    TouchArea {
+        clicked => {
+            root.show-volume-popup = false;
+            root.show-more-menu = false;
+        }
+    }
+
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 0px;
+
+        // Left / center playback pane
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+
+            VerticalLayout {
+                padding: 28px;
+                spacing: 0px;
+
+                // Top Bar with Back / Collapse circular button
+                HorizontalLayout {
+                    height: 44px;
+                    alignment: start;
+
+                    Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: back-ta.pressed ? #ffffff42 : (back-ta.has-hover ? #ffffff2c : #ffffff18);
+                        animate background { duration: 150ms; }
+
+                        back-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.close-requested(); }
+                        }
+
+                        ArrowBackIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            size: 20px;
+                            tint: #ffffff;
+                        }
+                    }
+                }
+
+                // Mode 0: Normal fullscreen split (artwork left + full controls right)
+                if !root.split-screen : HorizontalLayout {
+                    vertical-stretch: 1;
+                    alignment: center;
+                    spacing: 56px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        PlayerArtworkCard {
+                            artwork: root.artwork;
+                            has-cover: root.has-cover;
+                            size: root.art-size;
+                        }
+                    }
+
+                    VerticalLayout {
+                        min-width: root.info-width;
+                        preferred-width: root.info-width;
+                        max-width: root.info-width;
+                        alignment: center;
+                        spacing: 22px;
+
+                        PlayerTrackHeader {
+                            now-playing: root.now-playing;
+                            artist-text: root.artist-text;
+                            status-text: root.status-text;
+                            current-video-id: root.current-video-id;
+                            is-liked: root.is-liked;
+                            is-copied: root.share-copied;
+                            compact: false;
+                            toggle-like => { root.toggle-like(); }
+                            share-clicked => { root.share-copied = true; }
+                        }
+
+                        PlayerProgressSlider {
+                            progress: root.progress;
+                            interactive: root.can-seek;
+                            duration-secs: root.duration-secs;
+                            elapsed-text: root.elapsed-text;
+                            total-text: root.total-text;
+                            seek-requested(r) => { root.seek-to(r); }
+                        }
+
+                        PlayerTransport {
+                            is-paused: root.is-paused;
+                            compact: false;
+                            prev-clicked => { root.prev-track(); }
+                            play-pause-clicked => { root.toggle-pause(); }
+                            next-clicked => { root.next-track(); }
+                        }
+
+                        PlayerBottomControls {
+                            queue-active: false;
+                            lyrics-active: false;
+                            shuffle-enabled: root.shuffle-enabled;
+                            repeat-mode: root.repeat-mode;
+                            volume: root.volume;
+                            volume-popup-open: root.show-volume-popup;
+                            more-menu-open: root.show-more-menu;
+                            compact: false;
+                            queue-clicked => {
+                                root.show-volume-popup = false;
+                                root.show-more-menu = false;
+                                root.drawer-mode = 2;
+                            }
+                            lyrics-clicked => {
+                                root.show-volume-popup = false;
+                                root.show-more-menu = false;
+                                root.drawer-mode = 1;
+                            }
+                            shuffle-clicked => { root.toggle-shuffle(); }
+                            repeat-clicked => { root.cycle-repeat(); }
+                            volume-clicked => {
+                                root.show-more-menu = false;
+                                root.show-volume-popup = !root.show-volume-popup;
+                            }
+                            more-clicked => {
+                                root.show-volume-popup = false;
+                                root.show-more-menu = !root.show-more-menu;
+                            }
+                        }
+                    }
+                }
+
+                // Mode 1 / 2: Split-screen compact playback pane on the left
+                if root.split-screen : VerticalLayout {
+                    vertical-stretch: 1;
+                    alignment: center;
+                    spacing: 16px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        PlayerArtworkCard {
+                            artwork: root.artwork;
+                            has-cover: root.has-cover;
+                            size: root.art-size;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            width: max(300px, min(420px, root.width * 0.40));
+                            spacing: 14px;
+
+                            PlayerTrackHeader {
+                                now-playing: root.now-playing;
+                                artist-text: root.artist-text;
+                                status-text: root.status-text;
+                                current-video-id: root.current-video-id;
+                                is-liked: root.is-liked;
+                                is-copied: root.share-copied;
+                                compact: true;
+                                toggle-like => { root.toggle-like(); }
+                                share-clicked => { root.share-copied = true; }
+                            }
+
+                            PlayerProgressSlider {
+                                progress: root.progress;
+                                interactive: root.can-seek;
+                                duration-secs: root.duration-secs;
+                                elapsed-text: root.elapsed-text;
+                                total-text: root.total-text;
+                                seek-requested(r) => { root.seek-to(r); }
+                            }
+
+                            PlayerTransport {
+                                is-paused: root.is-paused;
+                                compact: true;
+                                prev-clicked => { root.prev-track(); }
+                                play-pause-clicked => { root.toggle-pause(); }
+                                next-clicked => { root.next-track(); }
+                            }
+
+                            PlayerBottomControls {
+                                queue-active: root.drawer-mode == 2;
+                                lyrics-active: root.drawer-mode == 1;
+                                shuffle-enabled: root.shuffle-enabled;
+                                repeat-mode: root.repeat-mode;
+                                volume: root.volume;
+                                volume-popup-open: root.show-volume-popup;
+                                more-menu-open: root.show-more-menu;
+                                compact: true;
+                                queue-clicked => {
+                                    root.show-volume-popup = false;
+                                    root.show-more-menu = false;
+                                    root.drawer-mode = root.drawer-mode == 2 ? 0 : 2;
+                                }
+                                lyrics-clicked => {
+                                    root.show-volume-popup = false;
+                                    root.show-more-menu = false;
+                                    root.drawer-mode = root.drawer-mode == 1 ? 0 : 1;
+                                }
+                                shuffle-clicked => { root.toggle-shuffle(); }
+                                repeat-clicked => { root.cycle-repeat(); }
+                                volume-clicked => {
+                                    root.show-more-menu = false;
+                                    root.show-volume-popup = !root.show-volume-popup;
+                                }
+                                more-clicked => {
+                                    root.show-volume-popup = false;
+                                    root.show-more-menu = !root.show-more-menu;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right 45% rounded drawer matching FullscreenPlayer.kt
+        // Surface: Color.Black.copy(alpha = 0.2f), RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp)
+        if root.split-screen : Rectangle {
+            width: max(360px, min(560px, root.width * 0.45));
+            height: 100%;
+            background: transparent;
+
+            Rectangle {
+                x: 0px;
+                y: 24px;
+                width: parent.width - 24px;
+                height: parent.height - 48px;
+                border-radius: 32px;
+                background: #00000038;
+                border-width: 1px;
+                border-color: #ffffff14;
+                clip: true;
+
+                if root.drawer-mode == 1 : LyricsView {
+                    x: 16px;
+                    y: 16px;
+                    width: parent.width - 32px;
+                    height: parent.height - 32px;
+                    current-video-id: root.current-video-id;
+                    lyrics-lines: root.lyrics-lines;
+                    lyrics-loading: root.lyrics-loading;
+                    lyrics-synced: root.lyrics-synced;
+                    lyrics-source: root.lyrics-source;
+                    lyrics-error: root.lyrics-error;
+                    active-lyric-index: root.active-lyric-index;
+                    lrclib-fallback: root.lrclib-fallback;
+                    fullscreen-mode: true;
+                    seek-to-ms(ms) => { root.seek-to-ms(ms); }
+                    toggle-lrclib-fallback => { root.toggle-lrclib-fallback(); }
+                }
+
+                if root.drawer-mode == 2 : QueueScreen {
+                    width: 100%;
+                    height: 100%;
+                    queue-items: root.queue-items;
+                    current-video-id: root.current-video-id;
+                    queue-count: root.queue-count;
+                    queue-undo-available: root.queue-undo-available;
+                    shuffle-enabled: root.shuffle-enabled;
+                    repeat-mode: root.repeat-mode;
+                    show-close-button: true;
+                    show-bottom-toolbar: true;
+                    play-queue-item(idx) => { root.play-queue-item(idx); }
+                    remove-queue-item(idx) => { root.remove-queue-item(idx); }
+                    clear-queue => { root.clear-queue(); }
+                    undo-queue-removal => { root.undo-queue-removal(); }
+                    toggle-shuffle => { root.toggle-shuffle(); }
+                    cycle-repeat => { root.cycle-repeat(); }
+                    close-clicked => { root.drawer-mode = 0; }
+                }
+            }
+        }
+    }
+
+    // Floating Volume Slider Popup inside Fullscreen Player
+    if root.show-volume-popup : Rectangle {
+        x: root.split-screen
+            ? max(24px, min(root.width * 0.25, root.width - 260px))
+            : max(24px, root.width - 310px);
+        y: root.height - 150px;
+        width: 220px;
+        height: 52px;
+        border-radius: 26px;
+        background: #1a1a22e6;
+        border-width: 1px;
+        border-color: #ffffff24;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #00000080;
+
+        TouchArea {}
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 16px;
+            spacing: 10px;
+
+            if root.volume >= 1 : VolumeUpIcon {
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: #ffffff;
+            }
+            if root.volume < 1 : VolumeOffIcon {
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: #ffffff;
+            }
+
+            Slider {
+                horizontal-stretch: 1;
+                height: 24px;
+                y: (parent.height - self.height) / 2;
+                minimum: 0;
+                maximum: 100;
+                value <=> root.volume;
+                changed(val) => { root.volume-changed(val); }
+            }
+
+            Text {
+                text: round(root.volume) + "%";
+                color: #ffffffc8;
+                font-size: 11px;
+                font-weight: 600;
+                width: 30px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Floating More Options Menu (⋮) inside Fullscreen Player
+    if root.show-more-menu : Rectangle {
+        x: root.split-screen
+            ? max(24px, min(root.width * 0.27, root.width - 240px))
+            : max(24px, root.width - 290px);
+        y: root.height - 208px;
+        width: 210px;
+        border-radius: 18px;
+        background: #1a1a22f0;
+        border-width: 1px;
+        border-color: #ffffff24;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000090;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+
+            // Toggle LRCLIB synced fallback
+            Rectangle {
+                height: 40px;
+                border-radius: 12px;
+                background: menu-lrc-ta.has-hover ? #ffffff1c : transparent;
+
+                menu-lrc-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.toggle-lrclib-fallback();
+                        root.show-more-menu = false;
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "LRCLIB fallback";
+                        color: #ffffff;
+                        font-size: 13px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+
+                    if root.lrclib-fallback : CheckIcon {
+                        y: (parent.height - self.height) / 2;
+                        size: 16px;
+                        tint: #ffffff;
+                    }
+                }
+            }
+
+            // Toggle Queue drawer
+            Rectangle {
+                height: 40px;
+                border-radius: 12px;
+                background: menu-q-ta.has-hover ? #ffffff1c : transparent;
+
+                menu-q-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.drawer-mode = root.drawer-mode == 2 ? 0 : 2;
+                        root.show-more-menu = false;
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text {
+                        text: root.drawer-mode == 2 ? "Hide queue" : "Show queue";
+                        color: #ffffff;
+                        font-size: 13px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Exit fullscreen
+            Rectangle {
+                height: 40px;
+                border-radius: 12px;
+                background: menu-exit-ta.has-hover ? #ffffff1c : transparent;
+
+                menu-exit-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.show-more-menu = false;
+                        root.close-requested();
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text {
+                        text: "Exit fullscreen";
+                        color: #ffffff;
+                        font-size: 13px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

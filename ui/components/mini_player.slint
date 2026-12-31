@@ -1,6 +1,13 @@
 import { Theme } from "../theme/theme.slint";
 import { SeekBar } from "sliders/playback_progress_slider.slint";
 import { MiniPlayerActions } from "mini_player_actions.slint";
+import { PlayerPrimaryControls } from "player_controls.slint";
+import { PlayerConnectedButtonGroup } from "player_connected_button_group.slint";
+import {
+    VolumeUpIcon,
+    VolumeOffIcon,
+    FullscreenIcon,
+} from "../icons/metrolist_icons.slint";
 
 export component MiniPlayer inherits Rectangle {
     in property <string> current-video-id: "";
@@ -170,203 +177,47 @@ export component MiniPlayer inherits Rectangle {
                 }
             }
 
-            // Center: Prev + Play/Pause Pill + Next
-            HorizontalLayout {
-                spacing: 10px;
-                alignment: center;
-
-                Rectangle {
-                    width: 40px;
-                    height: 40px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 20px;
-                    background: prev-ta.pressed ? #ffffff30 : (prev-ta.has-hover ? #ffffff24 : #ffffff16);
-                    animate background { duration: 150ms; }
-
-                    prev-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.prev-track(); }
-                    }
-
-                    Text {
-                        text: "⏮";
-                        color: #ffffff;
-                        font-size: 15px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-
-                Rectangle {
-                    width: 120px;
-                    height: 42px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 21px;
-                    background: play-ta.pressed ? #ffffff36 : (play-ta.has-hover ? #ffffff28 : #ffffff1c);
-                    animate background { duration: 150ms; }
-
-                    play-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-pause(); }
-                    }
-
-                    HorizontalLayout {
-                        alignment: center;
-                        spacing: 8px;
-
-                        Text {
-                            text: root.is-paused ? "▶" : "⏸";
-                            color: #ffffff;
-                            font-size: 14px;
-                            vertical-alignment: center;
-                        }
-
-                        Text {
-                            text: root.is-paused ? "Play" : "Pause";
-                            color: #ffffff;
-                            font-size: 15px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-
-                Rectangle {
-                    width: 40px;
-                    height: 40px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 20px;
-                    background: next-ta.pressed ? #ffffff30 : (next-ta.has-hover ? #ffffff24 : #ffffff16);
-                    animate background { duration: 150ms; }
-
-                    next-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.next-track(); }
-                    }
-
-                    Text {
-                        text: "⏭";
-                        color: #ffffff;
-                        font-size: 15px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
+            // Center: M3 Expressive Morphing Prev + Play/Pause Pill + Next
+            PlayerPrimaryControls {
+                width: 224px;
+                y: (parent.height - self.height) / 2;
+                button-height: 44px;
+                compact: true;
+                is-paused: root.is-paused;
+                prev-clicked => { root.prev-track(); }
+                play-pause-clicked => { root.toggle-pause(); }
+                next-clicked => { root.next-track(); }
             }
 
-            // Right: Queue, Lyrics, Shuffle, Repeat, Volume, Expand
+            // Right: Connected [Queue | Shuffle | Lyrics | Repeat] + Volume + Fullscreen
             HorizontalLayout {
                 horizontal-stretch: 1;
-                min-width: 240px;
+                min-width: 256px;
                 alignment: end;
-                spacing: 4px;
+                spacing: 6px;
 
-                Rectangle {
-                    width: 38px;
-                    height: 34px;
+                PlayerConnectedButtonGroup {
                     y: (parent.height - self.height) / 2;
-                    border-radius: 10px;
-                    background: (root.show-side-panel && root.side-panel-tab == 0)
-                        ? #ffffff
-                        : (q-ta.has-hover ? #ffffff26 : #ffffff16);
-                    animate background { duration: 150ms; }
-
-                    q-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-queue-panel(); }
-                    }
-
-                    Text {
-                        text: "☰";
-                        color: (root.show-side-panel && root.side-panel-tab == 0) ? #121212 : #ffffff;
-                        font-size: 14px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
+                    is-queue-active: root.show-side-panel && root.side-panel-tab == 0;
+                    is-shuffled: root.shuffle-enabled;
+                    is-lyrics-active: root.show-side-panel && root.side-panel-tab == 1;
+                    repeat-mode: root.repeat-mode;
+                    touch-target: 36px;
+                    compact: true;
+                    queue-clicked => { root.toggle-queue-panel(); }
+                    shuffle-clicked => { root.toggle-shuffle(); }
+                    lyrics-clicked => { root.toggle-lyrics-panel(); }
+                    repeat-clicked => { root.cycle-repeat(); }
                 }
 
                 Rectangle {
-                    width: 38px;
-                    height: 34px;
+                    width: 36px;
+                    height: 36px;
                     y: (parent.height - self.height) / 2;
-                    border-radius: 10px;
-                    background: (root.show-side-panel && root.side-panel-tab == 1)
-                        ? #ffffff
-                        : (lyr-ta.has-hover ? #ffffff26 : #ffffff16);
-                    animate background { duration: 150ms; }
-
-                    lyr-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-lyrics-panel(); }
-                    }
-
-                    Text {
-                        text: "♪";
-                        color: (root.show-side-panel && root.side-panel-tab == 1) ? #121212 : #ffffff;
-                        font-size: 15px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-
-                Rectangle {
-                    width: 42px;
-                    height: 34px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 17px;
-                    background: root.shuffle-enabled
-                        ? #ffffff
-                        : (shuf-ta.has-hover ? #ffffff26 : #ffffff16);
-                    animate background { duration: 150ms; }
-
-                    shuf-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-shuffle(); }
-                    }
-
-                    Text {
-                        text: "⇄";
-                        color: root.shuffle-enabled ? #121212 : #ffffff;
-                        font-size: 15px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-
-                Rectangle {
-                    width: 38px;
-                    height: 34px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 10px;
-                    background: root.repeat-mode > 0
-                        ? #ffffff
-                        : (rep-ta.has-hover ? #ffffff26 : #ffffff16);
-                    animate background { duration: 150ms; }
-
-                    rep-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.cycle-repeat(); }
-                    }
-
-                    Text {
-                        text: root.repeat-mode == 2 ? "🔂" : "🔁";
-                        color: root.repeat-mode > 0 ? #121212 : #ffffff;
-                        font-size: 14px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-
-                Rectangle {
-                    width: 38px;
-                    height: 34px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 10px;
+                    border-radius: 18px;
                     background: root.show-volume-popup
                         ? #ffffff
-                        : (vol-ta.has-hover ? #ffffff26 : #ffffff16);
+                        : (vol-ta.pressed ? #ffffff50 : (vol-ta.has-hover ? #ffffff44 : #ffffff38));
                     animate background { duration: 150ms; }
 
                     vol-ta := TouchArea {
@@ -374,21 +225,26 @@ export component MiniPlayer inherits Rectangle {
                         clicked => { root.toggle-volume-popup(); }
                     }
 
-                    Text {
-                        text: root.volume < 1 ? "🔇" : "🔊";
-                        color: root.show-volume-popup ? #121212 : #ffffff;
-                        font-size: 14px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    if root.volume >= 1 : VolumeUpIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 18px;
+                        tint: root.show-volume-popup ? #121212 : #ffffff;
+                    }
+                    if root.volume < 1 : VolumeOffIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 18px;
+                        tint: root.show-volume-popup ? #121212 : #ffffff;
                     }
                 }
 
                 Rectangle {
-                    width: 34px;
-                    height: 34px;
+                    width: 36px;
+                    height: 36px;
                     y: (parent.height - self.height) / 2;
-                    border-radius: 17px;
-                    background: fs-ta.has-hover ? #ffffff26 : #ffffff16;
+                    border-radius: 18px;
+                    background: fs-ta.pressed ? #ffffff50 : (fs-ta.has-hover ? #ffffff44 : #ffffff38);
                     animate background { duration: 150ms; }
 
                     fs-ta := TouchArea {
@@ -396,12 +252,11 @@ export component MiniPlayer inherits Rectangle {
                         clicked => { root.open-fullscreen(); }
                     }
 
-                    Text {
-                        text: "⤢";
-                        color: #ffffff;
-                        font-size: 14px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    FullscreenIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 18px;
+                        tint: #ffffff;
                     }
                 }
             }

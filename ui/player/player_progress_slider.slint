@@ -1,0 +1,53 @@
+import { SeekBar } from "../components/sliders/playback_progress_slider.slint";
+
+export component PlayerProgressSlider inherits Rectangle {
+    in property <float> progress: 0.0;
+    in property <bool> interactive: false;
+    in property <int> duration-secs: 0;
+    in property <string> elapsed-text: "0:00";
+    in property <string> total-text: "0:00";
+    in property <bool> show-timers: true;
+
+    callback seek-requested(float);
+
+    pure function format-secs(total: int) -> string {
+        return floor(total / 60) + ":" + (mod(total, 60) < 10 ? "0" : "") + mod(total, 60);
+    }
+
+    height: root.show-timers ? 40px : 18px;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 5px;
+
+        seek := SeekBar {
+            progress: root.progress;
+            interactive: root.interactive;
+            track-color: #ffffff38;
+            fill-color: #ffffff;
+            thumb-color: #ffffff;
+            always-show-thumb: true;
+            seek-requested(ratio) => { root.seek-requested(ratio); }
+        }
+
+        if root.show-timers : HorizontalLayout {
+            alignment: space-between;
+
+            Text {
+                text: seek.scrubbing
+                    ? root.format-secs(round(seek.display-progress * root.duration-secs))
+                    : root.elapsed-text;
+                color: #ffffffb8;
+                font-size: 11.5px;
+                font-weight: 500;
+            }
+
+            Text {
+                text: root.total-text;
+                color: #ffffffb8;
+                font-size: 11.5px;
+                font-weight: 500;
+            }
+        }
+    }
+}
