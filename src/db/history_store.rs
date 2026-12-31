@@ -217,6 +217,64 @@ impl LocalLibrary {
         }
     }
 
+    /// Merges YouTube Music liked songs into local likes while keeping local entries intact.
+    pub fn merge_remote_liked(&mut self, remote: &[Track]) -> usize {
+        let mut added = 0usize;
+        let existing: HashSet<String> = self.data.liked.iter().map(|t| t.video_id.clone()).collect();
+        let mut new_items = Vec::new();
+        for track in remote {
+            if track.video_id.is_empty() {
+                continue;
+            }
+            self.upsert_track(track);
+            if !existing.contains(&track.video_id) {
+                new_items.push(StoredTrack::from(track));
+                added += 1;
+            }
+        }
+        if !new_items.is_empty() {
+            let mut merged = new_items;
+            merged.extend(self.data.liked.drain(..));
+            self.data.liked = merged;
+        }
+        if added > 0 {
+            self.save();
+        }
+        added
+    }
+
+    /// Merges YouTube Music watch history entries not already at the head of local history.
+    pub fn merge_remote_history(&mut self, remote: &[Track]) -> usize {
+        let existing: HashSet<String> = self
+            .data
+            .history
+            .iter()
+            .map(|e| e.track.video_id.clone())
+            .collect();
+        let base_ts = now_unix_secs();
+        let mut added = 0usize;
+        for (i, track) in remote.iter().enumerate() {
+            if track.video_id.is_empty() {
+                continue;
+            }
+            self.upsert_track(track);
+            if !existing.contains(&track.video_id) {
+                self.data.history.push(HistoryEntry {
+                    track: StoredTrack::from(track),
+                    played_at_secs: base_ts.saturating_sub((i as u64 + 1) * 60),
+                });
+                added += 1;
+            }
+        }
+        if self.data.history.len() > MAX_STORED_HISTORY {
+            self.data.history.truncate(MAX_STORED_HISTORY);
+        }
+        if added > 0 {
+            self.save();
+        }
+        added
+    }
+
     pub fn liked_tracks(&self) -> Vec<Track> {
         self.data.liked.iter().map(Track::from).collect()
     }

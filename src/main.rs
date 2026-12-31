@@ -519,6 +519,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let tx = handle.cmd_tx.clone();
+    ui.on_auth_web_login(move || {
+        let _ = tx.send(Command::LaunchYouTubeWebLogin);
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_auth_sign_in(move |cookie| {
+        let _ = tx.send(Command::SignInYouTube(cookie.to_string()));
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_auth_sign_out(move || {
+        let _ = tx.send(Command::SignOutYouTube);
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_auth_sync_now(move || {
+        let _ = tx.send(Command::SyncYouTubeLibrary);
+    });
+
+    let tx = handle.cmd_tx.clone();
     ui.on_toggle_like_current(move || {
         let _ = tx.send(Command::ToggleLikeCurrent);
     });
@@ -1111,6 +1131,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                             ui.set_stats_unique_tracks(stats.unique_tracks as i32);
                             ui.set_stats_top_tracks(ModelRc::new(VecModel::from(top_ui)));
                             ui.set_stats_top_artists(ModelRc::new(VecModel::from(artists_ui)));
+                        }
+                        Event::AuthStateChanged(info) => {
+                            ui.set_auth_signed_in(info.signed_in);
+                            ui.set_auth_syncing(info.syncing);
+                            ui.set_auth_name(info.account_name.into());
+                            ui.set_auth_email(info.account_email.into());
+                            ui.set_auth_handle(info.account_handle.into());
+                            ui.set_auth_status(info.status_text.into());
                         }
                         Event::HomeLoaded(tracks) => {
                             let count = tracks.len();

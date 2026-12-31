@@ -1,6 +1,11 @@
 use crate::api::youtube_repository::{ActiveDownload, AudioStream, YouTubeSource};
+use crate::auth::account_selection::AccountProfile;
+use crate::auth::auth_manager;
+use crate::auth::youtube_session::{YouTubeAuthSession, session_cookie_summary};
+use crate::auth::youtube_sync_state::shared_youtube_sync_state;
+use crate::auth::youtube_webview_login;
 use crate::db::history_store::{LocalLibrary, StatisticsPeriod};
-use crate::model::models::{Command, Event, LyricsData, PlaybackStatus, SongItem, Track};
+use crate::model::models::{AuthStatusInfo, Command, Event, LyricsData, PlaybackStatus, SongItem, Track};
 use crate::model::repeat_mode::RepeatMode;
 use crate::playback::audio_output_device::{self as audio, AudioOutput};
 use crate::playback::music_queue::MusicQueue;
@@ -94,6 +99,16 @@ enum InternalEvent {
         title: String,
         error: String,
     },
+    YouTubeSyncDone {
+        session: YouTubeAuthSession,
+        profile: Option<AccountProfile>,
+        liked: Vec<Track>,
+        history: Vec<Track>,
+        error: Option<String>,
+    },
+    YouTubeWebLoginDone {
+        result: Result<YouTubeAuthSession, String>,
+    },
 }
 
 pub struct EngineHandle {
@@ -127,6 +142,7 @@ struct PlayerState {
     queue: MusicQueue,
     history: Vec<Track>,
     library: LocalLibrary,
+    auth_session: Option<YouTubeAuthSession>,
     stats_period: StatisticsPeriod,
     cached_home: Vec<Track>,
     volume: f32,
@@ -157,6 +173,7 @@ impl PlayerState {
             queue: MusicQueue::new(),
             history: Vec::new(),
             library: LocalLibrary::load(),
+            auth_session: YouTubeAuthSession::load(),
             stats_period: StatisticsPeriod::Week,
             cached_home: Vec::new(),
             volume: 1.0,
@@ -274,8 +291,29 @@ impl PlayerState {
         ));
     }
 
+    fn emit_auth_state(&self, syncing: bool, status_text: String) {
+        let info = match &self.auth_session {
+            Some(s) => AuthStatusInfo {
+                signed_in: true,
+                syncing,
+                account_name: s.account.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+                account_email: s.account.as_ref().map(|a| a.email.clone()).unwrap_or_default(),
+                account_handle: s.account.as_ref().map(|a| a.handle.clone()).unwrap_or_default(),
+                status_text,
+            },
+            None => AuthStatusInfo {
+                signed_in: false,
+                syncing,
+                status_text,
+                ..Default::default()
+            },
+        };
+        self.emit(Event::AuthStateChanged(info));
+    }
+
     fn emit_snapshot(&self, audio: &AudioOutput) {
         self.emit_library();
+        self.emit_auth_state(false, String::new());
         self.emit(Event::TrackChanged(self.current.clone()));
         self.emit(Event::PlaybackStateChanged(self.status));
         self.emit(Event::VolumeChanged(self.volume));
@@ -837,13 +875,36 @@ async fn engine_loop(
                 match cmd {
                     Command::RequestStatus => state.emit_snapshot(&audio),
                     Command::ToggleLike(t) => {
-                        state.library.toggle_like(&t);
+                        let liked = state.library.toggle_like(&t);
                         state.emit_library();
+                        if let Some(session) = state.auth_session.clone() {
+                            let vid = t.video_id.clone();
+                            tokio::spawn(async move {
+                                let _ = auth_manager::set_like_status(&session, &vid, liked).await;
+                            });
+                        }
                     }
                     Command::ClearHistory => {
                         state.library.clear_history();
                         state.emit_library();
                     }
+                    Command::SignInYouTube(raw) => match YouTubeAuthSession::from_cookie(&raw) {
+                        Ok(session) => {
+                            let _ = session.save();
+                            state.auth_session = Some(session);
+                            state.emit_auth_state(false, "Saved session".into());
+                        }
+                        Err(err) => state.emit_auth_state(false, err),
+                    },
+                    Command::LaunchYouTubeWebLogin => {
+                        state.emit_auth_state(false, "Reconnect internet to sign in".into());
+                    }
+                    Command::SignOutYouTube => {
+                        YouTubeAuthSession::clear();
+                        state.auth_session = None;
+                        state.emit_auth_state(false, "Signed out".into());
+                    }
+                    Command::SyncYouTubeLibrary => {}
                     Command::SetStatsPeriod(period) => {
                         state.stats_period = period;
                         state.emit(Event::StatsUpdated(state.library.compute_stats(period)));
@@ -865,6 +926,14 @@ async fn engine_loop(
 
     let (internal_tx, mut internal_rx) = mpsc::unbounded_channel();
     let mut tick = tokio::time::interval(Duration::from_millis(500));
+
+    // Automatically validate & sync YouTube library on startup if signed in.
+    if let Some(session) = state.auth_session.clone() {
+        state.emit_auth_state(true, "Syncing YouTube Music...".into());
+        spawn_youtube_sync(session, internal_tx.clone());
+    } else {
+        state.emit_auth_state(false, String::new());
+    }
 
     loop {
         tokio::select! {
@@ -1065,6 +1134,64 @@ async fn engine_loop(
                             state.emit(Event::Error(format!("Seek failed: {error}")));
                         }
                     }
+                    InternalEvent::YouTubeWebLoginDone { result } => match result {
+                        Ok(session) => {
+                            let summary = session_cookie_summary(&session.cookie);
+                            shared_playback_event_log().info(
+                                PlaybackEventKind::Sync,
+                                &format!("YouTube web sign-in succeeded ({summary})"),
+                                None,
+                                BTreeMap::new(),
+                            );
+                            if let Err(err) = session.save() {
+                                state.emit_auth_state(false, err);
+                            } else {
+                                state.auth_session = Some(session.clone());
+                                state.emit_auth_state(true, "Signed in — syncing YouTube Music...".into());
+                                spawn_youtube_sync(session, internal_tx.clone());
+                            }
+                        }
+                        Err(err) => {
+                            state.emit_auth_state(false, err);
+                        }
+                    },
+                    InternalEvent::YouTubeSyncDone {
+                        mut session,
+                        profile,
+                        liked,
+                        history,
+                        error,
+                    } => {
+                        let sync_state = shared_youtube_sync_state();
+                        if let Some(p) = profile {
+                            session.account = Some(p);
+                            let _ = session.save();
+                            sync_state.succeeded("account_info");
+                        }
+                        let added_liked = state.library.merge_remote_liked(&liked);
+                        let added_hist = state.library.merge_remote_history(&history);
+                        if !liked.is_empty() {
+                            sync_state.succeeded("liked_songs");
+                        }
+                        if !history.is_empty() {
+                            sync_state.succeeded("history");
+                        }
+                        state.auth_session = Some(session);
+                        if added_liked > 0 || added_hist > 0 {
+                            state.emit_library();
+                        }
+                        let status = if let Some(err) = error {
+                            sync_state.failed("library_sync", &err);
+                            err
+                        } else {
+                            format!(
+                                "Synced {} liked (+{added_liked}), {} history (+{added_hist})",
+                                liked.len(),
+                                history.len()
+                            )
+                        };
+                        state.emit_auth_state(false, status);
+                    }
                     InternalEvent::LoadFailed { load_id, title, error } => {
                         if state.is_current_load(load_id) {
                             let video_id = state.current.as_ref().map(|t| t.video_id.clone());
@@ -1211,13 +1338,78 @@ async fn engine_loop(
                         }
                     }
                     Command::ToggleLike(track) => {
-                        state.library.toggle_like(&track);
+                        let liked = state.library.toggle_like(&track);
                         state.emit_library();
+                        if let Some(session) = state.auth_session.clone() {
+                            let vid = track.video_id.clone();
+                            tokio::spawn(async move {
+                                let _ = auth_manager::set_like_status(&session, &vid, liked).await;
+                            });
+                        }
                     }
                     Command::ToggleLikeCurrent => {
                         if let Some(track) = state.current.clone() {
-                            state.library.toggle_like(&track);
+                            let liked = state.library.toggle_like(&track);
                             state.emit_library();
+                            if let Some(session) = state.auth_session.clone() {
+                                let vid = track.video_id.clone();
+                                tokio::spawn(async move {
+                                    let _ = auth_manager::set_like_status(&session, &vid, liked).await;
+                                });
+                            }
+                        }
+                    }
+                    Command::SignInYouTube(raw) => match YouTubeAuthSession::from_cookie(&raw) {
+                        Ok(session) => {
+                            let summary = session_cookie_summary(&session.cookie);
+                            shared_playback_event_log().info(
+                                PlaybackEventKind::Sync,
+                                &format!("YouTube sign-in saved ({summary})"),
+                                None,
+                                BTreeMap::new(),
+                            );
+                            if let Err(err) = session.save() {
+                                state.emit_auth_state(false, err);
+                            } else {
+                                state.auth_session = Some(session.clone());
+                                state.emit_auth_state(true, "Signing in & syncing...".into());
+                                spawn_youtube_sync(session, internal_tx.clone());
+                            }
+                        }
+                        Err(err) => {
+                            state.emit_auth_state(false, err);
+                        }
+                    },
+                    Command::LaunchYouTubeWebLogin => {
+                        state.emit_auth_state(true, "Opening Google sign-in window...".into());
+                        let tx_bg = internal_tx.clone();
+                        tokio::spawn(async move {
+                            let res = tokio::task::spawn_blocking(youtube_webview_login::launch_webview_login)
+                                .await
+                                .map_err(|e| format!("Sign-in task error: {e}"))
+                                .and_then(|r| r)
+                                .and_then(|payload| {
+                                    YouTubeAuthSession::from_web_login(
+                                        &payload.cookie,
+                                        payload.visitor_data,
+                                        payload.data_sync_id,
+                                        payload.auth_user,
+                                    )
+                                });
+                            let _ = tx_bg.send(InternalEvent::YouTubeWebLoginDone { result: res });
+                        });
+                    }
+                    Command::SignOutYouTube => {
+                        YouTubeAuthSession::clear();
+                        state.auth_session = None;
+                        state.emit_auth_state(false, "Signed out".into());
+                    }
+                    Command::SyncYouTubeLibrary => {
+                        if let Some(session) = state.auth_session.clone() {
+                            state.emit_auth_state(true, "Syncing YouTube Music...".into());
+                            spawn_youtube_sync(session, internal_tx.clone());
+                        } else {
+                            state.emit_auth_state(false, "Sign in first to sync".into());
                         }
                     }
                     Command::ClearHistory => {
@@ -1375,4 +1567,48 @@ async fn engine_loop(
             }
         }
     }
+}
+
+fn spawn_youtube_sync(
+    session: YouTubeAuthSession,
+    internal_tx: mpsc::UnboundedSender<InternalEvent>,
+) {
+    tokio::spawn(async move {
+        let (acc_res, liked_res, hist_res) = tokio::join!(
+            auth_manager::fetch_account_info(&session),
+            auth_manager::fetch_liked_songs(&session, 200),
+            auth_manager::fetch_remote_history(&session, 100),
+        );
+
+        let mut errs = Vec::new();
+        let profile = match acc_res {
+            Ok(p) => Some(p),
+            Err(e) => {
+                errs.push(e);
+                None
+            }
+        };
+        let liked = match liked_res {
+            Ok(list) => list,
+            Err(e) => {
+                errs.push(e);
+                Vec::new()
+            }
+        };
+        let history = match hist_res {
+            Ok(list) => list,
+            Err(e) => {
+                errs.push(e);
+                Vec::new()
+            }
+        };
+        let error = (!errs.is_empty()).then(|| errs.join(" | "));
+        let _ = internal_tx.send(InternalEvent::YouTubeSyncDone {
+            session,
+            profile,
+            liked,
+            history,
+            error,
+        });
+    });
 }

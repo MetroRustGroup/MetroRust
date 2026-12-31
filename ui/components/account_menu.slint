@@ -1,0 +1,298 @@
+import { Theme } from "../theme/theme.slint";
+import { AccountIcon, CloseIcon } from "../icons/metrolist_icons.slint";
+
+export component AccountMenuPopup inherits Rectangle {
+    in property <bool> signed-in: false;
+    in property <bool> syncing: false;
+    in property <string> account-name: "";
+    in property <string> account-email: "";
+    in property <string> account-handle: "";
+    in property <string> sync-status: "";
+
+    callback web-login();
+    callback sign-in(string);
+    callback sign-out();
+    callback sync-now();
+    callback dismiss();
+
+    property <bool> show-manual-cookie: false;
+
+    width: 100%;
+    height: 100%;
+    background: #00000066;
+
+    TouchArea {
+        clicked => { root.dismiss(); }
+    }
+
+    Rectangle {
+        x: max(16px, root.width - self.width - 18px);
+        y: 62px;
+        width: 344px;
+        height: root.signed-in ? 214px : (root.show-manual-cookie ? 302px : 206px);
+        border-radius: 18px;
+        background: #1b1b22fa;
+        border-width: 1px;
+        border-color: #ffffff24;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: #000000aa;
+        clip: true;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            alignment: start;
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: root.signed-in ? Theme.accent : Theme.surface-high;
+
+                        AccountIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            size: 20px;
+                            tint: root.signed-in ? Theme.on-accent : Theme.text-secondary;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+
+                        Text {
+                            text: root.signed-in
+                                ? (root.account-name != "" ? root.account-name : "YouTube Music")
+                                : "YouTube Music Sign-In";
+                            color: #ffffff;
+                            font-size: 14px;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: root.signed-in
+                                ? (root.account-handle != "" ? root.account-handle : root.account-email)
+                                : "Sync liked songs & history";
+                            color: #b8b8c6;
+                            font-size: 11.5px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 14px;
+                    background: cls-ta.has-hover ? #ffffff24 : transparent;
+
+                    cls-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.dismiss(); }
+                    }
+
+                    CloseIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 16px;
+                        tint: #d0d0dc;
+                    }
+                }
+            }
+
+            if !root.signed-in : VerticalLayout {
+                spacing: 8px;
+
+                Rectangle {
+                    height: 38px;
+                    border-radius: 19px;
+                    background: wl-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+
+                    wl-ta := TouchArea {
+                        enabled: !root.syncing;
+                        mouse-cursor: root.syncing ? default : pointer;
+                        clicked => { root.web-login(); }
+                    }
+
+                    Text {
+                        text: root.syncing ? "Waiting for sign-in..." : "Sign in with Google";
+                        color: Theme.on-accent;
+                        font-size: 13px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    height: 26px;
+                    border-radius: 13px;
+                    background: tog-ta.has-hover ? #ffffff12 : transparent;
+
+                    tog-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.show-manual-cookie = !root.show-manual-cookie; }
+                    }
+
+                    Text {
+                        text: root.show-manual-cookie ? "Hide manual cookie input" : "Or paste cookie manually";
+                        color: #9e9eb0;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if root.show-manual-cookie : HorizontalLayout {
+                    spacing: 6px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: Theme.surface-high;
+                        border-width: cookie-in.has-focus ? 1.5px : 1px;
+                        border-color: cookie-in.has-focus ? Theme.accent : Theme.border;
+                        clip: true;
+
+                        if cookie-in.text == "" : Text {
+                            x: 10px;
+                            text: "SAPISID=...;";
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+
+                        cookie-in := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: 100%;
+                            color: #ffffff;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            input-type: password;
+                            accepted => {
+                                if (self.text != "") {
+                                    root.sign-in(self.text);
+                                    self.text = "";
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 36px;
+                        border-radius: 18px;
+                        background: si-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+
+                        si-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (cookie-in.text != "") {
+                                    root.sign-in(cookie-in.text);
+                                    cookie-in.text = "";
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            Text {
+                                text: "Go";
+                                color: #ffffff;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                if root.sync-status != "" : Text {
+                    text: root.sync-status;
+                    color: #f48fb1;
+                    font-size: 11.5px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.signed-in : VerticalLayout {
+                spacing: 10px;
+
+                Rectangle {
+                    height: 1px;
+                    background: #ffffff18;
+                }
+
+                if root.sync-status != "" : Text {
+                    text: root.sync-status;
+                    color: #c8d8cc;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: sync-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+
+                        sync-ta := TouchArea {
+                            enabled: !root.syncing;
+                            mouse-cursor: root.syncing ? default : pointer;
+                            clicked => { root.sync-now(); }
+                        }
+
+                        Text {
+                            text: root.syncing ? "Syncing..." : "Sync now";
+                            color: Theme.on-accent;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 36px;
+                        border-radius: 18px;
+                        background: so-ta.has-hover ? #ffffff2c : #ffffff18;
+
+                        so-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.sign-out(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            Text {
+                                text: "Sign out";
+                                color: #ffffff;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -159,6 +159,10 @@ pub enum Command {
     ToggleLike(Track),
     ToggleLikeCurrent,
     ClearHistory,
+    SignInYouTube(String),
+    LaunchYouTubeWebLogin,
+    SignOutYouTube,
+    SyncYouTubeLibrary,
     SetStatsPeriod(crate::db::history_store::StatisticsPeriod),
     PlayQuery(String),
     EnqueueQuery(String),
@@ -180,6 +184,16 @@ pub enum Command {
     Quit,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct AuthStatusInfo {
+    pub signed_in: bool,
+    pub syncing: bool,
+    pub account_name: String,
+    pub account_email: String,
+    pub account_handle: String,
+    pub status_text: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     HomeLoaded(Vec<Track>),
@@ -189,6 +203,7 @@ pub enum Event {
         speed_dial: Vec<Track>,
     },
     StatsUpdated(crate::db::history_store::LibraryStats),
+    AuthStateChanged(AuthStatusInfo),
     SearchResults {
         query: String,
         tracks: Vec<Track>,
