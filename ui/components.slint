@@ -345,7 +345,6 @@ export component SeekBar inherits Rectangle {
     in property <color> fill-color: Theme.accent;
     in property <color> thumb-color: Theme.accent;
     in property <bool> always-show-thumb: false;
-    in property <bool> wavy: false;
 
     out property <bool> scrubbing: false;
     out property <float> display-progress: root.scrubbing ? root.drag-progress : root.progress;
@@ -355,7 +354,7 @@ export component SeekBar inherits Rectangle {
     property <float> drag-progress: 0.0;
     property <bool> hovered: ta.has-hover || root.scrubbing;
     property <bool> show-thumb: root.always-show-thumb || (root.hovered && root.interactive);
-    property <length> bar-h: root.wavy ? 2.5px : (root.hovered && root.interactive ? 5px : 4px);
+    property <length> bar-h: root.hovered && root.interactive ? 5px : 4px;
     property <length> thumb-size: root.hovered && root.interactive ? 14px : 12px;
 
     height: 18px;
@@ -397,16 +396,7 @@ export component SeekBar inherits Rectangle {
         animate height { duration: 100ms; }
     }
 
-    if root.wavy : Rectangle {
-        x: parent.width - 3px;
-        y: (parent.height - 3px) / 2;
-        width: 3px;
-        height: 3px;
-        border-radius: 1.5px;
-        background: root.fill-color;
-    }
-
-    if !root.wavy : Rectangle {
+    Rectangle {
         x: 0px;
         y: (parent.height - root.bar-h) / 2;
         width: parent.width * root.display-progress;
@@ -415,29 +405,6 @@ export component SeekBar inherits Rectangle {
         background: root.fill-color;
         animate height { duration: 100ms; }
         animate background { duration: 300ms; }
-    }
-
-    if root.wavy : Rectangle {
-        x: 0px;
-        y: (parent.height - 12px) / 2;
-        width: parent.width * root.display-progress;
-        height: 12px;
-        clip: true;
-
-        Path {
-            x: 0px;
-            y: 0px;
-            width: 2048px;
-            height: 12px;
-            viewbox-x: 0;
-            viewbox-y: 0;
-            viewbox-width: 2048;
-            viewbox-height: 12;
-            stroke: root.fill-color;
-            stroke-width: 2.8px;
-            fill: transparent;
-            commands: "M 0 6 Q 8 2 16 6 T 32 6 T 48 6 T 64 6 T 80 6 T 96 6 T 112 6 T 128 6 T 144 6 T 160 6 T 176 6 T 192 6 T 208 6 T 224 6 T 240 6 T 256 6 T 272 6 T 288 6 T 304 6 T 320 6 T 336 6 T 352 6 T 368 6 T 384 6 T 400 6 T 416 6 T 432 6 T 448 6 T 464 6 T 480 6 T 496 6 T 512 6 T 528 6 T 544 6 T 560 6 T 576 6 T 592 6 T 608 6 T 624 6 T 640 6 T 656 6 T 672 6 T 688 6 T 704 6 T 720 6 T 736 6 T 752 6 T 768 6 T 784 6 T 800 6 T 816 6 T 832 6 T 848 6 T 864 6 T 880 6 T 896 6 T 912 6 T 928 6 T 944 6 T 960 6 T 976 6 T 992 6 T 1008 6 T 1024 6 T 1040 6 T 1056 6 T 1072 6 T 1088 6 T 1104 6 T 1120 6 T 1136 6 T 1152 6 T 1168 6 T 1184 6 T 1200 6 T 1216 6 T 1232 6 T 1248 6 T 1264 6 T 1280 6 T 1296 6 T 1312 6 T 1328 6 T 1344 6 T 1360 6 T 1376 6 T 1392 6 T 1408 6 T 1424 6 T 1440 6 T 1456 6 T 1472 6 T 1488 6 T 1504 6 T 1520 6 T 1536 6 T 1552 6 T 1568 6 T 1584 6 T 1600 6 T 1616 6 T 1632 6 T 1648 6 T 1664 6 T 1680 6 T 1696 6 T 1712 6 T 1728 6 T 1744 6 T 1760 6 T 1776 6 T 1792 6 T 1808 6 T 1824 6 T 1840 6 T 1856 6 T 1872 6 T 1888 6 T 1904 6 T 1920 6 T 1936 6 T 1952 6 T 1968 6 T 1984 6 T 2000 6 T 2016 6 T 2032 6 T 2048 6";
-        }
     }
 
     Rectangle {
