@@ -6,8 +6,12 @@ use crate::playback::playback_recovery_policy::{
 };
 use crate::youtube::playback::playback_event::PlaybackEventKind;
 use crate::youtube::playback::playback_event_log::shared_playback_event_log;
+use crate::youtube::strategy::client_health_tracker::ClientHealthTracker;
+use innertube_rs::constants::clients;
 use innertube_rs::models::music::{MusicHomeItem, MusicSearchFilter, MusicTrackItem};
-use innertube_rs::{FormatFilter, FormatType, Innertube, QualityPreference};
+use innertube_rs::{
+    FormatFilter, FormatType, GetVideoInfoOptions, Innertube, QualityPreference,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -234,7 +238,51 @@ pub enum AudioStream {
 struct CachedUrl {
     url: String,
     expires_at_secs: u64,
+    client_name: &'static str,
+    hint: &'static str,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StreamClientProfile {
+    client_name: &'static str,
+    container: Option<&'static str>,
+}
+
+impl StreamClientProfile {
+    fn is_tokenless(self) -> bool {
+        !matches!(self.client_name, "WEB" | "WEB_REMIX" | "YTMUSIC")
+    }
+}
+
+/// Ordered InnerTube player client + container profiles.
+/// Tokenless unblocked clients (`VISIONOS`, `IOS`, `ANDROID_VR`, `ANDROID`) are ordered first;
+/// `ClientHealthTracker` dynamically promotes the fastest working client on subsequent tracks.
+const STREAM_PROFILES: &[StreamClientProfile] = &[
+    StreamClientProfile {
+        client_name: "VISIONOS",
+        container: Some("mp4"),
+    },
+    StreamClientProfile {
+        client_name: "IOS",
+        container: Some("mp4"),
+    },
+    StreamClientProfile {
+        client_name: "ANDROID_VR",
+        container: Some("mp4"),
+    },
+    StreamClientProfile {
+        client_name: "ANDROID",
+        container: Some("mp4"),
+    },
+    StreamClientProfile {
+        client_name: "VISIONOS",
+        container: Some("webm"),
+    },
+    StreamClientProfile {
+        client_name: "WEB",
+        container: None,
+    },
+];
 
 pub struct YouTubeSource {
     yt: Innertube,
@@ -243,6 +291,7 @@ pub struct YouTubeSource {
     suggestions_cache: RwLock<HashMap<String, Vec<String>>>,
     url_cache: RwLock<HashMap<String, CachedUrl>>,
     meta_cache: RwLock<HashMap<String, Track>>,
+    health_tracker: ClientHealthTracker,
 }
 
 impl YouTubeSource {
@@ -262,6 +311,7 @@ impl YouTubeSource {
             suggestions_cache: RwLock::new(HashMap::new()),
             url_cache: RwLock::new(HashMap::new()),
             meta_cache: RwLock::new(HashMap::new()),
+            health_tracker: ClientHealthTracker::new(),
         })
     }
 
@@ -610,83 +660,102 @@ impl YouTubeSource {
             });
         }
 
-        let containers: [Option<&'static str>; 3] = [Some("mp4"), Some("webm"), None];
-        let mut container_idx = 0usize;
+        let ordered_profiles =
+            self.health_tracker
+                .order_candidates(STREAM_PROFILES, now_unix_millis(), |p| p.client_name);
+        let mut profile_idx = 0usize;
         let mut budget = PlaybackRecoveryBudget::starting(now_unix_millis());
         let mut attempt = 0u32;
-        let mut current_url: Option<String> = None;
+        let mut current_stream: Option<(String, &'static str, &'static str)> = None;
 
         loop {
             attempt += 1;
-            let container = containers[container_idx.min(containers.len() - 1)];
-            let hint = match container {
-                Some("webm") => "webm",
-                _ => "mp4",
-            };
+            let profile = ordered_profiles[profile_idx.min(ordered_profiles.len() - 1)];
 
-            let stream_url = match current_url.take() {
-                Some(url) => url,
-                None => match self.resolve_stream_url_with_container(video_id, container).await {
-                    Ok((url, _from_cache)) => url,
+            let (stream_url, client_name, hint) = match current_stream.take() {
+                Some(cached) => cached,
+                None => match self
+                    .resolve_stream_url_for_profile(video_id, profile, profile_idx == 0)
+                    .await
+                {
+                    Ok((resolved, _from_cache)) => resolved,
                     Err(err) => {
+                        let now_ms = now_unix_millis();
                         let failure = PlaybackFailure::from_error(
                             "resolve_stream",
                             &err,
                             Some(video_id.to_string()),
                             0,
                         );
+                        self.health_tracker.record_failure(
+                            profile.client_name,
+                            failure.category,
+                            now_ms,
+                        );
                         let decision = PlaybackRecoveryPolicy::decide(
                             failure.category,
                             budget,
-                            now_unix_millis(),
-                            false,
+                            now_ms,
+                            profile.is_tokenless(),
                         );
                         budget = decision.budget;
                         if decision.action == PlaybackRecoveryAction::None {
                             return Err(err);
                         }
-                        if container_idx + 1 < containers.len() {
-                            container_idx += 1;
+                        let switched_profile = profile_idx + 1 < ordered_profiles.len();
+                        if switched_profile {
+                            profile_idx += 1;
                         }
                         let mut details = BTreeMap::new();
                         details.insert("attempt".to_string(), attempt.to_string());
+                        details.insert("client".to_string(), profile.client_name.to_string());
                         details.insert("category".to_string(), failure.category.as_str().to_string());
                         details.insert("action".to_string(), format!("{:?}", decision.action));
                         shared_playback_event_log().warn(
                             PlaybackEventKind::Recovery,
-                            "Retrying stream resolution with fallback container",
+                            "Retrying stream resolution with fallback client profile",
                             Some(video_id),
                             details,
                             None,
                         );
-                        tokio::time::sleep(Duration::from_millis(
-                            (350u64 * (1u64 << attempt.min(3))).min(2_000),
-                        ))
-                        .await;
+                        if !switched_profile {
+                            tokio::time::sleep(Duration::from_millis(350)).await;
+                        }
                         continue;
                     }
                 },
             };
 
-            match self.connect_stream(video_id, &stream_url, hint).await {
-                Ok(stream) => return Ok(stream),
+            match self
+                .connect_stream(video_id, &stream_url, client_name, hint)
+                .await
+            {
+                Ok(stream) => {
+                    self.health_tracker
+                        .record_success(client_name, now_unix_millis());
+                    return Ok(stream);
+                }
                 Err(err) => {
+                    let now_ms = now_unix_millis();
                     let failure = PlaybackFailure::from_error(
                         "connect_stream",
                         &err,
                         Some(video_id.to_string()),
                         0,
                     );
+                    self.health_tracker
+                        .record_failure(client_name, failure.category, now_ms);
                     let decision = PlaybackRecoveryPolicy::decide(
                         failure.category,
                         budget,
-                        now_unix_millis(),
-                        false,
+                        now_ms,
+                        profile.is_tokenless(),
                     );
                     budget = decision.budget;
 
                     let mut details = BTreeMap::new();
                     details.insert("attempt".to_string(), attempt.to_string());
+                    details.insert("client".to_string(), client_name.to_string());
                     details.insert("category".to_string(), failure.category.as_str().to_string());
                     details.insert("action".to_string(), format!("{:?}", decision.action));
                     if let Some(code) = failure.http_status_code {
@@ -713,8 +782,8 @@ impl YouTubeSource {
 
                     match decision.action {
                         PlaybackRecoveryAction::RetrySameUrl => {
-                            current_url = Some(stream_url);
-                            tokio::time::sleep(Duration::from_millis(400)).await;
+                            current_stream = Some((stream_url, client_name, hint));
+                            tokio::time::sleep(Duration::from_millis(300)).await;
                         }
                         PlaybackRecoveryAction::RefreshUrl
                         | PlaybackRecoveryAction::ReloadPlayerConfig
@@ -723,13 +792,12 @@ impl YouTubeSource {
                         | PlaybackRecoveryAction::RefreshToken
                         | PlaybackRecoveryAction::RebuildRenderer => {
                             self.url_cache.write().await.remove(video_id);
-                            if container_idx + 1 < containers.len() {
-                                container_idx += 1;
+                            let switched_profile = profile_idx + 1 < ordered_profiles.len();
+                            if switched_profile {
+                                profile_idx += 1;
+                            } else {
+                                tokio::time::sleep(Duration::from_millis(350)).await;
                             }
-                            tokio::time::sleep(Duration::from_millis(
-                                (350u64 * (1u64 << attempt.min(3))).min(2_000),
-                            ))
-                            .await;
                         }
                         PlaybackRecoveryAction::None => return Err(err),
                     }
@@ -739,21 +807,34 @@ impl YouTubeSource {
     }
 
     async fn resolve_stream_url(&self, video_id: &str) -> Result<(String, bool), String> {
-        self.resolve_stream_url_with_container(video_id, Some("mp4"))
-            .await
+        let ordered =
+            self.health_tracker
+                .order_candidates(STREAM_PROFILES, now_unix_millis(), |p| p.client_name);
+        let profile = ordered.first().copied().unwrap_or(STREAM_PROFILES[0]);
+        let ((url, _, _), from_cache) = self
+            .resolve_stream_url_for_profile(video_id, profile, true)
+            .await?;
+        Ok((url, from_cache))
     }
 
-    async fn resolve_stream_url_with_container(
+    async fn resolve_stream_url_for_profile(
         &self,
         video_id: &str,
-        container: Option<&str>,
-    ) -> Result<(String, bool), String> {
+        profile: StreamClientProfile,
+        allow_cache: bool,
+    ) -> Result<((String, &'static str, &'static str), bool), String> {
         let now = now_unix_secs();
-        if container == Some("mp4") {
+        let now_ms = now_unix_millis();
+        if allow_cache {
             if let Some(cached) = self.url_cache.read().await.get(video_id) {
-                if now < cached.expires_at_secs {
-                    eprintln!("[perf] resolve [{video_id}]: 0ms (cache hit)");
-                    return Ok((cached.url.clone(), true));
+                if now < cached.expires_at_secs
+                    && !self.health_tracker.is_cooled_down(cached.client_name, now_ms)
+                {
+                    eprintln!(
+                        "[perf] resolve [{video_id}] ({}): 0ms (cache hit)",
+                        cached.client_name
+                    );
+                    return Ok(((cached.url.clone(), cached.client_name, cached.hint), true));
                 }
             }
         }
@@ -762,18 +843,34 @@ impl YouTubeSource {
         let filter = FormatFilter {
             format_type: FormatType::AudioOnly,
             quality: QualityPreference::Highest,
-            container: container.map(str::to_string),
+            container: profile.container.map(str::to_string),
         };
 
-        let stream_url = self
-            .yt
-            .get_stream_url(video_id, &filter)
-            .await
-            .map_err(|e| format!("Stream URL error: {e}"))?;
+        let stream_url = if profile.client_name == "WEB" {
+            self.yt
+                .get_stream_url(video_id, &filter)
+                .await
+                .map_err(|e| format!("Stream URL error: {e}"))?
+        } else {
+            let options = GetVideoInfoOptions {
+                client: Some(profile.client_name.to_string()),
+                ..Default::default()
+            };
+            let info = self
+                .yt
+                .get_basic_info(video_id, Some(&options))
+                .await
+                .map_err(|e| format!("Player info ({}) error: {e}", profile.client_name))?;
+            info.get_stream_url(&filter, &self.yt.player.decipherer)
+                .map_err(|e| format!("Stream URL ({}) error: {e}", profile.client_name))?
+        };
+
+        let hint = infer_container_hint(&stream_url, profile.container);
 
         eprintln!(
-            "[perf] resolve [{video_id}] ({}): {}ms",
-            container.unwrap_or("any"),
+            "[perf] resolve [{video_id}] ({}/{}): {}ms",
+            profile.client_name,
+            profile.container.unwrap_or("any"),
             t.elapsed().as_millis()
         );
 
@@ -781,7 +878,7 @@ impl YouTubeSource {
             .map(|exp| exp.saturating_sub(URL_EXPIRY_MARGIN_SECS))
             .unwrap_or_else(|| now + FALLBACK_URL_TTL_SECS);
 
-        if container == Some("mp4") {
+        if allow_cache {
             let mut cache = self.url_cache.write().await;
             if cache.len() >= MAX_CACHE_ENTRIES {
                 cache.clear();
@@ -791,23 +888,35 @@ impl YouTubeSource {
                 CachedUrl {
                     url: stream_url.clone(),
                     expires_at_secs,
+                    client_name: profile.client_name,
+                    hint,
                 },
             );
         }
 
-        Ok((stream_url, false))
+        Ok(((stream_url, profile.client_name, hint), false))
     }
 
     async fn connect_stream(
         &self,
         video_id: &str,
         stream_url: &str,
+        client_name: &str,
         hint: &'static str,
     ) -> Result<AudioStream, String> {
         let t = Instant::now();
-        let mut resp = shared_http()
+        let headers = stream_request_headers(client_name);
+        let mut req = shared_http()
             .get(stream_url)
             .header("range", "bytes=0-")
+            .header("user-agent", headers.user_agent);
+        if let Some(origin) = headers.origin {
+            req = req.header("origin", origin);
+        }
+        if let Some(referer) = headers.referer {
+            req = req.header("referer", referer);
+        }
+        let mut resp = req
             .send()
             .await
             .map_err(|e| format!("HTTP stream error: {e}"))?;
@@ -1046,4 +1155,92 @@ fn parse_query_u64(url: &str, prefix: &str) -> Option<u64> {
     url.split(['?', '&'])
         .find_map(|param| param.strip_prefix(prefix))
         .and_then(|val| val.parse().ok())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StreamRequestHeaders {
+    user_agent: &'static str,
+    origin: Option<&'static str>,
+    referer: Option<&'static str>,
+}
+
+fn stream_request_headers(client_name: &str) -> StreamRequestHeaders {
+    match client_name {
+        "ANDROID_VR" => StreamRequestHeaders {
+            user_agent: clients::ANDROID_VR_USER_AGENT,
+            origin: None,
+            referer: None,
+        },
+        "IOS" => StreamRequestHeaders {
+            user_agent: clients::IOS_USER_AGENT,
+            origin: None,
+            referer: None,
+        },
+        "ANDROID" => StreamRequestHeaders {
+            user_agent: clients::ANDROID_USER_AGENT,
+            origin: None,
+            referer: None,
+        },
+        "VISIONOS" => StreamRequestHeaders {
+            user_agent: clients::VISIONOS_USER_AGENT,
+            origin: None,
+            referer: None,
+        },
+        _ => StreamRequestHeaders {
+            user_agent: clients::WEB_USER_AGENT,
+            origin: Some("https://www.youtube.com"),
+            referer: Some("https://www.youtube.com/"),
+        },
+    }
+}
+
+fn infer_container_hint(stream_url: &str, requested: Option<&str>) -> &'static str {
+    if stream_url.contains("mime=audio%2Fwebm") || stream_url.contains("mime=audio/webm") {
+        "webm"
+    } else if requested == Some("webm")
+        && !(stream_url.contains("mime=audio%2Fmp4") || stream_url.contains("mime=audio/mp4"))
+    {
+        "webm"
+    } else {
+        "mp4"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_request_headers_match_client_profile() {
+        let vr = stream_request_headers("ANDROID_VR");
+        assert_eq!(vr.user_agent, clients::ANDROID_VR_USER_AGENT);
+        assert_eq!(vr.origin, None);
+
+        let ios = stream_request_headers("IOS");
+        assert_eq!(ios.user_agent, clients::IOS_USER_AGENT);
+        assert_eq!(ios.referer, None);
+
+        let android = stream_request_headers("ANDROID");
+        assert_eq!(android.user_agent, clients::ANDROID_USER_AGENT);
+
+        let vision = stream_request_headers("VISIONOS");
+        assert_eq!(vision.user_agent, clients::VISIONOS_USER_AGENT);
+
+        let web = stream_request_headers("WEB");
+        assert_eq!(web.user_agent, clients::WEB_USER_AGENT);
+        assert_eq!(web.origin, Some("https://www.youtube.com"));
+        assert_eq!(web.referer, Some("https://www.youtube.com/"));
+    }
+
+    #[test]
+    fn infer_container_hint_prefers_stream_mime() {
+        assert_eq!(
+            infer_container_hint("https://rr1---sn.googlevideo.com/videoplayback?mime=audio%2Fwebm", Some("mp4")),
+            "webm"
+        );
+        assert_eq!(
+            infer_container_hint("https://rr1---sn.googlevideo.com/videoplayback?mime=audio%2Fmp4", None),
+            "mp4"
+        );
+    }
 }
