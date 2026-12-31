@@ -98,6 +98,17 @@ pub async fn fetch_remote_history(
     Ok(tracks)
 }
 
+/// Fetches personalized YouTube Music Home suggestions (`FEmusic_home`) for the signed-in account.
+pub async fn fetch_home_feed(
+    session: &YouTubeAuthSession,
+    limit: usize,
+) -> Result<Vec<Track>, String> {
+    let root = post_authenticated(session, "browse", json!({ "browseId": "FEmusic_home" })).await?;
+    let mut tracks = Vec::new();
+    collect_music_list_items(&root, &mut tracks, limit);
+    Ok(tracks)
+}
+
 pub async fn set_like_status(
     session: &YouTubeAuthSession,
     video_id: &str,
@@ -177,6 +188,14 @@ fn collect_music_list_items(v: &Value, out: &mut Vec<Track>, limit: usize) {
                 }
                 return;
             }
+            if let Some(renderer) = map.get("musicTwoRowItemRenderer") {
+                if let Some(track) = parse_two_row_item_track(renderer)
+                    && !out.iter().any(|t| t.video_id == track.video_id)
+                {
+                    out.push(track);
+                }
+                return;
+            }
             for child in map.values() {
                 collect_music_list_items(child, out, limit);
                 if out.len() >= limit {
@@ -239,13 +258,7 @@ fn parse_list_item_track(renderer: &Value) -> Option<Track> {
         .and_then(|arr| arr.last())
         .and_then(|t| t.get("url"))
         .and_then(Value::as_str)
-        .map(|u| {
-            if let Some((base, _)) = u.split_once("=w") {
-                format!("{base}=w544-h544-l90-rj")
-            } else {
-                u.to_string()
-            }
-        });
+        .map(upscale_yt_thumbnail);
 
     Some(Track {
         video_id: video_id.to_string(),
@@ -254,6 +267,47 @@ fn parse_list_item_track(renderer: &Value) -> Option<Track> {
         duration,
         thumbnail_url,
     })
+}
+
+fn parse_two_row_item_track(renderer: &Value) -> Option<Track> {
+    let video_id = renderer
+        .pointer("/navigationEndpoint/watchEndpoint/videoId")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            renderer
+                .pointer("/thumbnailOverlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId")
+                .and_then(Value::as_str)
+        })?;
+    if video_id.is_empty() {
+        return None;
+    }
+
+    let title = first_run_text(renderer.get("title"))?;
+    let sub = first_run_text(renderer.get("subtitle")).unwrap_or_default();
+    let artist = sub.split('•').next().unwrap_or("").trim().to_string();
+    let thumbnail_url = renderer
+        .pointer("/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .map(upscale_yt_thumbnail);
+
+    Some(Track {
+        video_id: video_id.to_string(),
+        title,
+        artist,
+        duration: None,
+        thumbnail_url,
+    })
+}
+
+fn upscale_yt_thumbnail(u: &str) -> String {
+    if let Some((base, _)) = u.split_once("=w") {
+        format!("{base}=w544-h544-l90-rj")
+    } else {
+        u.to_string()
+    }
 }
 
 fn parse_duration_str(s: &str) -> Option<Duration> {
@@ -310,13 +364,22 @@ mod tests {
                         { "musicResponsiveListItemFixedColumnRenderer": { "text": { "runs": [{ "text": "2:55" }] } } }
                     ]
                 }
+            },
+            {
+                "musicTwoRowItemRenderer": {
+                    "navigationEndpoint": { "watchEndpoint": { "videoId": "xyz789" } },
+                    "title": { "runs": [{ "text": "Levitating" }] },
+                    "subtitle": { "runs": [{ "text": "Dua Lipa • 2020" }] }
+                }
             }]
         });
         let mut tracks = Vec::new();
         collect_music_list_items(&browse_json, &mut tracks, 10);
-        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks.len(), 2);
         assert_eq!(tracks[0].title, "Espresso");
         assert_eq!(tracks[0].artist, "Sabrina Carpenter");
         assert_eq!(tracks[0].duration, Some(Duration::from_secs(175)));
+        assert_eq!(tracks[1].title, "Levitating");
+        assert_eq!(tracks[1].artist, "Dua Lipa");
     }
 }

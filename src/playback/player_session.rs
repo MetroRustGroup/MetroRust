@@ -771,15 +771,41 @@ impl PlayerState {
     }
 }
 
+fn home_seed_ids(library: &LocalLibrary) -> Vec<String> {
+    let mut seeds = Vec::new();
+    for t in library
+        .speed_dial_tracks(4)
+        .into_iter()
+        .chain(library.liked_tracks().into_iter().take(4))
+        .chain(library.history_tracks(4))
+    {
+        if !t.video_id.is_empty() && !seeds.contains(&t.video_id) {
+            seeds.push(t.video_id);
+            if seeds.len() >= 2 {
+                break;
+            }
+        }
+    }
+    seeds
+}
+
 fn spawn_home_load(
     source: &Arc<YouTubeSource>,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
     force_refresh: bool,
     seed_ids: Vec<String>,
+    auth_session: Option<YouTubeAuthSession>,
 ) {
     let source = Arc::clone(source);
     let internal_tx = internal_tx.clone();
     tokio::spawn(async move {
+        if let Some(session) = auth_session
+            && let Ok(tracks) = auth_manager::fetch_home_feed(&session, 60).await
+            && !tracks.is_empty()
+        {
+            let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+            return;
+        }
         match source.get_home_suggestions(force_refresh, seed_ids).await {
             Ok(tracks) => {
                 let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
@@ -1148,7 +1174,14 @@ async fn engine_loop(
                             } else {
                                 state.auth_session = Some(session.clone());
                                 state.emit_auth_state(true, "Signed in — syncing YouTube Music...".into());
-                                spawn_youtube_sync(session, internal_tx.clone());
+                                spawn_youtube_sync(session.clone(), internal_tx.clone());
+                                spawn_home_load(
+                                    &source,
+                                    &internal_tx,
+                                    true,
+                                    home_seed_ids(&state.library),
+                                    Some(session),
+                                );
                             }
                         }
                         Err(err) => {
@@ -1263,22 +1296,13 @@ async fn engine_loop(
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
                     Command::LoadHome { force_refresh } => {
-                        let mut seeds = Vec::new();
-                        for t in state
-                            .library
-                            .speed_dial_tracks(4)
-                            .into_iter()
-                            .chain(state.library.liked_tracks().into_iter().take(4))
-                            .chain(state.library.history_tracks(4))
-                        {
-                            if !t.video_id.is_empty() && !seeds.contains(&t.video_id) {
-                                seeds.push(t.video_id);
-                                if seeds.len() >= 2 {
-                                    break;
-                                }
-                            }
-                        }
-                        spawn_home_load(&source, &internal_tx, force_refresh, seeds);
+                        spawn_home_load(
+                            &source,
+                            &internal_tx,
+                            force_refresh,
+                            home_seed_ids(&state.library),
+                            state.auth_session.clone(),
+                        );
                     }
                     Command::Search(query) => {
                         state.suggest_counter.fetch_add(1, Ordering::AcqRel);
@@ -1373,7 +1397,14 @@ async fn engine_loop(
                             } else {
                                 state.auth_session = Some(session.clone());
                                 state.emit_auth_state(true, "Signing in & syncing...".into());
-                                spawn_youtube_sync(session, internal_tx.clone());
+                                spawn_youtube_sync(session.clone(), internal_tx.clone());
+                                spawn_home_load(
+                                    &source,
+                                    &internal_tx,
+                                    true,
+                                    home_seed_ids(&state.library),
+                                    Some(session),
+                                );
                             }
                         }
                         Err(err) => {
@@ -1403,6 +1434,13 @@ async fn engine_loop(
                         YouTubeAuthSession::clear();
                         state.auth_session = None;
                         state.emit_auth_state(false, "Signed out".into());
+                        spawn_home_load(
+                            &source,
+                            &internal_tx,
+                            true,
+                            home_seed_ids(&state.library),
+                            None,
+                        );
                     }
                     Command::SyncYouTubeLibrary => {
                         if let Some(session) = state.auth_session.clone() {
