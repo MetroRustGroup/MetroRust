@@ -2,6 +2,7 @@ use crate::api::youtube_repository::{ActiveDownload, AudioStream, YouTubeSource}
 use crate::db::history_store::LocalLibrary;
 use crate::model::models::{Command, Event, LyricsData, PlaybackStatus, Track};
 use crate::playback::audio_output_device::{self as audio, AudioOutput};
+use crate::repository::lyrics_repository::{LyricsRepository, RepositoryConfig, to_ui_lyrics_data};
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -124,6 +125,7 @@ struct PlayerState {
     load_counter: Arc<AtomicU64>,
     active_download: Option<ActiveDownload>,
     is_seeking: bool,
+    lyrics_repo: Arc<LyricsRepository>,
     evt_tx: broadcast::Sender<Event>,
 }
 
@@ -146,6 +148,7 @@ impl PlayerState {
             load_counter: Arc::new(AtomicU64::new(0)),
             active_download: None,
             is_seeking: false,
+            lyrics_repo: Arc::new(LyricsRepository::new()),
             evt_tx,
         }
     }
@@ -304,12 +307,20 @@ impl PlayerState {
             video_id: track.video_id.clone(),
         });
         let lyrics_source = Arc::clone(source);
+        let lyrics_repo = Arc::clone(&self.lyrics_repo);
         let load_counter = Arc::clone(&self.load_counter);
         let tx = internal_tx.clone();
         let allow_lrclib = self.lrclib_fallback;
         let video_id = track.video_id.clone();
         tokio::spawn(async move {
-            let result = lyrics_source.get_lyrics(&track, allow_lrclib).await;
+            let cfg = RepositoryConfig {
+                enable_lrclib: allow_lrclib,
+                ..Default::default()
+            };
+            let result = lyrics_repo
+                .get_lyrics(Some(lyrics_source.innertube()), &track, &cfg, false)
+                .await
+                .map(|opt| opt.map(|res| to_ui_lyrics_data(&res)));
             if load_counter.load(Ordering::Acquire) == load_id {
                 let _ = tx.send(InternalEvent::LyricsDone {
                     load_id,
