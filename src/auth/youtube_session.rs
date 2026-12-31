@@ -176,13 +176,7 @@ impl YouTubeAuthSession {
 }
 
 fn auth_file_path() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
-        })
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("metrorust").join("youtube_auth.json")
+    crate::storage::app_data_dir().join("youtube_auth.json")
 }
 
 /// Minimal FIPS 180-4 SHA-1 implementation so SAPISIDHASH needs zero extra crates.

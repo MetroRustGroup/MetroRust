@@ -1,7 +1,11 @@
-use crate::model::models::{Command, Event, PlaybackStatus};
+use crate::model::models::{Command, Event};
+#[cfg(target_os = "linux")]
+use crate::model::models::PlaybackStatus;
+#[cfg(target_os = "linux")]
 use mpris_server::{Metadata, PlaybackStatus as MprisStatus, Player};
 use tokio::sync::{broadcast, mpsc};
 
+#[cfg(target_os = "linux")]
 pub fn start(cmd_tx: mpsc::UnboundedSender<Command>, mut evt_rx: broadcast::Receiver<Event>) {
     std::thread::Builder::new()
         .name("metro-mpris".into())
@@ -97,3 +101,6 @@ pub fn start(cmd_tx: mpsc::UnboundedSender<Command>, mut evt_rx: broadcast::Rece
         })
         .ok();
 }
+
+#[cfg(not(target_os = "linux"))]
+pub fn start(_cmd_tx: mpsc::UnboundedSender<Command>, _evt_rx: broadcast::Receiver<Event>) {}

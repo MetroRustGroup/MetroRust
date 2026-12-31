@@ -48,11 +48,7 @@ const MAX_COVER_CACHE_ENTRIES: usize = 512;
 const COVER_FETCH_CONCURRENCY: usize = 12;
 
 fn cover_cache_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("metrorust").join("covers")
+    metro_cli::storage::app_cache_dir().join("covers")
 }
 
 fn cover_disk_path(url: &str) -> PathBuf {
@@ -830,14 +826,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 u.set_update_status("Up to date".into());
                                 return;
                             }
-                            let can_self = info.is_appimage_runtime && info.appimage_url.is_some();
+                            let can_self = info.can_self_install;
                             u.set_update_version(info.version.clone().into());
                             u.set_update_notes(info.notes.clone().into());
                             u.set_update_url(info.html_url.clone().into());
                             u.set_update_can_self_install(can_self);
                             u.set_update_available(true);
                             u.set_update_status(if can_self {
-                                "Ready to download AppImage update".into()
+                                "Ready to download update".into()
                             } else {
                                 format!("Download available at {}", info.html_url).into()
                             });
@@ -874,18 +870,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             let url = rel_store
                 .lock()
                 .ok()
-                .and_then(|g| g.as_ref().and_then(|r| r.appimage_url.clone()));
+                .and_then(|g| g.as_ref().and_then(|r| r.installer_url.clone()));
             let Some(url) = url else {
                 return;
             };
             if let Some(u) = ui_w.upgrade() {
                 u.set_update_downloading(true);
-                u.set_update_status("Downloading AppImage update...".into());
+                u.set_update_status("Downloading update...".into());
             }
             let ui_w = ui_w.clone();
             let applied_store = Arc::clone(&applied_store);
             rt_h.spawn(async move {
-                let res = updater::download_and_apply_appimage(&url).await;
+                let res = updater::download_and_apply_update(&url).await;
                 let _ = ui_w.upgrade_in_event_loop(move |u| {
                     u.set_update_downloading(false);
                     match res {

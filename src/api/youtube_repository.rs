@@ -26,11 +26,7 @@ const MAX_CACHED_AUDIO_FILES: usize = 50;
 static PART_NONCE: AtomicU64 = AtomicU64::new(1);
 
 fn audio_cache_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("metrorust").join("audio")
+    crate::storage::app_cache_dir().join("audio")
 }
 
 fn audio_cache_path_with_ext(video_id: &str, ext: &str) -> Option<PathBuf> {

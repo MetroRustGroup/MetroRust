@@ -1,4 +1,5 @@
 use crate::network::http_client_provider::shared_http;
+use crate::storage::app_data_dir;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,8 @@ pub struct ReleaseInfo {
     pub html_url: String,
     pub appimage_url: Option<String>,
     pub is_appimage_runtime: bool,
+    pub installer_url: Option<String>,
+    pub can_self_install: bool,
 }
 
 #[derive(Deserialize)]
@@ -43,11 +46,7 @@ struct UpdatePrefs {
 }
 
 fn prefs_path() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("metrorust").join("update_prefs.json")
+    app_data_dir().join("update_prefs.json")
 }
 
 pub fn load_skipped_version() -> Option<String> {
@@ -137,14 +136,48 @@ pub async fn check_for_update(current_version: &str) -> Result<Option<ReleaseInf
         .or_else(|| release.assets.iter().find(|a| a.name.ends_with(".AppImage")))
         .map(|a| a.browser_download_url.clone());
 
+    let windows_exe_url = release
+        .assets
+        .iter()
+        .find(|a| a.name.ends_with("Installer-windows-x64.exe"))
+        .or_else(|| release.assets.iter().find(|a| a.name.ends_with(".exe")))
+        .map(|a| a.browser_download_url.clone());
+
+    let is_appimage_runtime = std::env::var_os("APPIMAGE").is_some();
+    let (installer_url, can_self_install) = if cfg!(target_os = "windows") {
+        let can = windows_exe_url.is_some();
+        (windows_exe_url, can)
+    } else {
+        let can = is_appimage_runtime && appimage_url.is_some();
+        (appimage_url.clone(), can)
+    };
+
     Ok(Some(ReleaseInfo {
         version,
         tag_name: release.tag_name,
         notes: release.body.unwrap_or_default(),
         html_url: release.html_url,
         appimage_url,
-        is_appimage_runtime: std::env::var_os("APPIMAGE").is_some(),
+        is_appimage_runtime,
+        installer_url,
+        can_self_install,
     }))
+}
+
+pub async fn download_and_apply_update(url: &str) -> Result<PathBuf, String> {
+    if cfg!(target_os = "windows") {
+        download_windows_installer(url).await
+    } else {
+        download_and_apply_appimage(url).await
+    }
+}
+
+async fn download_windows_installer(url: &str) -> Result<PathBuf, String> {
+    let bytes = download_binary_asset(url).await?;
+    let exe_path = std::env::temp_dir().join("MetroRust-Installer-windows-x64.exe");
+    fs::write(&exe_path, &bytes)
+        .map_err(|e| format!("Failed to write Windows installer: {e}"))?;
+    Ok(exe_path)
 }
 
 pub async fn download_and_apply_appimage(url: &str) -> Result<PathBuf, String> {
@@ -152,26 +185,7 @@ pub async fn download_and_apply_appimage(url: &str) -> Result<PathBuf, String> {
         .map(PathBuf::from)
         .ok_or_else(|| "Not running inside an AppImage".to_string())?;
 
-    let resp = shared_http()
-        .get(url)
-        .header("User-Agent", format!("MetroRust/{}", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(180))
-        .send()
-        .await
-        .map_err(|e| format!("Download failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Download returned HTTP {}", resp.status()));
-    }
-
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Download interrupted: {e}"))?;
-
-    if bytes.len() < 1_000_000 {
-        return Err("Downloaded AppImage is unexpectedly small".to_string());
-    }
+    let bytes = download_binary_asset(url).await?;
 
     let tmp_path = appimage_path.with_extension("AppImage.part");
     fs::write(&tmp_path, &bytes)
@@ -190,10 +204,35 @@ pub async fn download_and_apply_appimage(url: &str) -> Result<PathBuf, String> {
     Ok(appimage_path)
 }
 
+async fn download_binary_asset(url: &str) -> Result<Vec<u8>, String> {
+    let resp = shared_http()
+        .get(url)
+        .header("User-Agent", format!("MetroRust/{}", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(180))
+        .send()
+        .await
+        .map_err(|e| format!("Download failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Download returned HTTP {}", resp.status()));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Download interrupted: {e}"))?;
+
+    if bytes.len() < 1_000_000 {
+        return Err("Downloaded update package is unexpectedly small".to_string());
+    }
+
+    Ok(bytes.to_vec())
+}
+
 pub fn restart_appimage(path: &Path) -> Result<(), String> {
     std::process::Command::new(path)
         .spawn()
-        .map_err(|e| format!("Failed to launch updated AppImage: {e}"))?;
+        .map_err(|e| format!("Failed to launch updated binary: {e}"))?;
     std::process::exit(0);
 }
 

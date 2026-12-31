@@ -1,8 +1,10 @@
 use crate::auth::account_selection::{sanitize_auth_user, sanitize_data_sync_id};
 use crate::auth::youtube_session::{has_supported_youtube_auth_cookie, sanitize_cookie_string};
+use crate::storage::app_cache_dir;
 use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -17,17 +19,14 @@ pub struct WebLoginPayload {
 }
 
 pub fn webview_data_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("metrorust").join("webview")
+    app_cache_dir().join("webview")
 }
 
 pub fn clear_webview_data() {
     let _ = fs::remove_dir_all(webview_data_dir());
 }
 
+#[cfg(target_os = "linux")]
 const LOGIN_SCRIPT: &str = r#"
 import json, os, sys
 os.environ.setdefault("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1")
@@ -171,6 +170,7 @@ Gtk.main()
 "#;
 
 /// Launches an isolated GTK/WebKit2 sign-in window matching Metrolist's `LoginDialog.kt`.
+#[cfg(target_os = "linux")]
 pub fn launch_webview_login() -> Result<WebLoginPayload, String> {
     let dir = webview_data_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to prepare WebView storage: {e}"))?;
@@ -211,4 +211,10 @@ pub fn launch_webview_login() -> Result<WebLoginPayload, String> {
     } else {
         Err("Sign-in window closed before completion".to_string())
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn launch_webview_login() -> Result<WebLoginPayload, String> {
+    let _ = (sanitize_auth_user, sanitize_data_sync_id, has_supported_youtube_auth_cookie, sanitize_cookie_string);
+    Err("In-app Google WebView sign-in is only supported on Linux; paste your cookie manually".to_string())
 }
