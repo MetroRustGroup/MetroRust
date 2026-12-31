@@ -1,4 +1,4 @@
-use crate::api::youtube_repository::shared_http;
+use crate::network::http_client_provider::shared_http;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -1,5 +1,5 @@
-use metro_cli::api::youtube_repository as source;
 use metro_cli::model::models::{Command, Event, PlaybackStatus, Track};
+use metro_cli::network::http_client_provider;
 use metro_cli::playback::{mpris, player_session as engine};
 use metro_cli::update::latest_release as updater;
 use slint::{
@@ -226,7 +226,7 @@ fn spawn_cover_fetch(
     }
 
     rt.spawn(async move {
-        let Some(bytes) = source::fetch_bytes(&url).await else {
+        let Some(bytes) = http_client_provider::fetch_bytes(&url).await else {
             return;
         };
 

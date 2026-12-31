@@ -1,4 +1,8 @@
 use crate::model::models::{LyricLine, LyricsData, Track};
+use crate::network::bounded_response::{DEFAULT_MAX_RESPONSE_BYTES, body_as_bytes_limited};
+use crate::network::http_client_provider::shared_http;
+use crate::network::http_failure_log::with_quiet_http_failures;
+use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
 use innertube_rs::models::music::{MusicHomeItem, MusicSearchFilter, MusicTrackItem};
 use innertube_rs::{FormatFilter, FormatType, Innertube, QualityPreference};
 use std::collections::{HashMap, HashSet};
@@ -6,9 +10,8 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use stream_download::http::reqwest::Client as ReqwestClient;
 use tokio::sync::{Notify, RwLock, oneshot};
 
 const PREFETCH_BYTES: u64 = 32 * 1024;
@@ -17,29 +20,7 @@ const FALLBACK_URL_TTL_SECS: u64 = 1800;
 const MAX_CACHE_ENTRIES: usize = 128;
 const MAX_CACHED_AUDIO_FILES: usize = 50;
 
-static SHARED_HTTP: OnceLock<ReqwestClient> = OnceLock::new();
 static PART_NONCE: AtomicU64 = AtomicU64::new(1);
-
-pub(crate) fn shared_http() -> ReqwestClient {
-    SHARED_HTTP
-        .get_or_init(|| {
-            ReqwestClient::builder()
-                .pool_max_idle_per_host(6)
-                .tcp_nodelay(true)
-                .build()
-                .unwrap_or_else(|_| ReqwestClient::new())
-        })
-        .clone()
-}
-
-/// Fetches raw bytes (used by the GUI to download album art over the shared HTTP pool).
-pub async fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
-    let resp = shared_http().get(url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    resp.bytes().await.ok().map(|b| b.to_vec())
-}
 
 fn audio_cache_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME")
@@ -1092,73 +1073,83 @@ fn lrclib_to_lyrics_data(item: LrclibResponse) -> Option<LyricsData> {
 }
 
 async fn fetch_lrclib_lyrics(track: &Track) -> Option<LyricsData> {
-    let title = track.title.trim();
-    if title.is_empty() {
+    if ensure_allowed_by_offline_mode("lrclib.net").is_err() {
         return None;
     }
-    let artist = track.artist.trim();
-    let client = shared_http();
-
-    // 1. Exact /api/get when artist is known
-    if !artist.is_empty() {
-        let mut get_url = format!(
-            "https://lrclib.net/api/get?track_name={}&artist_name={}",
-            encode_uri_component(title),
-            encode_uri_component(artist),
-        );
-        if let Some(dur) = track.duration {
-            get_url.push_str(&format!("&duration={}", dur.as_secs()));
+    with_quiet_http_failures(async move {
+        let title = track.title.trim();
+        if title.is_empty() {
+            return None;
         }
-        if let Ok(resp) = client
-            .get(&get_url)
-            .header("User-Agent", "MetroRust/0.1.0")
-            .timeout(Duration::from_secs(6))
-            .send()
-            .await
-        {
-            if resp.status().is_success() {
-                if let Ok(bytes) = resp.bytes().await {
-                    if let Ok(parsed) = serde_json::from_slice::<LrclibResponse>(&bytes) {
-                        if let Some(data) = lrclib_to_lyrics_data(parsed) {
-                            return Some(data);
+        let artist = track.artist.trim();
+        let client = shared_http();
+
+        // 1. Exact /api/get when artist is known
+        if !artist.is_empty() {
+            let mut get_url = format!(
+                "https://lrclib.net/api/get?track_name={}&artist_name={}",
+                encode_uri_component(title),
+                encode_uri_component(artist),
+            );
+            if let Some(dur) = track.duration {
+                get_url.push_str(&format!("&duration={}", dur.as_secs()));
+            }
+            if let Ok(resp) = client
+                .get(&get_url)
+                .header("User-Agent", "MetroRust/0.1.0")
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(Some(bytes)) =
+                        body_as_bytes_limited(resp, DEFAULT_MAX_RESPONSE_BYTES).await
+                    {
+                        if let Ok(parsed) = serde_json::from_slice::<LrclibResponse>(&bytes) {
+                            if let Some(data) = lrclib_to_lyrics_data(parsed) {
+                                return Some(data);
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    // 2. Fallback /api/search
-    let mut search_url = format!(
-        "https://lrclib.net/api/search?track_name={}",
-        encode_uri_component(title),
-    );
-    if !artist.is_empty() {
-        search_url.push_str(&format!("&artist_name={}", encode_uri_component(artist)));
-    }
-    let resp = client
-        .get(&search_url)
-        .header("User-Agent", "MetroRust/0.1.0")
-        .timeout(Duration::from_secs(6))
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let bytes = resp.bytes().await.ok()?;
-    let items: Vec<LrclibResponse> = serde_json::from_slice(&bytes).ok()?;
-    // Prefer synced result first, then plain
-    let mut plain_candidate = None;
-    for item in items {
-        if let Some(data) = lrclib_to_lyrics_data(item) {
-            if data.is_synced {
-                return Some(data);
-            }
-            if plain_candidate.is_none() {
-                plain_candidate = Some(data);
+        // 2. Fallback /api/search
+        let mut search_url = format!(
+            "https://lrclib.net/api/search?track_name={}",
+            encode_uri_component(title),
+        );
+        if !artist.is_empty() {
+            search_url.push_str(&format!("&artist_name={}", encode_uri_component(artist)));
+        }
+        let resp = client
+            .get(&search_url)
+            .header("User-Agent", "MetroRust/0.1.0")
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let bytes = body_as_bytes_limited(resp, DEFAULT_MAX_RESPONSE_BYTES)
+            .await
+            .ok()??;
+        let items: Vec<LrclibResponse> = serde_json::from_slice(&bytes).ok()?;
+        // Prefer synced result first, then plain
+        let mut plain_candidate = None;
+        for item in items {
+            if let Some(data) = lrclib_to_lyrics_data(item) {
+                if data.is_synced {
+                    return Some(data);
+                }
+                if plain_candidate.is_none() {
+                    plain_candidate = Some(data);
+                }
             }
         }
-    }
-    plain_candidate
+        plain_candidate
+    })
+    .await
 }
