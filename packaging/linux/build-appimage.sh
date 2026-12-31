@@ -47,6 +47,7 @@ echo "==> Packaging ${OUT_NAME}..."
 export ARCH=x86_64
 export LDAI_OUTPUT="$OUT_PATH"
 export NO_STRIP=1
+export APPIMAGE_EXTRACT_AND_RUN=1
 
 pushd "$WORK_DIR" >/dev/null
 if [[ "$LINUXDEPLOY" == *.AppImage ]]; then
