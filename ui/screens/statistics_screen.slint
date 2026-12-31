@@ -1,0 +1,261 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { TrackItem, StatArtistItem } from "../types.slint";
+import { TrackRow } from "../components/home_components.slint";
+import { StatisticsIcon } from "../icons/metrolist_icons.slint";
+
+export component StatisticsScreen inherits Rectangle {
+    in-out property <int> selected-period: 0; // 0=Week, 1=Month, 2=3M, 3=6M, 4=Year, 5=All
+    in property <int> total-plays: 0;
+    in property <string> total-time-text: "0m";
+    in property <int> artist-count: 0;
+    in property <int> unique-tracks: 0;
+    in property <[TrackItem]> top-tracks: [];
+    in property <[StatArtistItem]> top-artists: [];
+    in property <string> current-video-id: "";
+
+    callback period-selected(int);
+    callback play-top-track(int);
+    callback queue-top-track(int);
+
+    property <[string]> periods: ["Week", "Month", "3 Months", "6 Months", "Year", "All"];
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 18px;
+            alignment: start;
+
+            // Period Selector Chips matching StatisticsScreen.kt StatisticsPeriod
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                for label[idx] in root.periods : Rectangle {
+                    height: 32px;
+                    border-radius: root.selected-period == idx ? 16px : 8px;
+                    background: root.selected-period == idx
+                        ? Theme.accent-container
+                        : (p-ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+                    border-width: 1px;
+                    border-color: root.selected-period == idx ? Theme.accent : Theme.border;
+                    animate border-radius { duration: 150ms; }
+                    animate background { duration: 140ms; }
+
+                    p-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.selected-period = idx;
+                            root.period-selected(idx);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+
+                        Text {
+                            text: label;
+                            color: root.selected-period == idx ? Theme.accent : Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: root.selected-period == idx ? 700 : 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Summary Stat Cards
+            HorizontalLayout {
+                spacing: 12px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 82px;
+                    border-radius: 16px;
+                    background: Theme.surface-high;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        alignment: center;
+                        spacing: 4px;
+
+                        Text {
+                            text: "Plays";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            font-weight: 500;
+                        }
+                        Text {
+                            text: root.total-plays;
+                            color: Theme.text-primary;
+                            font-size: 26px;
+                            font-weight: 800;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 82px;
+                    border-radius: 16px;
+                    background: Theme.surface-high;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        alignment: center;
+                        spacing: 4px;
+
+                        Text {
+                            text: "Listening time";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            font-weight: 500;
+                        }
+                        Text {
+                            text: root.total-time-text;
+                            color: Theme.text-primary;
+                            font-size: 26px;
+                            font-weight: 800;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 82px;
+                    border-radius: 16px;
+                    background: Theme.surface-high;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        alignment: center;
+                        spacing: 4px;
+
+                        Text {
+                            text: "Artists / Songs";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            font-weight: 500;
+                        }
+                        Text {
+                            text: root.artist-count + " / " + root.unique-tracks;
+                            color: Theme.text-primary;
+                            font-size: 26px;
+                            font-weight: 800;
+                        }
+                    }
+                }
+            }
+
+            if root.total-plays == 0 : VerticalLayout {
+                padding-top: 40px;
+                spacing: 10px;
+                alignment: center;
+
+                StatisticsIcon {
+                    x: (parent.width - self.width) / 2;
+                    size: 40px;
+                    tint: Theme.text-muted;
+                }
+                Text {
+                    text: "No listening stats for this period yet";
+                    color: Theme.text-primary;
+                    font-size: 15px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Play a few songs and your top tracks & artists will show up here";
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                }
+            }
+
+            // Top Artists
+            if root.top-artists.length > 0 : VerticalLayout {
+                spacing: 10px;
+
+                Text {
+                    text: "Top artists";
+                    color: Theme.text-primary;
+                    font-size: 19px;
+                    font-weight: 700;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+
+                    for artist[idx] in root.top-artists : Rectangle {
+                        visible: idx < 6;
+                        horizontal-stretch: 1;
+                        height: 64px;
+                        border-radius: 14px;
+                        background: Theme.surface-high;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: artist.rank + ". " + artist.name;
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: artist.plays-text;
+                                color: Theme.text-secondary;
+                                font-size: 11px;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Top Songs
+            if root.top-tracks.length > 0 : VerticalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: "Top songs";
+                    color: Theme.text-primary;
+                    font-size: 19px;
+                    font-weight: 700;
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+
+                    for item[idx] in root.top-tracks : TrackRow {
+                        item: item;
+                        index: idx;
+                        show-index: true;
+                        is-active: item.video-id == root.current-video-id;
+                        action-icon: "⋮";
+                        row-clicked => { root.play-top-track(idx); }
+                        action-clicked => { root.queue-top-track(idx); }
+                    }
+                }
+            }
+        }
+    }
+}

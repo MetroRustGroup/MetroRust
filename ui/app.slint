@@ -1,10 +1,13 @@
 import { ScrollView, Slider } from "std-widgets.slint";
 import { Theme } from "theme/theme.slint";
-import { TrackItem, LyricLine } from "types.slint";
+import { TrackItem, LyricLine, StatArtistItem } from "types.slint";
 import { IconButton, TrackRow } from "components/home_components.slint";
 import { SeekBar } from "components/sliders/playback_progress_slider.slint";
 import { DesktopWideNavigationRail } from "navigation/adaptive_navigation_scaffold.slint";
 import { HomeContent } from "screens/home_content.slint";
+import { LibraryContent } from "screens/library_content.slint";
+import { HistoryContent } from "screens/history_content.slint";
+import { StatisticsScreen } from "screens/statistics_screen.slint";
 import { MiniPlayer } from "components/mini_player.slint";
 import { FullscreenPlayer } from "player/fullscreen_player.slint";
 import { LyricsView } from "components/lyrics/lyrics_view.slint";
@@ -17,7 +20,7 @@ import {
     CloseIcon,
 } from "icons/metrolist_icons.slint";
 
-export { Theme, TrackItem, LyricLine }
+export { Theme, TrackItem, LyricLine, StatArtistItem }
 
 export component AppWindow inherits Window {
     title: "MetroRust";
@@ -32,6 +35,13 @@ export component AppWindow inherits Window {
     in-out property <[TrackItem]> home-tracks: [];
     in-out property <[TrackItem]> liked-tracks: [];
     in-out property <[TrackItem]> history-tracks: [];
+    in-out property <[TrackItem]> stats-top-tracks: [];
+    in-out property <[StatArtistItem]> stats-top-artists: [];
+    in-out property <int> stats-period: 0;
+    in-out property <int> stats-total-plays: 0;
+    in-out property <string> stats-time-text: "0m";
+    in-out property <int> stats-artist-count: 0;
+    in-out property <int> stats-unique-tracks: 0;
     in-out property <[TrackItem]> search-results: [];
     in-out property <[TrackItem]> queue-items: [];
     in-out property <[string]> search-suggestions: [];
@@ -105,6 +115,9 @@ export component AppWindow inherits Window {
     callback play-history(int);
     callback queue-history(int);
     callback clear-history();
+    callback stats-period-changed(int);
+    callback play-stat-track(int);
+    callback queue-stat-track(int);
     callback play-result(int);
     callback queue-result(int);
     callback play-queue-item(int);
@@ -403,12 +416,12 @@ export component AppWindow inherits Window {
                     if root.active-tab != 0 : HorizontalLayout {
                         spacing: 10px;
                         Text {
-                            text: root.active-tab == 0
-                                ? (root.speed-dial-tracks.length > 0 ? "Home" : "Suggested for you")
-                                : (root.active-tab == 1
-                                    ? "Liked Songs"
-                                    : (root.active-tab == 2
-                                        ? "History"
+                            text: root.active-tab == 1
+                                ? "Library"
+                                : (root.active-tab == 2
+                                    ? "History"
+                                    : (root.active-tab == 5
+                                        ? "Statistics"
                                         : (root.active-tab == 3
                                             ? "Up Next"
                                             : (root.search-query != "" ? "Results for \"" + root.search-query + "\"" : "Search"))));
@@ -553,76 +566,43 @@ export component AppWindow inherits Window {
                             play-history(idx) => { root.play-history(idx); }
                         }
 
-                        // Tab 1: Library (Liked Songs)
-                        if root.active-tab == 1 && root.liked-tracks.length == 0 : VerticalLayout {
-                            alignment: center;
-                            spacing: 8px;
-                            Text {
-                                text: "♡";
-                                color: Theme.text-muted;
-                                font-size: 36px;
-                                horizontal-alignment: center;
-                            }
-                            Text {
-                                text: "No liked songs yet — tap ♡ in the player bar while listening";
-                                color: Theme.text-secondary;
-                                font-size: 14px;
-                                horizontal-alignment: center;
-                            }
-                        }
-
-                        if root.active-tab == 1 && root.liked-tracks.length > 0 : ScrollView {
+                        // Tab 1: Library
+                        if root.active-tab == 1 : LibraryContent {
                             width: 100%;
                             height: 100%;
-                            VerticalLayout {
-                                padding: 8px;
-                                spacing: 4px;
-                                alignment: start;
-
-                                for item[idx] in root.liked-tracks : TrackRow {
-                                    item: item;
-                                    is-active: item.video-id == root.current-video-id;
-                                    action-icon: "✕";
-                                    row-clicked => { root.play-liked(idx); }
-                                    action-clicked => { root.unlike-liked(idx); }
-                                }
-                            }
+                            liked-tracks: root.liked-tracks;
+                            current-video-id: root.current-video-id;
+                            play-liked(idx) => { root.play-liked(idx); }
+                            unlike-liked(idx) => { root.unlike-liked(idx); }
+                            play-all-liked => { root.play-all-liked(); }
                         }
 
                         // Tab 2: History
-                        if root.active-tab == 2 && root.history-tracks.length == 0 : VerticalLayout {
-                            alignment: center;
-                            spacing: 8px;
-                            Text {
-                                text: "↺";
-                                color: Theme.text-muted;
-                                font-size: 34px;
-                                horizontal-alignment: center;
-                            }
-                            Text {
-                                text: "Songs you play will appear here";
-                                color: Theme.text-secondary;
-                                font-size: 14px;
-                                horizontal-alignment: center;
-                            }
-                        }
-
-                        if root.active-tab == 2 && root.history-tracks.length > 0 : ScrollView {
+                        if root.active-tab == 2 : HistoryContent {
                             width: 100%;
                             height: 100%;
-                            VerticalLayout {
-                                padding: 8px;
-                                spacing: 4px;
-                                alignment: start;
+                            history-tracks: root.history-tracks;
+                            current-video-id: root.current-video-id;
+                            play-history(idx) => { root.play-history(idx); }
+                            queue-history(idx) => { root.queue-history(idx); }
+                            clear-history => { root.clear-history(); }
+                        }
 
-                                for item[idx] in root.history-tracks : TrackRow {
-                                    item: item;
-                                    is-active: item.video-id == root.current-video-id;
-                                    action-icon: "+";
-                                    row-clicked => { root.play-history(idx); }
-                                    action-clicked => { root.queue-history(idx); }
-                                }
-                            }
+                        // Tab 5: Statistics
+                        if root.active-tab == 5 : StatisticsScreen {
+                            width: 100%;
+                            height: 100%;
+                            selected-period <=> root.stats-period;
+                            total-plays: root.stats-total-plays;
+                            total-time-text: root.stats-time-text;
+                            artist-count: root.stats-artist-count;
+                            unique-tracks: root.stats-unique-tracks;
+                            top-tracks: root.stats-top-tracks;
+                            top-artists: root.stats-top-artists;
+                            current-video-id: root.current-video-id;
+                            period-selected(p) => { root.stats-period-changed(p); }
+                            play-top-track(idx) => { root.play-stat-track(idx); }
+                            queue-top-track(idx) => { root.queue-stat-track(idx); }
                         }
 
                         // Tab 3: Up Next Queue

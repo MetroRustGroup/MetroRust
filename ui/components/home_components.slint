@@ -10,6 +10,7 @@ import {
     MoreVertIcon,
     CloseIcon,
     FavoriteIcon,
+    StatisticsIcon,
 } from "../icons/metrolist_icons.slint";
 
 export component RailItem inherits Rectangle {
@@ -70,6 +71,12 @@ export component RailItem inherits Rectangle {
                     tint: root.active ? Theme.accent : Theme.text-secondary;
                 }
                 if root.icon-kind == 4 : SearchIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 5 : StatisticsIcon {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     size: 20px;
@@ -147,6 +154,11 @@ export component RailItem inherits Rectangle {
                     tint: root.active ? Theme.accent : Theme.text-secondary;
                 }
                 if root.icon-kind == 4 : SearchIcon {
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    tint: root.active ? Theme.accent : Theme.text-secondary;
+                }
+                if root.icon-kind == 5 : StatisticsIcon {
                     y: (parent.height - self.height) / 2;
                     size: 20px;
                     tint: root.active ? Theme.accent : Theme.text-secondary;

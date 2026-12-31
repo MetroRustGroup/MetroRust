@@ -159,6 +159,7 @@ pub enum Command {
     ToggleLike(Track),
     ToggleLikeCurrent,
     ClearHistory,
+    SetStatsPeriod(crate::db::history_store::StatisticsPeriod),
     PlayQuery(String),
     EnqueueQuery(String),
     PlayTrack(Track),
@@ -186,6 +187,7 @@ pub enum Event {
         history: Vec<Track>,
         speed_dial: Vec<Track>,
     },
+    StatsUpdated(crate::db::history_store::LibraryStats),
     SearchResults {
         query: String,
         tracks: Vec<Track>,

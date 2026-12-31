@@ -51,7 +51,7 @@ export component HomeContent inherits Rectangle {
         property <bool> show-sd-skel: root.is-loading-home && root.speed-dial-tracks.length == 0;
         property <bool> show-sugg-skel: root.is-loading-home && root.home-tracks.length == 0;
         property <float> shimmer: (self.show-sd-skel || self.show-sugg-skel)
-            ? (mod(animation-tick(), 1400ms) / 1400ms)
+            ? (mod(animation-tick(), 1600ms) / 1600ms)
             : 0.0;
 
         property <length> pad: 24px;

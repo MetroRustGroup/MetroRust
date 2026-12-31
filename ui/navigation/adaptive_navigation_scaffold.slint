@@ -55,6 +55,17 @@ export component DesktopWideNavigationRail inherits Rectangle {
         }
 
         RailItem {
+            icon-kind: 5;
+            label: "Statistics";
+            expanded: root.expanded;
+            active: root.active-tab == 5;
+            clicked => {
+                root.active-tab = 5;
+                root.tab-selected(5);
+            }
+        }
+
+        RailItem {
             icon-kind: 3;
             label: "Up Next";
             badge: root.queue-count;

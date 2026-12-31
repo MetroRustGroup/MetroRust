@@ -1,3 +1,4 @@
+use metro_cli::db::history_store::StatisticsPeriod;
 use metro_cli::model::models::{Command, Event, PlaybackStatus, Track};
 use metro_cli::model::repeat_mode::RepeatMode;
 use metro_cli::network::http_client_provider;
@@ -10,7 +11,7 @@ use slint::{
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 slint::include_modules!();
@@ -39,8 +40,69 @@ impl Default for DynamicPalette {
 #[derive(Clone)]
 struct CachedCover {
     rgba: DecodedRgba,
-    blurred: DecodedRgba,
-    palette: DynamicPalette,
+    blurred: Option<DecodedRgba>,
+    palette: Option<DynamicPalette>,
+}
+
+const MAX_COVER_CACHE_ENTRIES: usize = 512;
+const COVER_FETCH_CONCURRENCY: usize = 12;
+
+fn cover_cache_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("metrorust").join("covers")
+}
+
+fn cover_disk_path(url: &str) -> PathBuf {
+    // Stable FNV-1a 64-bit hash for disk cache filenames.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in url.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    cover_cache_dir().join(format!("{hash:016x}.img"))
+}
+
+fn cover_in_flight() -> &'static Mutex<HashSet<String>> {
+    static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn cover_semaphore() -> &'static Arc<tokio::sync::Semaphore> {
+    static SEM: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(COVER_FETCH_CONCURRENCY)))
+}
+
+struct InFlightGuard(String);
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = cover_in_flight().lock() {
+            guard.remove(&self.0);
+        }
+    }
+}
+
+fn ensure_cover_effects(cache: &CoverCache, url: Option<&str>, mut cover: CachedCover) -> (DecodedRgba, DynamicPalette) {
+    let need_blur = cover.blurred.is_none();
+    let need_palette = cover.palette.is_none();
+    if need_blur {
+        cover.blurred = Some(make_blurred_cover(&cover.rgba));
+    }
+    if need_palette {
+        cover.palette = Some(extract_palette(&cover.rgba));
+    }
+    if (need_blur || need_palette)
+        && let Some(key) = url
+        && let Ok(mut guard) = cache.lock()
+    {
+        guard.insert(key.to_string(), cover.clone());
+    }
+    (
+        cover.blurred.unwrap_or_else(|| cover.rgba.clone()),
+        cover.palette.unwrap_or_default(),
+    )
 }
 
 type CoverCache = Arc<Mutex<HashMap<String, CachedCover>>>;
@@ -226,21 +288,51 @@ fn spawn_cover_fetch(
         return;
     }
 
-    rt.spawn(async move {
-        let Some(bytes) = http_client_provider::fetch_bytes(&url).await else {
+    // Deduplicate concurrent requests for the same artwork URL across Speed Dial, Home, History, Liked.
+    {
+        let Ok(mut in_flight) = cover_in_flight().lock() else {
             return;
         };
+        if !in_flight.insert(url.clone()) {
+            return;
+        }
+    }
 
+    rt.spawn(async move {
+        let _guard = InFlightGuard(url.clone());
+        let disk_path = cover_disk_path(&url);
+
+        let bytes = match tokio::fs::read(&disk_path).await {
+            Ok(cached) if !cached.is_empty() => cached,
+            _ => {
+                let _permit = match cover_semaphore().clone().acquire_owned().await {
+                    Ok(p) => p,
+                    Err(_) => return,
+                };
+                let Some(fetched) = http_client_provider::fetch_bytes(&url).await else {
+                    return;
+                };
+                let save_path = disk_path.clone();
+                let save_bytes = fetched.clone();
+                tokio::spawn(async move {
+                    if let Some(parent) = save_path.parent() {
+                        let _ = tokio::fs::create_dir_all(parent).await;
+                    }
+                    let _ = tokio::fs::write(save_path, save_bytes).await;
+                });
+                fetched
+            }
+        };
+
+        // Decode once; blur & palette are computed lazily only for the active now-playing track.
         let decoded = tokio::task::spawn_blocking(move || {
             let img = image::load_from_memory(&bytes).ok()?;
             let rgba_buf = img.to_rgba8();
             let rgba = (rgba_buf.width(), rgba_buf.height(), rgba_buf.into_raw());
-            let blurred = make_blurred_cover(&rgba);
-            let palette = extract_palette(&rgba);
             Some(CachedCover {
                 rgba,
-                blurred,
-                palette,
+                blurred: None,
+                palette: None,
             })
         })
         .await
@@ -252,20 +344,24 @@ fn spawn_cover_fetch(
         };
 
         if let Ok(mut guard) = cache.lock() {
-            if guard.len() > 256 {
+            if guard.len() >= MAX_COVER_CACHE_ENTRIES {
                 guard.clear();
             }
-            guard.insert(url, cover.clone());
+            guard.insert(url.clone(), cover.clone());
         }
 
+        let cache_for_ui = Arc::clone(&cache);
+        let url_for_ui = url;
         let _ = ui_weak.upgrade_in_event_loop(move |ui| {
             let img = rgba_to_slint_image(&cover.rgba);
 
             if ui.get_current_video_id().as_str() == video_id {
+                let (blurred, palette) =
+                    ensure_cover_effects(&cache_for_ui, Some(&url_for_ui), cover.clone());
                 ui.set_now_playing_cover(img.clone());
-                ui.set_now_playing_blurred_cover(rgba_to_slint_image(&cover.blurred));
+                ui.set_now_playing_blurred_cover(rgba_to_slint_image(&blurred));
                 ui.set_has_now_playing_cover(true);
-                apply_palette(&ui, cover.palette);
+                apply_palette(&ui, palette);
             }
 
             patch_model_cover(ui.get_speed_dial_tracks(), &video_id, &img);
@@ -274,6 +370,7 @@ fn spawn_cover_fetch(
             patch_model_cover(ui.get_history_tracks(), &video_id, &img);
             patch_model_cover(ui.get_search_results(), &video_id, &img);
             patch_model_cover(ui.get_queue_items(), &video_id, &img);
+            patch_model_cover(ui.get_stats_top_tracks(), &video_id, &img);
         });
     });
 }
@@ -310,6 +407,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let home_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let liked_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let history_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
+    let stats_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let search_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let queue_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let liked_ids: LikedSet = Arc::new(Mutex::new(HashSet::new()));
@@ -331,6 +429,31 @@ fn main() -> Result<(), Box<dyn Error>> {
     let tx = handle.cmd_tx.clone();
     ui.on_search_edited(move |text| {
         let _ = tx.send(Command::SearchSuggestions(text.to_string()));
+    });
+
+    let tx = handle.cmd_tx.clone();
+    ui.on_stats_period_changed(move |idx| {
+        let _ = tx.send(Command::SetStatsPeriod(StatisticsPeriod::from_index(idx)));
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let stats_ref = Arc::clone(&stats_tracks);
+    ui.on_play_stat_track(move |idx| {
+        if let Ok(guard) = stats_ref.lock()
+            && let Some(t) = guard.get(idx as usize).cloned()
+        {
+            let _ = tx.send(Command::PlayTrack(t));
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let stats_ref = Arc::clone(&stats_tracks);
+    ui.on_queue_stat_track(move |idx| {
+        if let Ok(guard) = stats_ref.lock()
+            && let Some(t) = guard.get(idx as usize).cloned()
+        {
+            let _ = tx.send(Command::EnqueueTrack(t));
+        }
     });
 
     let tx = handle.cmd_tx.clone();
@@ -775,6 +898,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let home_bg = Arc::clone(&home_tracks);
     let liked_bg = Arc::clone(&liked_tracks);
     let hist_bg = Arc::clone(&history_tracks);
+    let stats_bg = Arc::clone(&stats_tracks);
     let results_bg = Arc::clone(&search_tracks);
     let queue_bg = Arc::clone(&queue_tracks);
     let liked_ids_bg = Arc::clone(&liked_ids);
@@ -809,6 +933,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         | Event::QueueChanged(tracks) => {
                             fetch_covers_for(tracks, &rt_handle, &ui_weak, &cache_bg);
                         }
+                        Event::StatsUpdated(stats) => {
+                            let tracks: Vec<Track> =
+                                stats.top_tracks.iter().map(|s| s.track.clone()).collect();
+                            fetch_covers_for(&tracks, &rt_handle, &ui_weak, &cache_bg);
+                        }
                         Event::TrackChanged(Some(t)) => {
                             if let Some(url) = &t.thumbnail_url {
                                 spawn_cover_fetch(
@@ -828,6 +957,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let home_bg = Arc::clone(&home_bg);
                     let liked_bg = Arc::clone(&liked_bg);
                     let hist_bg = Arc::clone(&hist_bg);
+                    let stats_bg = Arc::clone(&stats_bg);
                     let results_bg = Arc::clone(&results_bg);
                     let queue_bg = Arc::clone(&queue_bg);
                     let liked_ids_ui = Arc::clone(&liked_ids_bg);
@@ -873,6 +1003,62 @@ fn main() -> Result<(), Box<dyn Error>> {
                             patch_model_liked(ui.get_home_tracks(), &new_set);
                             patch_model_liked(ui.get_search_results(), &new_set);
                             patch_model_liked(ui.get_queue_items(), &new_set);
+                        }
+                        Event::StatsUpdated(stats) => {
+                            let mins = stats.total_time_ms / 60_000;
+                            let time_text = if mins >= 60 {
+                                format!("{}h {}m", mins / 60, mins % 60)
+                            } else {
+                                format!("{mins}m")
+                            };
+                            let top_tracks: Vec<Track> =
+                                stats.top_tracks.iter().map(|s| s.track.clone()).collect();
+                            let top_ui: Vec<TrackItem> = stats
+                                .top_tracks
+                                .iter()
+                                .map(|s| {
+                                    let mut item = to_ui_items(
+                                        std::slice::from_ref(&s.track),
+                                        &cache_ui,
+                                        &liked_ids_ui,
+                                    )
+                                    .remove(0);
+                                    let plays = s.play_count;
+                                    item.artist = format!(
+                                        "{} • {} {}",
+                                        s.track.artist,
+                                        plays,
+                                        if plays == 1 { "play" } else { "plays" }
+                                    )
+                                    .into();
+                                    item
+                                })
+                                .collect();
+                            let artists_ui: Vec<StatArtistItem> = stats
+                                .top_artists
+                                .iter()
+                                .enumerate()
+                                .map(|(i, a)| StatArtistItem {
+                                    name: a.name.clone().into(),
+                                    plays_text: format!(
+                                        "{} {}",
+                                        a.play_count,
+                                        if a.play_count == 1 { "play" } else { "plays" }
+                                    )
+                                    .into(),
+                                    rank: (i + 1) as i32,
+                                })
+                                .collect();
+                            if let Ok(mut guard) = stats_bg.lock() {
+                                *guard = top_tracks;
+                            }
+                            ui.set_stats_period(stats.period.to_index());
+                            ui.set_stats_total_plays(stats.total_plays as i32);
+                            ui.set_stats_time_text(time_text.into());
+                            ui.set_stats_artist_count(stats.artist_count as i32);
+                            ui.set_stats_unique_tracks(stats.unique_tracks as i32);
+                            ui.set_stats_top_tracks(ModelRc::new(VecModel::from(top_ui)));
+                            ui.set_stats_top_artists(ModelRc::new(VecModel::from(artists_ui)));
                         }
                         Event::HomeLoaded(tracks) => {
                             let count = tracks.len();
@@ -937,12 +1123,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                             if let Some(cover) =
                                 cached_cover(&cache_ui, track.thumbnail_url.as_deref())
                             {
+                                let (blurred, palette) = ensure_cover_effects(
+                                    &cache_ui,
+                                    track.thumbnail_url.as_deref(),
+                                    cover.clone(),
+                                );
                                 ui.set_now_playing_cover(rgba_to_slint_image(&cover.rgba));
-                                ui.set_now_playing_blurred_cover(rgba_to_slint_image(
-                                    &cover.blurred,
-                                ));
+                                ui.set_now_playing_blurred_cover(rgba_to_slint_image(&blurred));
                                 ui.set_has_now_playing_cover(true);
-                                apply_palette(&ui, cover.palette);
+                                apply_palette(&ui, palette);
                             } else {
                                 ui.set_has_now_playing_cover(false);
                                 apply_palette(&ui, DynamicPalette::default());

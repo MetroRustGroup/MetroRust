@@ -1,13 +1,23 @@
+// Replicates Metrolist's LoadingShimmer.kt smoothstep sweep (1600ms linear cycle, no hard ridge).
 export component SkeletonBox inherits Rectangle {
     in property <float> shimmer-pos: 0.0;
-    background: #1c1c24;
+    background: #1c1c22;
     clip: true;
 
     Rectangle {
-        x: (root.shimmer-pos * 1.8 - 0.4) * parent.width;
+        x: (root.shimmer-pos * 2.2 - 0.6) * parent.width;
         y: 0px;
-        width: max(28px, parent.width * 0.45);
+        width: max(48px, parent.width * 0.72);
         height: parent.height;
-        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff12 50%, #ffffff00 100%);
+        background: @linear-gradient(
+            90deg,
+            #ffffff00 0%,
+            #ffffff04 12.5%,
+            #ffffff0d 37.5%,
+            #ffffff14 50%,
+            #ffffff0d 62.5%,
+            #ffffff04 87.5%,
+            #ffffff00 100%
+        );
     }
 }

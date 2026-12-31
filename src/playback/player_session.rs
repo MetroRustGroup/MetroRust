@@ -1,5 +1,5 @@
 use crate::api::youtube_repository::{ActiveDownload, AudioStream, YouTubeSource};
-use crate::db::history_store::LocalLibrary;
+use crate::db::history_store::{LocalLibrary, StatisticsPeriod};
 use crate::model::models::{Command, Event, LyricsData, PlaybackStatus, SongItem, Track};
 use crate::model::repeat_mode::RepeatMode;
 use crate::playback::audio_output_device::{self as audio, AudioOutput};
@@ -127,6 +127,7 @@ struct PlayerState {
     queue: MusicQueue,
     history: Vec<Track>,
     library: LocalLibrary,
+    stats_period: StatisticsPeriod,
     cached_home: Vec<Track>,
     volume: f32,
     autoplay: bool,
@@ -156,6 +157,7 @@ impl PlayerState {
             queue: MusicQueue::new(),
             history: Vec::new(),
             library: LocalLibrary::load(),
+            stats_period: StatisticsPeriod::Week,
             cached_home: Vec::new(),
             volume: 1.0,
             autoplay: true,
@@ -267,6 +269,9 @@ impl PlayerState {
             history: self.library.history_tracks(DEFAULT_HISTORY_DISPLAY),
             speed_dial: self.build_speed_dial_tracks(),
         });
+        self.emit(Event::StatsUpdated(
+            self.library.compute_stats(self.stats_period),
+        ));
     }
 
     fn emit_snapshot(&self, audio: &AudioOutput) {
@@ -839,6 +844,10 @@ async fn engine_loop(
                         state.library.clear_history();
                         state.emit_library();
                     }
+                    Command::SetStatsPeriod(period) => {
+                        state.stats_period = period;
+                        state.emit(Event::StatsUpdated(state.library.compute_stats(period)));
+                    }
                     Command::Quit => {
                         state.stop_playback(&audio, false);
                         break;
@@ -1214,6 +1223,10 @@ async fn engine_loop(
                     Command::ClearHistory => {
                         state.library.clear_history();
                         state.emit_library();
+                    }
+                    Command::SetStatsPeriod(period) => {
+                        state.stats_period = period;
+                        state.emit(Event::StatsUpdated(state.library.compute_stats(period)));
                     }
                     Command::PlayQuery(query) => {
                         spawn_search(&source, &internal_tx, query, SearchAction::PlayTop);
