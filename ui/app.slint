@@ -1,7 +1,7 @@
 import { ScrollView, Slider } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TrackItem, LyricLine } from "types.slint";
-import { RailItem, IconButton, SuggestionTile, TrackRow, SeekBar } from "components.slint";
+import { RailItem, IconButton, SuggestionTile, TrackRow, SeekBar, SkeletonBox } from "components.slint";
 
 export { Theme, TrackItem, LyricLine }
 
@@ -472,8 +472,7 @@ export component AppWindow inherits Window {
                         background: Theme.surface;
                         clip: true;
 
-                        // Tab 0: Home (Speed Dial + Suggested for you)
-                        if root.active-tab == 0 && root.home-tracks.length == 0 && root.speed-dial-tracks.length == 0 : VerticalLayout {
+                        if root.active-tab == 0 && !root.is-loading-home && root.home-tracks.length == 0 && root.speed-dial-tracks.length == 0 : VerticalLayout {
                             alignment: center;
                             spacing: 8px;
                             Text {
@@ -483,18 +482,22 @@ export component AppWindow inherits Window {
                                 horizontal-alignment: center;
                             }
                             Text {
-                                text: root.is-loading-home
-                                    ? "Loading YouTube Music suggestions..."
-                                    : "No suggestions loaded — click ↻ above to retry";
+                                text: "No suggestions loaded — click ↻ above to retry";
                                 color: Theme.text-secondary;
                                 font-size: 14px;
                                 horizontal-alignment: center;
                             }
                         }
 
-                        if root.active-tab == 0 && (root.home-tracks.length > 0 || root.speed-dial-tracks.length > 0) : home-scroll := ScrollView {
+                        if root.active-tab == 0 && (root.is-loading-home || root.home-tracks.length > 0 || root.speed-dial-tracks.length > 0) : home-scroll := ScrollView {
                             width: 100%;
                             height: 100%;
+
+                            property <bool> show-sd-skel: root.is-loading-home && root.speed-dial-tracks.length == 0;
+                            property <bool> show-sugg-skel: root.is-loading-home && root.home-tracks.length == 0;
+                            property <float> shimmer: (self.show-sd-skel || self.show-sugg-skel)
+                                ? (mod(animation-tick(), 1400ms) / 1400ms)
+                                : 0.0;
 
                             property <length> pad: 14px;
                             property <length> gap: 12px;
@@ -506,21 +509,22 @@ export component AppWindow inherits Window {
 
                             property <int> sd-rows: root.speed-dial-tracks.length > 0
                                 ? max(1, floor((root.speed-dial-tracks.length + self.cols - 1) / self.cols))
-                                : 0;
+                                : (self.show-sd-skel ? 2 : 0);
                             property <length> sd-top: self.pad + self.chips-h;
                             property <length> sd-block-h: self.sd-rows > 0
                                 ? (40px + self.sd-rows * self.tile-size + max(0, self.sd-rows - 1) * self.gap + 24px)
                                 : 0px;
 
                             property <length> sugg-header-y: self.sd-top + self.sd-block-h;
-                            property <length> sugg-top: self.sugg-header-y + (root.home-tracks.length > 0 ? 40px : 0px);
+                            property <bool> has-sugg-section: root.home-tracks.length > 0 || self.show-sugg-skel;
+                            property <length> sugg-top: self.sugg-header-y + (self.has-sugg-section ? 40px : 0px);
                             property <int> list-cols: max(1, min(3, floor((self.usable-w + self.gap) / (260px + self.gap))));
                             property <length> list-col-w: (self.usable-w - (self.list-cols - 1) * self.gap) / self.list-cols;
                             property <length> list-row-h: 58px;
                             property <length> list-gap-y: 6px;
                             property <int> sugg-rows: root.home-tracks.length > 0
                                 ? max(1, floor((root.home-tracks.length + self.list-cols - 1) / self.list-cols))
-                                : 0;
+                                : (self.show-sugg-skel ? floor((12 + self.list-cols - 1) / self.list-cols) : 0);
                             property <length> sugg-block-h: self.sugg-rows > 0
                                 ? (self.sugg-rows * self.list-row-h + max(0, self.sugg-rows - 1) * self.list-gap-y + 24px)
                                 : 0px;
@@ -572,7 +576,7 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            if root.speed-dial-tracks.length > 0 : HorizontalLayout {
+                            if root.speed-dial-tracks.length > 0 || home-scroll.show-sd-skel : HorizontalLayout {
                                 x: home-scroll.pad;
                                 y: home-scroll.sd-top;
                                 width: home-scroll.usable-w;
@@ -608,6 +612,23 @@ export component AppWindow inherits Window {
                                 }
                             }
 
+                            if home-scroll.show-sd-skel : Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: 0px;
+                                height: 0px;
+                            }
+
+                            for idx in (home-scroll.show-sd-skel ? 16 : 0) : SkeletonBox {
+                                x: home-scroll.pad + mod(idx, home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
+                                y: home-scroll.sd-top + 40px + floor(idx / home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
+                                width: home-scroll.tile-size;
+                                height: home-scroll.tile-size;
+                                visible: floor(idx / home-scroll.cols) < home-scroll.sd-rows;
+                                border-radius: 12px;
+                                shimmer-pos: home-scroll.shimmer;
+                            }
+
                             for item[idx] in root.speed-dial-tracks : SuggestionTile {
                                 x: home-scroll.pad + mod(idx, home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
                                 y: home-scroll.sd-top + 40px + floor(idx / home-scroll.cols) * (home-scroll.tile-size + home-scroll.gap);
@@ -619,7 +640,7 @@ export component AppWindow inherits Window {
                                 queue-clicked => { root.queue-speed-dial(idx); }
                             }
 
-                            if root.home-tracks.length > 0 : HorizontalLayout {
+                            if home-scroll.has-sugg-section : HorizontalLayout {
                                 x: home-scroll.pad;
                                 y: home-scroll.sugg-header-y;
                                 width: home-scroll.usable-w;
@@ -651,6 +672,48 @@ export component AppWindow inherits Window {
                                         font-weight: 700;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            for idx in (home-scroll.show-sugg-skel ? 12 : 0) : Rectangle {
+                                x: home-scroll.pad + mod(idx, home-scroll.list-cols) * (home-scroll.list-col-w + home-scroll.gap);
+                                y: home-scroll.sugg-top + floor(idx / home-scroll.list-cols) * (home-scroll.list-row-h + home-scroll.list-gap-y);
+                                width: home-scroll.list-col-w;
+                                height: home-scroll.list-row-h;
+                                border-radius: 10px;
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 12px;
+
+                                    SkeletonBox {
+                                        width: 42px;
+                                        height: 42px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 8px;
+                                        shimmer-pos: home-scroll.shimmer;
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 6px;
+
+                                        SkeletonBox {
+                                            width: 72%;
+                                            height: 12px;
+                                            border-radius: 4px;
+                                            shimmer-pos: home-scroll.shimmer;
+                                        }
+
+                                        SkeletonBox {
+                                            width: 46%;
+                                            height: 10px;
+                                            border-radius: 4px;
+                                            shimmer-pos: home-scroll.shimmer;
+                                        }
                                     }
                                 }
                             }

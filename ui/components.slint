@@ -420,3 +420,17 @@ export component SeekBar inherits Rectangle {
         animate height { duration: 100ms; }
     }
 }
+
+export component SkeletonBox inherits Rectangle {
+    in property <float> shimmer-pos: 0.0;
+    background: #1c1c24;
+    clip: true;
+
+    Rectangle {
+        x: (root.shimmer-pos * 1.8 - 0.4) * parent.width;
+        y: 0px;
+        width: max(28px, parent.width * 0.45);
+        height: parent.height;
+        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff12 50%, #ffffff00 100%);
+    }
+}
