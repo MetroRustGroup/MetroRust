@@ -2,6 +2,8 @@
 name = "metro-cli"
 version = "0.1.0"
 edition = "2024"
+description = "Metrolist-inspired YouTube Music desktop client in Rust"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
@@ -15,6 +17,12 @@ stream-download = "0.25.2"
 tokio = { version = "1.55.1", features = ["full"] }
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
 
 [build-dependencies]
 slint-build = "1.19.1"

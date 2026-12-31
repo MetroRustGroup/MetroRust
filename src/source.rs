@@ -20,7 +20,7 @@ const MAX_CACHED_AUDIO_FILES: usize = 50;
 static SHARED_HTTP: OnceLock<ReqwestClient> = OnceLock::new();
 static PART_NONCE: AtomicU64 = AtomicU64::new(1);
 
-fn shared_http() -> ReqwestClient {
+pub(crate) fn shared_http() -> ReqwestClient {
     SHARED_HTTP
         .get_or_init(|| {
             ReqwestClient::builder()
@@ -293,61 +293,136 @@ impl YouTubeSource {
     pub async fn get_home_suggestions(
         &self,
         force_refresh: bool,
-        limit: usize,
+        seed_ids: Vec<String>,
     ) -> Result<Vec<Track>, String> {
         if !force_refresh {
             if let Some(cached) = self.home_cache.read().await.as_ref() {
-                eprintln!("[perf] ytm home: 0ms (cache hit)");
-                return Ok(cached.iter().take(limit).cloned().collect());
+                if !cached.is_empty() {
+                    eprintln!("[perf] ytm home: 0ms (cache hit, {} tracks)", cached.len());
+                    return Ok(cached.clone());
+                }
             }
         }
 
         let t = Instant::now();
-        let mut seen = HashSet::new();
-        let mut tracks = Vec::new();
 
-        match self.yt.music().get_home().await {
-            Ok(feed) => {
-                for shelf in feed.shelves {
-                    for item in shelf.tracks {
-                        push_unique_track(&mut tracks, &mut seen, item);
-                    }
-                    for item in shelf.items {
-                        if let MusicHomeItem::Track(track) = item {
-                            push_unique_track(&mut tracks, &mut seen, track);
+        // Fetch Home (+ continuations), Explore, and up to 2 personalized Radio seeds in parallel
+        let home_fut = async {
+            let mut shelf_tracks = Vec::new();
+            let mut home_ok = false;
+            match self.yt.music().get_home().await {
+                Ok(feed) => {
+                    home_ok = true;
+                    let mut token = feed.continuation_token.clone();
+                    for shelf in feed.shelves {
+                        for item in shelf.tracks {
+                            shelf_tracks.push(item);
+                        }
+                        for item in shelf.items {
+                            if let MusicHomeItem::Track(track) = item {
+                                shelf_tracks.push(track);
+                            }
                         }
                     }
-                }
-            }
-            Err(e) => {
-                eprintln!("[warn] ytm get_home failed, falling back to explore: {e}");
-            }
-        }
-
-        if tracks.len() < limit {
-            match self.yt.music().get_explore().await {
-                Ok(explore) => {
-                    for item in explore.top_songs {
-                        push_unique_track(&mut tracks, &mut seen, item);
-                    }
-                    if tracks.len() < limit {
-                        for item in explore.top_videos {
-                            push_unique_track(&mut tracks, &mut seen, item);
+                    // Follow up to 2 continuation pages for a richer feed
+                    for _ in 0..2 {
+                        let Some(cont) = token else { break };
+                        match self.yt.music().get_home_continuation(&cont).await {
+                            Ok(next_feed) => {
+                                token = next_feed.continuation_token;
+                                for shelf in next_feed.shelves {
+                                    for item in shelf.tracks {
+                                        shelf_tracks.push(item);
+                                    }
+                                    for item in shelf.items {
+                                        if let MusicHomeItem::Track(track) = item {
+                                            shelf_tracks.push(track);
+                                        }
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("[warn] ytm get_home_continuation failed: {e}");
+                                break;
+                            }
                         }
                     }
-                }
-                Err(e) if tracks.is_empty() => {
-                    return Err(format!("YouTube Music home suggestions failed: {e}"));
                 }
                 Err(e) => {
-                    eprintln!("[warn] ytm get_explore fallback failed: {e}");
+                    eprintln!("[warn] ytm get_home failed: {e}");
+                }
+            }
+            (home_ok, shelf_tracks)
+        };
+
+        let explore_fut = async { self.yt.music().get_explore().await };
+
+        let seed0 = seed_ids.first().cloned();
+        let seed1 = seed_ids.get(1).cloned();
+        let radio0_fut = async {
+            match seed0 {
+                Some(id) => self.get_radio_tracks(&id, None, 20).await.ok().map(|(t, _)| t),
+                None => None,
+            }
+        };
+        let radio1_fut = async {
+            match seed1 {
+                Some(id) => self.get_radio_tracks(&id, None, 20).await.ok().map(|(t, _)| t),
+                None => None,
+            }
+        };
+
+        let ((home_ok, home_items), explore_res, radio0, radio1) =
+            tokio::join!(home_fut, explore_fut, radio0_fut, radio1_fut);
+
+        let mut seen: HashSet<String> = seed_ids.iter().cloned().collect();
+        let mut tracks = Vec::new();
+
+        // 1. Blend personalized radio picks first (interleaved from seeds)
+        let r0 = radio0.unwrap_or_default();
+        let r1 = radio1.unwrap_or_default();
+        let max_r = r0.len().max(r1.len());
+        for i in 0..max_r {
+            if let Some(t) = r0.get(i) {
+                if !t.video_id.is_empty() && !t.title.is_empty() && seen.insert(t.video_id.clone()) {
+                    tracks.push(t.clone());
+                }
+            }
+            if let Some(t) = r1.get(i) {
+                if !t.video_id.is_empty() && !t.title.is_empty() && seen.insert(t.video_id.clone()) {
+                    tracks.push(t.clone());
                 }
             }
         }
 
-        tracks.truncate(limit);
+        // 2. Add YouTube Music Home shelves + continuations
+        for item in home_items {
+            push_unique_track(&mut tracks, &mut seen, item);
+        }
+
+        // 3. Add Explore top songs & top videos
+        let explore_ok = match explore_res {
+            Ok(explore) => {
+                for item in explore.top_songs {
+                    push_unique_track(&mut tracks, &mut seen, item);
+                }
+                for item in explore.top_videos {
+                    push_unique_track(&mut tracks, &mut seen, item);
+                }
+                true
+            }
+            Err(e) => {
+                eprintln!("[warn] ytm get_explore failed: {e}");
+                false
+            }
+        };
+
+        if tracks.is_empty() && !home_ok && !explore_ok {
+            return Err("YouTube Music home suggestions failed".to_string());
+        }
+
         eprintln!(
-            "[perf] ytm home suggestions ({} tracks): {}ms",
+            "[perf] ytm advanced home feed ({} tracks): {}ms",
             tracks.len(),
             t.elapsed().as_millis()
         );

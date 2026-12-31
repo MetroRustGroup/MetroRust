@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MetroRust
+GenericName=Music Player
+Comment=YouTube Music desktop client in Rust
+Exec=metro-cli %U
+Icon=metrorust
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+Keywords=music;youtube;audio;player;streaming;
+StartupWMClass=metro-cli

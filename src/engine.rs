@@ -10,7 +10,6 @@ use tokio::sync::{broadcast, mpsc};
 
 const MAX_HISTORY: usize = 50;
 const DEFAULT_SEARCH_LIMIT: usize = 10;
-const DEFAULT_HOME_LIMIT: usize = 20;
 const DEFAULT_HISTORY_DISPLAY: usize = 100;
 const DEFAULT_SPEED_DIAL_LIMIT: usize = 12;
 const DEFAULT_SUGGESTIONS_LIMIT: usize = 7;
@@ -577,14 +576,12 @@ fn spawn_home_load(
     source: &Arc<YouTubeSource>,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
     force_refresh: bool,
+    seed_ids: Vec<String>,
 ) {
     let source = Arc::clone(source);
     let internal_tx = internal_tx.clone();
     tokio::spawn(async move {
-        match source
-            .get_home_suggestions(force_refresh, DEFAULT_HOME_LIMIT)
-            .await
-        {
+        match source.get_home_suggestions(force_refresh, seed_ids).await {
             Ok(tracks) => {
                 let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
             }
@@ -667,16 +664,41 @@ async fn engine_loop(
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
     evt_tx: broadcast::Sender<Event>,
 ) {
+    let mut state = PlayerState::new(evt_tx.clone());
+    state.emit_library();
+
     let source = match YouTubeSource::new().await {
         Ok(src) => Arc::new(src),
         Err(err) => {
             let _ = evt_tx.send(Event::Error(err));
+            // Keep engine alive for local library/cache commands until Quit
+            while let Some(cmd) = cmd_rx.recv().await {
+                match cmd {
+                    Command::RequestStatus => state.emit_snapshot(&audio),
+                    Command::ToggleLike(t) => {
+                        state.library.toggle_like(&t);
+                        state.emit_library();
+                    }
+                    Command::ClearHistory => {
+                        state.library.clear_history();
+                        state.emit_library();
+                    }
+                    Command::Quit => {
+                        state.stop_playback(&audio, false);
+                        break;
+                    }
+                    _ => {
+                        let _ = evt_tx.send(Event::Error(
+                            "Offline: restart or check connection".to_string(),
+                        ));
+                    }
+                }
+            }
             return;
         }
     };
 
     let (internal_tx, mut internal_rx) = mpsc::unbounded_channel();
-    let mut state = PlayerState::new(evt_tx);
     let mut tick = tokio::time::interval(Duration::from_millis(500));
 
     loop {
@@ -884,7 +906,22 @@ async fn engine_loop(
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
                     Command::LoadHome { force_refresh } => {
-                        spawn_home_load(&source, &internal_tx, force_refresh);
+                        let mut seeds = Vec::new();
+                        for t in state
+                            .library
+                            .speed_dial_tracks(4)
+                            .into_iter()
+                            .chain(state.library.liked_tracks().into_iter().take(4))
+                            .chain(state.library.history_tracks(4))
+                        {
+                            if !t.video_id.is_empty() && !seeds.contains(&t.video_id) {
+                                seeds.push(t.video_id);
+                                if seeds.len() >= 2 {
+                                    break;
+                                }
+                            }
+                        }
+                        spawn_home_load(&source, &internal_tx, force_refresh, seeds);
                     }
                     Command::Search(query) => {
                         state.suggest_counter.fetch_add(1, Ordering::AcqRel);

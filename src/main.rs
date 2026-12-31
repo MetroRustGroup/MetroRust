@@ -2,12 +2,14 @@ use metro_cli::engine;
 use metro_cli::models::{Command, Event, PlaybackStatus, Track};
 use metro_cli::mpris;
 use metro_cli::source;
+use metro_cli::updater;
 use slint::{
     Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
     VecModel,
 };
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -303,6 +305,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     mpris::start(handle.cmd_tx.clone(), handle.subscribe());
 
     let ui = AppWindow::new()?;
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     let speed_dial_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let home_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let liked_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
@@ -350,16 +353,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         if ms >= 0 {
             let _ = tx.send(Command::Seek(Duration::from_millis(ms as u64)));
         }
-    });
-
-    let tx = handle.cmd_tx.clone();
-    let ui_lrc = ui.as_weak();
-    ui.on_toggle_lrclib_fallback(move || {
-        let next = ui_lrc
-            .upgrade()
-            .map(|u| !u.get_lrclib_fallback())
-            .unwrap_or(true);
-        let _ = tx.send(Command::SetLrclibFallback(next));
     });
 
     let tx = handle.cmd_tx.clone();
@@ -562,6 +555,171 @@ fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or(true);
         let _ = tx.send(Command::SetLrclibFallback(next));
     });
+
+    let pending_release: Arc<Mutex<Option<updater::ReleaseInfo>>> = Arc::new(Mutex::new(None));
+    let applied_appimage: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+
+    let spawn_update_check = {
+        let rt_h = rt.handle().clone();
+        let ui_w = ui.as_weak();
+        let rel_store = Arc::clone(&pending_release);
+        move |respect_skipped: bool| {
+            let ui_w = ui_w.clone();
+            let rel_store = Arc::clone(&rel_store);
+            let _ = ui_w.upgrade_in_event_loop(|u| {
+                u.set_update_checking(true);
+                u.set_update_status("Checking GitHub Releases...".into());
+            });
+            rt_h.spawn(async move {
+                let res = updater::check_for_update(env!("CARGO_PKG_VERSION")).await;
+                let skipped = if respect_skipped {
+                    updater::load_skipped_version()
+                } else {
+                    None
+                };
+                let _ = ui_w.upgrade_in_event_loop(move |u| {
+                    u.set_update_checking(false);
+                    match res {
+                        Ok(Some(info)) => {
+                            if skipped.as_deref() == Some(info.version.as_str()) {
+                                u.set_update_available(false);
+                                u.set_update_status("Up to date".into());
+                                return;
+                            }
+                            let can_self = info.is_appimage_runtime && info.appimage_url.is_some();
+                            u.set_update_version(info.version.clone().into());
+                            u.set_update_notes(info.notes.clone().into());
+                            u.set_update_url(info.html_url.clone().into());
+                            u.set_update_can_self_install(can_self);
+                            u.set_update_available(true);
+                            u.set_update_status(if can_self {
+                                "Ready to download AppImage update".into()
+                            } else {
+                                format!("Download available at {}", info.html_url).into()
+                            });
+                            if let Ok(mut g) = rel_store.lock() {
+                                *g = Some(info);
+                            }
+                        }
+                        Ok(None) => {
+                            u.set_update_available(false);
+                            u.set_update_status("You're on the latest version".into());
+                        }
+                        Err(err) => {
+                            u.set_update_status(err.into());
+                        }
+                    }
+                });
+            });
+        }
+    };
+
+    {
+        let check_fn = spawn_update_check.clone();
+        ui.on_check_for_updates(move || {
+            check_fn(false);
+        });
+    }
+
+    {
+        let rt_h = rt.handle().clone();
+        let ui_w = ui.as_weak();
+        let rel_store = Arc::clone(&pending_release);
+        let applied_store = Arc::clone(&applied_appimage);
+        ui.on_install_update(move || {
+            let url = rel_store
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|r| r.appimage_url.clone()));
+            let Some(url) = url else {
+                return;
+            };
+            if let Some(u) = ui_w.upgrade() {
+                u.set_update_downloading(true);
+                u.set_update_status("Downloading AppImage update...".into());
+            }
+            let ui_w = ui_w.clone();
+            let applied_store = Arc::clone(&applied_store);
+            rt_h.spawn(async move {
+                let res = updater::download_and_apply_appimage(&url).await;
+                let _ = ui_w.upgrade_in_event_loop(move |u| {
+                    u.set_update_downloading(false);
+                    match res {
+                        Ok(path) => {
+                            if let Ok(mut g) = applied_store.lock() {
+                                *g = Some(path);
+                            }
+                            u.set_update_ready_restart(true);
+                            u.set_update_status("Update installed — restart to apply".into());
+                        }
+                        Err(err) => {
+                            u.set_update_status(err.into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let ui_w = ui.as_weak();
+        ui.on_skip_update(move || {
+            if let Some(u) = ui_w.upgrade() {
+                let ver = u.get_update_version().to_string();
+                if !ver.is_empty() {
+                    updater::save_skipped_version(Some(&ver));
+                }
+                u.set_update_available(false);
+                u.set_show_update_dialog(false);
+            }
+        });
+    }
+
+    {
+        let ui_w = ui.as_weak();
+        let applied_store = Arc::clone(&applied_appimage);
+        ui.on_restart_for_update(move || {
+            let path = applied_store.lock().ok().and_then(|g| g.clone());
+            if let Some(path) = path {
+                if let Err(err) = updater::restart_appimage(&path) {
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_update_status(err.into());
+                    }
+                }
+            }
+        });
+    }
+
+    // Delayed startup update check so it never slows down app launch
+    {
+        let rt_h = rt.handle().clone();
+        let ui_w = ui.as_weak();
+        let rel_store = Arc::clone(&pending_release);
+        rt_h.spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            if let Ok(Some(info)) = updater::check_for_update(env!("CARGO_PKG_VERSION")).await {
+                if updater::load_skipped_version().as_deref() == Some(info.version.as_str()) {
+                    return;
+                }
+                let _ = ui_w.upgrade_in_event_loop(move |u| {
+                    let can_self = info.is_appimage_runtime && info.appimage_url.is_some();
+                    u.set_update_version(info.version.clone().into());
+                    u.set_update_notes(info.notes.clone().into());
+                    u.set_update_url(info.html_url.clone().into());
+                    u.set_update_can_self_install(can_self);
+                    u.set_update_available(true);
+                    u.set_update_status(if can_self {
+                        "Ready to download AppImage update".into()
+                    } else {
+                        format!("Download available at {}", info.html_url).into()
+                    });
+                    if let Ok(mut g) = rel_store.lock() {
+                        *g = Some(info);
+                    }
+                });
+            }
+        });
+    }
 
     let ui_weak = ui.as_weak();
     let sd_bg = Arc::clone(&speed_dial_tracks);

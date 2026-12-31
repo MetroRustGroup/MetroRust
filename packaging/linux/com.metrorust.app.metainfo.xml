@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.metrorust.app</id>
+  <name>MetroRust</name>
+  <summary>YouTube Music desktop client in Rust</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      MetroRust is a fast, lightweight desktop music player inspired by Metrolist,
+      built in Rust with Slint and YouTube Music integration, synced/unsynced lyrics,
+      dynamic album-art theming, and MPRIS media controls.
+    </p>
+  </description>
+  <launchable type="desktop-id">metrorust.desktop</launchable>
+  <provides>
+    <binary>metro-cli</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-31">
+      <description>
+        <p>Initial Linux x64 AppImage release.</p>
+      </description>
+    </release>
+  </releases>
+</component>
