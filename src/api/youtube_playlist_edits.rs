@@ -1,0 +1,144 @@
+use crate::auth::youtube_session::YouTubeAuthSession;
+use crate::network::bounded_response::body_as_text_limited;
+use crate::network::http_client_provider::shared_http;
+use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use serde_json::{Value, json};
+
+pub struct YouTubePlaylistEdits;
+
+impl YouTubePlaylistEdits {
+    pub async fn create_playlist(
+        session: &YouTubeAuthSession,
+        title: &str,
+        privacy_status: &str,
+        video_ids: &[String],
+    ) -> Result<String, String> {
+        ensure_allowed_by_offline_mode("music.youtube.com").map_err(|e| e.to_string())?;
+        let auth = session
+            .authorization_header("https://music.youtube.com")
+            .ok_or_else(|| "Missing SAPISID authorization".to_string())?;
+        let payload = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20250219.01.00",
+                }
+            },
+            "title": title,
+            "privacyStatus": privacy_status,
+            "videoIds": video_ids,
+        });
+        let payload_json = serde_json::to_string(&payload)
+            .map_err(|e| format!("Create playlist serialize error: {e}"))?;
+        let resp = shared_http()
+            .post("https://music.youtube.com/youtubei/v1/playlist/create")
+            .header("authorization", auth)
+            .header("cookie", &session.cookie)
+            .header("origin", "https://music.youtube.com")
+            .header("content-type", "application/json")
+            .body(payload_json)
+            .send()
+            .await
+            .map_err(|e| format!("Create playlist HTTP error: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Create playlist failed with HTTP {}", resp.status()));
+        }
+        let text = body_as_text_limited(resp, 1024 * 1024)
+            .await
+            .map_err(|e| format!("Create playlist body error: {e}"))?
+            .ok_or_else(|| "Create playlist response exceeded byte limit".to_string())?;
+        let body: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("Create playlist JSON error: {e}"))?;
+        body.get("playlistId")
+            .and_then(Value::as_str)
+            .map(ToString::to_string)
+            .ok_or_else(|| "Create playlist response missing playlistId".to_string())
+    }
+
+    pub async fn add_to_playlist(
+        session: &YouTubeAuthSession,
+        playlist_id: &str,
+        video_ids: &[String],
+    ) -> Result<(), String> {
+        let actions: Vec<Value> = video_ids
+            .iter()
+            .map(|id| {
+                json!({
+                    "action": "ACTION_ADD_VIDEO",
+                    "addedVideoId": id,
+                })
+            })
+            .collect();
+        Self::edit_playlist(session, playlist_id, actions).await
+    }
+
+    pub async fn remove_from_playlist(
+        session: &YouTubeAuthSession,
+        playlist_id: &str,
+        video_id: &str,
+        set_video_id: &str,
+    ) -> Result<(), String> {
+        let actions = vec![json!({
+            "action": "ACTION_REMOVE_VIDEO",
+            "removedVideoId": video_id,
+            "setVideoId": set_video_id,
+        })];
+        Self::edit_playlist(session, playlist_id, actions).await
+    }
+
+    pub async fn move_in_playlist(
+        session: &YouTubeAuthSession,
+        playlist_id: &str,
+        set_video_id: &str,
+        moved_before_set_video_id: Option<&str>,
+    ) -> Result<(), String> {
+        let mut action = serde_json::Map::new();
+        action.insert("action".to_string(), json!("ACTION_MOVE_VIDEO_BEFORE"));
+        action.insert("setVideoId".to_string(), json!(set_video_id));
+        if let Some(before) = moved_before_set_video_id {
+            action.insert("movedVideoBeforeSetVideoId".to_string(), json!(before));
+        }
+        Self::edit_playlist(session, playlist_id, vec![Value::Object(action)]).await
+    }
+
+    pub async fn edit_playlist(
+        session: &YouTubeAuthSession,
+        playlist_id: &str,
+        actions: Vec<Value>,
+    ) -> Result<(), String> {
+        if actions.is_empty() {
+            return Ok(());
+        }
+        ensure_allowed_by_offline_mode("music.youtube.com").map_err(|e| e.to_string())?;
+        let auth = session
+            .authorization_header("https://music.youtube.com")
+            .ok_or_else(|| "Missing SAPISID authorization".to_string())?;
+        let pid = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+        let payload = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20250219.01.00",
+                }
+            },
+            "playlistId": pid,
+            "actions": actions,
+        });
+        let payload_json = serde_json::to_string(&payload)
+            .map_err(|e| format!("Edit playlist serialize error: {e}"))?;
+        let resp = shared_http()
+            .post("https://music.youtube.com/youtubei/v1/browse/edit_playlist")
+            .header("authorization", auth)
+            .header("cookie", &session.cookie)
+            .header("origin", "https://music.youtube.com")
+            .header("content-type", "application/json")
+            .body(payload_json)
+            .send()
+            .await
+            .map_err(|e| format!("Edit playlist HTTP error: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Edit playlist failed with HTTP {}", resp.status()));
+        }
+        Ok(())
+    }
+}

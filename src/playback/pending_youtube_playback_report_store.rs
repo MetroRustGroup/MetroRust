@@ -1,0 +1,222 @@
+use crate::storage::app_cache_dir;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+pub const MAX_PENDING_REPORTS: usize = 1_000;
+pub const MAX_PENDING_PINGS: usize = 50_000;
+const BASE_RETRY_MS: u64 = 30_000;
+const MAX_RETRY_MS: u64 = 60 * 60 * 1_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PendingYouTubePlaybackPing {
+    Start {
+        offset_ms: u64,
+        current_media_time_ms: u64,
+    },
+    Watchtime {
+        offset_ms: u64,
+        start_seconds: String,
+        end_seconds: String,
+        current_media_time_ms: u64,
+        real_time_ms: u64,
+        #[serde(rename = "final")]
+        is_final: bool,
+        segments: Vec<(u64, u64)>,
+    },
+}
+
+impl PendingYouTubePlaybackPing {
+    pub fn offset_ms(&self) -> u64 {
+        match self {
+            Self::Start { offset_ms, .. } | Self::Watchtime { offset_ms, .. } => *offset_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingYouTubePlaybackReport {
+    pub id: String,
+    pub account_key: String,
+    pub video_id: String,
+    pub client_playback_nonce: String,
+    pub format: Option<i32>,
+    pub pings: Vec<PendingYouTubePlaybackPing>,
+    pub last_acknowledged_offset_ms: u64,
+    pub attempt_count: u32,
+    pub next_attempt_at_ms: u64,
+}
+
+impl PendingYouTubePlaybackReport {
+    pub fn next_attempt(&self, now_ms: u64) -> Self {
+        let attempts = self.attempt_count.saturating_add(1);
+        let shift = attempts.saturating_sub(1).min(6);
+        let backoff = (BASE_RETRY_MS.saturating_mul(1u64 << shift)).min(MAX_RETRY_MS);
+        let mut copy = self.clone();
+        copy.attempt_count = attempts;
+        copy.next_attempt_at_ms = now_ms.saturating_add(backoff);
+        copy
+    }
+}
+
+struct StoreState {
+    generation: u64,
+    entries: Vec<PendingYouTubePlaybackReport>,
+}
+
+static REPORT_STORE: OnceLock<Mutex<StoreState>> = OnceLock::new();
+
+fn store_path() -> PathBuf {
+    app_cache_dir().join("pending_youtube_playback_reports.json")
+}
+
+fn load_entries() -> Vec<PendingYouTubePlaybackReport> {
+    let Ok(raw) = fs::read_to_string(store_path()) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_entries(entries: &[PendingYouTubePlaybackReport]) {
+    let path = store_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(entries) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn store() -> &'static Mutex<StoreState> {
+    REPORT_STORE.get_or_init(|| {
+        Mutex::new(StoreState {
+            generation: 0,
+            entries: load_entries(),
+        })
+    })
+}
+
+pub struct PendingYouTubePlaybackReportStore;
+
+impl PendingYouTubePlaybackReportStore {
+    pub fn generation() -> u64 {
+        store().lock().expect("Report store lock poisoned").generation
+    }
+
+    pub fn all() -> Vec<PendingYouTubePlaybackReport> {
+        store()
+            .lock()
+            .expect("Report store lock poisoned")
+            .entries
+            .clone()
+    }
+
+    pub fn append(
+        report: PendingYouTubePlaybackReport,
+        ping: PendingYouTubePlaybackPing,
+        expected_generation: u64,
+        replaced_report_ids: &HashSet<String>,
+    ) -> bool {
+        let mut guard = store().lock().expect("Report store lock poisoned");
+        if expected_generation != guard.generation {
+            return false;
+        }
+        let prev_len = guard.entries.len();
+        guard.entries.retain(|e| {
+            !(e.id != report.id
+                && replaced_report_ids.contains(&e.id)
+                && e.account_key == report.account_key)
+        });
+        let total_pings: usize = guard.entries.iter().map(|e| e.pings.len()).sum();
+
+        if let Some(pos) = guard.entries.iter().position(|e| e.id == report.id) {
+            if guard.entries[pos].pings.contains(&ping) {
+                if guard.entries.len() != prev_len {
+                    save_entries(&guard.entries);
+                }
+                return true;
+            }
+            if total_pings >= MAX_PENDING_PINGS {
+                return false;
+            }
+            let mut updated = guard.entries.remove(pos);
+            updated.pings.push(ping);
+            guard.entries.push(updated);
+        } else {
+            if guard.entries.len() >= MAX_PENDING_REPORTS || total_pings >= MAX_PENDING_PINGS {
+                return false;
+            }
+            let mut new_report = report;
+            new_report.pings = vec![ping];
+            guard.entries.push(new_report);
+        }
+
+        save_entries(&guard.entries);
+        true
+    }
+
+    pub fn upsert(report: PendingYouTubePlaybackReport) {
+        let mut guard = store().lock().expect("Report store lock poisoned");
+        if !guard.entries.iter().any(|e| e.id == report.id)
+            && guard.entries.len() >= MAX_PENDING_REPORTS
+        {
+            return;
+        }
+        guard.entries.retain(|e| e.id != report.id);
+        guard.entries.push(report);
+        save_entries(&guard.entries);
+    }
+
+    pub fn mark_retry(id: &str, now_ms: u64) {
+        let mut guard = store().lock().expect("Report store lock poisoned");
+        for entry in &mut guard.entries {
+            if entry.id == id {
+                *entry = entry.next_attempt(now_ms);
+            }
+        }
+        save_entries(&guard.entries);
+    }
+
+    pub fn remove_all(ids: &HashSet<String>, expected_generation: u64) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut guard = store().lock().expect("Report store lock poisoned");
+        if expected_generation != guard.generation {
+            return;
+        }
+        guard.entries.retain(|e| !ids.contains(&e.id));
+        save_entries(&guard.entries);
+    }
+
+    pub fn remove_ping(id: &str, ping: &PendingYouTubePlaybackPing, retain_empty: bool) {
+        let mut guard = store().lock().expect("Report store lock poisoned");
+        let mut next = Vec::with_capacity(guard.entries.len());
+        for mut report in guard.entries.drain(..) {
+            if report.id != id {
+                next.push(report);
+                continue;
+            }
+            if let Some(idx) = report.pings.iter().position(|p| p == ping) {
+                report.pings.remove(idx);
+            }
+            report.last_acknowledged_offset_ms = ping.offset_ms();
+            if !report.pings.is_empty() || retain_empty {
+                next.push(report);
+            }
+        }
+        guard.entries = next;
+        save_entries(&guard.entries);
+    }
+
+    pub fn clear() {
+        let mut guard = store().lock().expect("Report store lock poisoned");
+        guard.generation = guard.generation.saturating_add(1);
+        guard.entries.clear();
+        save_entries(&guard.entries);
+    }
+}

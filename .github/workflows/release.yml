@@ -77,15 +77,12 @@ jobs:
       - name: Build Windows release binary
         run: cargo build --release --locked
 
-      - name: Prepare Windows installer icon and build Installer-windows-x64.exe
+      - name: Build Installer-windows-x64.exe
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           if (-not $version) { $version = "0.1.0" }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-
-          python -m pip install --quiet pillow
-          python -c "from PIL import Image; Image.open('packaging/linux/metrorust.png').save('dist/metrorust.ico', format='ICO', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
 
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {

@@ -224,15 +224,8 @@ mod tests {
             id: id.into(),
             title: id.into(),
             artist: "Artist".into(),
-            artist_id: None,
-            album: None,
-            album_id: None,
             duration_seconds: Some(120),
-            thumbnail_url: None,
-            is_unavailable: false,
-            is_recommended: false,
-            is_manually_added: false,
-            queue_playlist: None,
+            ..Default::default()
         }
     }
 
