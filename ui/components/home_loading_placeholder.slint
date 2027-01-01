@@ -1,4 +1,26 @@
+// Exact Metrolist HomeLoadingPlaceholder.kt shimmer skeletons (chips + Speed Dial + 3 carousel shelves).
 import { SkeletonBox } from "loading_shimmer.slint";
+
+export component ChipShelfSkeleton inherits Rectangle {
+    in property <float> shimmer-pos: 0.0;
+    height: 48px;
+    background: transparent;
+    clip: true;
+
+    HorizontalLayout {
+        y: 8px;
+        height: 32px;
+        spacing: 8px;
+        alignment: start;
+
+        for w in [72px, 96px, 64px, 88px, 76px, 104px, 68px] : SkeletonBox {
+            width: w;
+            height: 32px;
+            border-radius: 16px;
+            shimmer-pos: root.shimmer-pos;
+        }
+    }
+}
 
 export component SpeedDialSkeleton inherits Rectangle {
     in property <int> rows: 3;
@@ -19,6 +41,55 @@ export component SpeedDialSkeleton inherits Rectangle {
         visible: floor(idx / root.rows) < root.cols;
         border-radius: 12px;
         shimmer-pos: root.shimmer-pos;
+    }
+}
+
+export component CarouselShelfSkeleton inherits Rectangle {
+    in property <length> tile-size: 156px;
+    in property <length> gap: 12px;
+    in property <float> shimmer-pos: 0.0;
+
+    height: 54px + root.tile-size + 46px;
+    background: transparent;
+    clip: true;
+
+    SkeletonBox {
+        x: 0px;
+        y: 12px;
+        width: 168px;
+        height: 22px;
+        border-radius: 8px;
+        shimmer-pos: root.shimmer-pos;
+    }
+
+    HorizontalLayout {
+        x: 0px;
+        y: 54px;
+        spacing: root.gap;
+        alignment: start;
+
+        for idx in [0, 1, 2, 3, 4, 5, 6] : VerticalLayout {
+            width: root.tile-size;
+            spacing: 6px;
+            SkeletonBox {
+                width: root.tile-size;
+                height: root.tile-size;
+                border-radius: 12px;
+                shimmer-pos: root.shimmer-pos;
+            }
+            SkeletonBox {
+                width: root.tile-size * 0.85;
+                height: 14px;
+                border-radius: 7px;
+                shimmer-pos: root.shimmer-pos;
+            }
+            SkeletonBox {
+                width: root.tile-size * 0.55;
+                height: 12px;
+                border-radius: 6px;
+                shimmer-pos: root.shimmer-pos;
+            }
+        }
     }
 }
 

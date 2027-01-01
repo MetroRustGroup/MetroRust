@@ -1,48 +1,259 @@
-// Generic Browse / Explore / Mood & Genre sections screen mirroring BrowseContent.kt.
+// Expanded Home section / Browse list & grid screen mirroring BrowseContent.kt (sectionPage = true) and BrowseScreen.kt.
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme/theme.slint";
-import { YtCardData, YtItemGridCard } from "../components/yt_item_cards.slint";
-import { ArrowBackIcon } from "../icons/metrolist_icons.slint";
+import { TrackItem, HomeCardUi } from "../types.slint";
+import {
+    TrackRow,
+    HomeCarouselCard,
+    HomeVideoCard,
+    GenreCard,
+} from "../components/home_components.slint";
+import { ArrowBackIcon, PlayIcon, ShuffleIcon } from "../icons/metrolist_icons.slint";
 
-export component BrowseContent inherits Rectangle {
-    in property <string> page-title: "Explore";
-    in property <[YtCardData]> items: [];
+export component HomeSectionContent inherits Rectangle {
+    in property <string> section-title: "";
+    // 0 = List (Songs/Episodes/Mixed), 1 = Grid (Playlists/Albums/Artists/Podcasts), 2 = Videos, 3 = Moods & Genres
+    in property <int> section-layout: 0;
+    in property <bool> show-play-shuffle: false;
     in property <bool> loading: false;
+    in property <string> current-video-id: "";
+    in property <[TrackItem]> tracks: [];
+    in property <[HomeCardUi]> cards: [];
 
     callback back-clicked();
-    callback item-clicked(string, string);
+    callback play-all-clicked();
+    callback shuffle-clicked();
+    callback track-clicked(int);
+    callback track-action-clicked(int);
+    callback card-clicked(HomeCardUi);
 
     background: transparent;
 
-    ScrollView {
+    sec-scroll := ScrollView {
         width: 100%;
         height: 100%;
 
+        property <length> pad: 24px;
+        property <length> usable-w: max(320px, sec-scroll.width - 2 * self.pad - 12px);
+
+        // SectionGridCells (~160dp cards, minimum 2 columns) matching Dimensions.kt
+        property <int> grid-cols: max(2, floor((self.usable-w + 16px) / (160px + 16px)));
+        property <length> grid-cell-w: (self.usable-w - (self.grid-cols - 1) * 16px) / self.grid-cols;
+        property <int> grid-rows: max(1, ceil((root.cards.length * 1.0) / self.grid-cols));
+        property <length> grid-row-h: self.grid-cell-w + 52px + 12px;
+
+        // Widescreen Video grid (~216dp cards)
+        property <int> video-cols: max(1, floor((self.usable-w + 16px) / (216px + 16px)));
+        property <length> video-cell-w: (self.usable-w - (self.video-cols - 1) * 16px) / self.video-cols;
+        property <int> video-rows: max(1, ceil((root.cards.length * 1.0) / self.video-cols));
+
+        // Genre categories grid (~230dp cards)
+        property <int> genre-cols: max(1, floor((self.usable-w + 12px) / (230px + 12px)));
+        property <length> genre-cell-w: (self.usable-w - (self.genre-cols - 1) * 12px) / self.genre-cols;
+        property <int> genre-rows: max(1, ceil((root.cards.length * 1.0) / self.genre-cols));
+
         VerticalLayout {
-            padding: 18px;
+            padding-left: sec-scroll.pad;
+            padding-right: sec-scroll.pad;
+            padding-top: 16px;
+            padding-bottom: 28px;
             spacing: 14px;
             alignment: start;
 
+            // Top App Bar header: Back arrow + Section title (matches TwoRowsTopAppBar)
             HorizontalLayout {
+                width: sec-scroll.usable-w;
+                height: 44px;
                 spacing: 12px;
+
                 Rectangle {
-                    width: 36px;
-                    height: 36px;
-                    border-radius: 18px;
-                    background: Theme.surface-high;
-                    b-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back-clicked(); } }
-                    ArrowBackIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: Theme.text-primary; }
+                    width: 38px;
+                    height: 38px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 19px;
+                    background: back-ta.pressed
+                        ? Theme.surface-hover
+                        : (back-ta.has-hover ? Theme.surface-high : transparent);
+                    animate background { duration: 140ms; }
+
+                    back-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.back-clicked(); }
+                    }
+
+                    ArrowBackIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 20px;
+                        tint: Theme.text-primary;
+                    }
                 }
-                Text { text: root.page-title; color: Theme.text-primary; font-size: 22px; font-weight: 800; vertical-alignment: center; }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.section-title;
+                    color: Theme.text-primary;
+                    font-size: 24px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if root.loading : Text {
+                    text: "Refreshing...";
+                    color: Theme.text-secondary;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
             }
 
-            if root.loading : Text { text: "Loading..."; color: Theme.text-secondary; font-size: 13px; }
+            // Play / Shuffle full-width pill buttons for song sections (matches BrowseScreen.kt)
+            if root.show-play-shuffle && root.tracks.length > 0 : HorizontalLayout {
+                width: sec-scroll.usable-w;
+                spacing: 8px;
 
-            HorizontalLayout {
-                spacing: 12px;
-                for item in root.items : YtItemGridCard {
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: play-btn-ta.pressed
+                        ? Theme.accent.darker(14%)
+                        : (play-btn-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent);
+                    animate background { duration: 140ms; }
+
+                    play-btn-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.play-all-clicked(); }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+
+                        PlayIcon {
+                            y: (parent.height - self.height) / 2;
+                            size: 18px;
+                            tint: Theme.on-accent;
+                        }
+                        Text {
+                            text: "Play";
+                            color: Theme.on-accent;
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: shuf-btn-ta.pressed
+                        ? Theme.surface-hover
+                        : (shuf-btn-ta.has-hover ? Theme.surface-high.brighter(12%) : Theme.surface-high);
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    animate background { duration: 140ms; }
+
+                    shuf-btn-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.shuffle-clicked(); }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+
+                        ShuffleIcon {
+                            y: (parent.height - self.height) / 2;
+                            size: 18px;
+                            tint: Theme.text-primary;
+                        }
+                        Text {
+                            text: "Shuffle";
+                            color: Theme.text-primary;
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            if !root.loading && root.tracks.length == 0 && root.cards.length == 0 : VerticalLayout {
+                width: sec-scroll.usable-w;
+                padding-top: 48px;
+                spacing: 8px;
+                Text {
+                    text: "Nothing to show";
+                    color: Theme.text-secondary;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                }
+            }
+
+            // Layout 0: List view (Speed dial, Listen again songs, Quick picks, Song lists, Mixed items)
+            if root.section-layout == 0 && root.tracks.length > 0 : VerticalLayout {
+                width: sec-scroll.usable-w;
+                spacing: 4px;
+                alignment: start;
+
+                for item[idx] in root.tracks : TrackRow {
+                    width: sec-scroll.usable-w;
                     item: item;
-                    clicked(k, id) => { root.item-clicked(k, id); }
+                    is-active: root.current-video-id != "" && item.video-id == root.current-video-id;
+                    action-icon: "⋮";
+                    row-clicked => { root.track-clicked(idx); }
+                    action-clicked => { root.track-action-clicked(idx); }
+                }
+            }
+
+            // Layout 1: Responsive Grid view (Playlists, Albums, Artists, Podcasts, or mixed fallback)
+            if (root.section-layout == 1 || (root.section-layout == 0 && root.tracks.length == 0)) && root.cards.length > 0 : Rectangle {
+                width: sec-scroll.usable-w;
+                height: sec-scroll.grid-rows * sec-scroll.grid-row-h;
+                background: transparent;
+
+                for card[idx] in root.cards : HomeCarouselCard {
+                    x: mod(idx, sec-scroll.grid-cols) * (sec-scroll.grid-cell-w + 16px);
+                    y: floor(idx / sec-scroll.grid-cols) * sec-scroll.grid-row-h;
+                    card-size: sec-scroll.grid-cell-w;
+                    card: card;
+                    is-active: root.current-video-id != "" && card.id == root.current-video-id;
+                    clicked => { root.card-clicked(card); }
+                }
+            }
+
+            // Layout 2: Videos Grid view
+            if root.section-layout == 2 && root.cards.length > 0 : Rectangle {
+                width: sec-scroll.usable-w;
+                height: sec-scroll.video-rows * 184px;
+                background: transparent;
+
+                for card[idx] in root.cards : HomeVideoCard {
+                    x: mod(idx, sec-scroll.video-cols) * (sec-scroll.video-cell-w + 16px);
+                    y: floor(idx / sec-scroll.video-cols) * 184px;
+                    width: sec-scroll.video-cell-w;
+                    card: card;
+                    is-active: root.current-video-id != "" && card.id == root.current-video-id;
+                    clicked => { root.card-clicked(card); }
+                }
+            }
+
+            // Layout 3: Moods & Genres Grid view
+            if root.section-layout == 3 && root.cards.length > 0 : Rectangle {
+                width: sec-scroll.usable-w;
+                height: sec-scroll.genre-rows * 62px;
+                background: transparent;
+
+                for card[idx] in root.cards : GenreCard {
+                    x: mod(idx, sec-scroll.genre-cols) * (sec-scroll.genre-cell-w + 12px);
+                    y: floor(idx / sec-scroll.genre-cols) * 62px;
+                    width: sec-scroll.genre-cell-w;
+                    height: 52px;
+                    title: card.title;
+                    clicked => { root.card-clicked(card); }
                 }
             }
         }

@@ -31,7 +31,9 @@ impl YouTubeBrowseOperations {
             json!({
                 "client": {
                     "clientName": "WEB_REMIX",
-                    "clientVersion": "1.20250219.01.00",
+                    "clientVersion": "1.20260101.01.00",
+                    "hl": "en",
+                    "gl": "US",
                 }
             }),
         );
@@ -52,10 +54,17 @@ impl YouTubeBrowseOperations {
         let mut req = shared_http()
             .post(&url)
             .header("origin", "https://music.youtube.com")
+            .header("x-origin", "https://music.youtube.com")
+            .header("referer", "https://music.youtube.com/")
             .header("content-type", "application/json")
             .body(body_json);
         if let Some(sess) = session {
-            req = req.header("cookie", &sess.cookie);
+            req = req
+                .header("cookie", &sess.cookie)
+                .header("x-goog-authuser", sess.auth_user_clean());
+            if let Some(visitor) = sess.visitor_data.as_deref().filter(|s| !s.is_empty()) {
+                req = req.header("x-goog-visitor-id", visitor);
+            }
             if let Some(auth) = sess.authorization_header("https://music.youtube.com") {
                 req = req.header("authorization", auth);
             }

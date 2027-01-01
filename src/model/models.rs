@@ -633,6 +633,26 @@ pub enum PlaybackStatus {
 #[derive(Debug, Clone)]
 pub enum Command {
     LoadHome { force_refresh: bool },
+    LoadHomeChip {
+        chip_title: Option<String>,
+        params: Option<String>,
+    },
+    OpenHomeItem {
+        kind: String,
+        id: String,
+        params: Option<String>,
+        title: String,
+        subtitle: String,
+        thumbnail_url: Option<String>,
+    },
+    FetchHomeSectionBrowse {
+        request_id: u64,
+        browse_id: String,
+        params: Option<String>,
+        title: String,
+    },
+    PlayTracks(Vec<Track>),
+    ShuffleTracks(Vec<Track>),
     Search(String),
     SearchSuggestions(String),
     SetAutoplay(bool),
@@ -682,6 +702,16 @@ pub struct AuthStatusInfo {
 #[derive(Debug, Clone)]
 pub enum Event {
     HomeLoaded(Vec<Track>),
+    HomePageLoaded {
+        chips: Vec<Chip>,
+        sections: Vec<HomeSection>,
+        selected_chip: Option<String>,
+    },
+    HomeSectionBrowseLoaded {
+        request_id: u64,
+        title: String,
+        sections: Vec<HomeSection>,
+    },
     LibraryUpdated {
         liked: Vec<Track>,
         history: Vec<Track>,

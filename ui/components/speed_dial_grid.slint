@@ -1,17 +1,23 @@
+// Exact Metrolist SpeedDialGrid.kt: 3-row row-major grid, Surprise Dice, status badges, pin indicator & scroll controls.
 import { TrackItem } from "../types.slint";
+import { Theme } from "../theme/theme.slint";
 import { SuggestionTile } from "home_components.slint";
 import { ChevronLeftIcon, ChevronRightIcon } from "../icons/metrolist_icons.slint";
 
 export component SpeedDialSurpriseTile inherits Rectangle {
+    in property <bool> is-pinned: false;
+    in property <bool> highlighted: false;
     callback clicked();
 
     border-radius: 12px;
-    background: ta.pressed ? #50505a : (ta.has-hover ? #45454e : #3a3a42);
+    background: ta.pressed ? #54545a : (ta.has-hover ? #4d4d54 : #46464a);
+    border-width: root.highlighted ? 2.5px : 0px;
+    border-color: Theme.accent;
     animate background { duration: 150ms; easing: ease-out; }
 
-    property <length> pip-size: max(10px, min(18px, self.width * 0.125));
-    property <length> pip-offset: self.width * 0.24;
-    property <color> pip-color: #d6d6de;
+    property <length> pip-size: max(10px, min(17px, self.width * 0.115));
+    property <length> pip-offset: self.width * 0.22;
+    property <color> pip-color: root.highlighted ? Theme.accent : #d4d4da;
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -62,6 +68,22 @@ export component SpeedDialSurpriseTile inherits Rectangle {
         border-radius: root.pip-size / 2;
         background: root.pip-color;
     }
+
+    if root.is-pinned : Rectangle {
+        x: parent.width - self.width - 6px;
+        y: 6px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: #000000a6;
+        Text {
+            text: "•";
+            color: #ffffff;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
 }
 
 export component SpeedDialGrid inherits Rectangle {
@@ -71,6 +93,7 @@ export component SpeedDialGrid inherits Rectangle {
     in property <length> tile-size: 156px;
     in property <length> gap: 8px;
     in property <bool> show-surprise: true;
+    in property <bool> surprise-pinned: false;
     callback item-clicked(int);
     callback queue-clicked(int);
     callback surprise-clicked();
@@ -92,99 +115,110 @@ export component SpeedDialGrid inherits Rectangle {
     background: transparent;
     clip: true;
 
-    TouchArea {
-        width: 100%;
-        height: 100%;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: 12px;
+        clip: true;
+        background: transparent;
 
-        scroll-event(ev) => {
-            if (abs(ev.delta-x) > abs(ev.delta-y) && abs(ev.delta-x) > 0px) {
-                root.raw-scroll-x = max(root.min-scroll-x, min(0px, root.scroll-x + ev.delta-x));
-                return accept;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+
+            scroll-event(ev) => {
+                if (abs(ev.delta-x) > abs(ev.delta-y) && abs(ev.delta-x) > 0px) {
+                    root.raw-scroll-x = max(root.min-scroll-x, min(0px, root.scroll-x + ev.delta-x));
+                    return accept;
+                }
+                return reject;
             }
-            return reject;
-        }
 
-        Rectangle {
-            x: root.scroll-x;
-            y: 0px;
-            width: root.grid-w;
-            height: root.height;
-            background: transparent;
-
-            animate x { duration: 180ms; easing: ease-out; }
-
-            if root.show-surprise : SpeedDialSurpriseTile {
-                x: 0px;
+            Rectangle {
+                x: root.scroll-x;
                 y: 0px;
-                width: root.tile-size;
-                height: root.tile-size;
-                clicked => { root.surprise-clicked(); }
-            }
+                width: root.grid-w;
+                height: parent.height;
+                background: transparent;
 
-            // Row-major horizontal layout matching SpeedDialRowMajorSlots in SpeedDialGrid.kt
-            for item[idx] in root.items : SuggestionTile {
-                property <int> slot: idx + root.offset;
-                x: floor(self.slot / root.rows) * (root.tile-size + root.gap);
-                y: mod(self.slot, root.rows) * (root.tile-size + root.gap);
-                width: root.tile-size;
-                height: root.tile-size;
-                visible: self.slot < root.display-slots;
-                item: item;
-                is-active: false;
-                show-artist: false;
-                tile-clicked => { root.item-clicked(idx); }
-                queue-clicked => { root.queue-clicked(idx); }
-            }
-        }
-    }
+                animate x { duration: 180ms; easing: ease-out; }
 
-    if root.scroll-x < -2px : Rectangle {
-        x: 8px;
-        y: (parent.height - self.height) / 2;
-        width: 34px;
-        height: 34px;
-        border-radius: 17px;
-        background: sd-prev-ta.has-hover ? #2e2e36e6 : #1e1e24cc;
-        border-width: 1px;
-        border-color: #ffffff24;
+                if root.show-surprise : SpeedDialSurpriseTile {
+                    x: 0px;
+                    y: 0px;
+                    width: root.tile-size;
+                    height: root.tile-size;
+                    is-pinned: root.surprise-pinned;
+                    clicked => { root.surprise-clicked(); }
+                }
 
-        sd-prev-ta := TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                root.raw-scroll-x = min(0px, root.scroll-x + (root.tile-size + root.gap) * 3);
+                // Row-major horizontal layout matching SpeedDialRowMajorSlots in SpeedDialGrid.kt
+                for item[idx] in root.items : SuggestionTile {
+                    property <int> slot: idx + root.offset;
+                    x: floor(self.slot / root.rows) * (root.tile-size + root.gap);
+                    y: mod(self.slot, root.rows) * (root.tile-size + root.gap);
+                    width: root.tile-size;
+                    height: root.tile-size;
+                    visible: self.slot < root.display-slots;
+                    item: item;
+                    is-active: root.current-video-id != "" && item.video-id == root.current-video-id;
+                    show-artist: false;
+                    tile-clicked => { root.item-clicked(idx); }
+                    queue-clicked => { root.queue-clicked(idx); }
+                }
             }
         }
 
-        ChevronLeftIcon {
-            x: (parent.width - self.width) / 2;
+        if root.scroll-x < -2px : Rectangle {
+            x: 8px;
             y: (parent.height - self.height) / 2;
-            size: 20px;
-            tint: #ffffff;
-        }
-    }
+            width: 34px;
+            height: 34px;
+            border-radius: 17px;
+            background: sd-prev-ta.has-hover ? #2e2e36ee : #141418d4;
+            border-width: 1px;
+            border-color: #ffffff24;
 
-    if root.grid-w > self.width && root.scroll-x > root.min-scroll-x + 2px : Rectangle {
-        x: parent.width - 42px;
-        y: (parent.height - self.height) / 2;
-        width: 34px;
-        height: 34px;
-        border-radius: 17px;
-        background: sd-next-ta.has-hover ? #2e2e36e6 : #1e1e24cc;
-        border-width: 1px;
-        border-color: #ffffff24;
+            sd-prev-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.raw-scroll-x = min(0px, root.scroll-x + (root.tile-size + root.gap) * 3);
+                }
+            }
 
-        sd-next-ta := TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                root.raw-scroll-x = max(root.min-scroll-x, root.scroll-x - (root.tile-size + root.gap) * 3);
+            ChevronLeftIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 20px;
+                tint: #ffffff;
             }
         }
 
-        ChevronRightIcon {
-            x: (parent.width - self.width) / 2;
+        if root.grid-w > self.width && root.scroll-x > root.min-scroll-x + 2px : Rectangle {
+            x: parent.width - 42px;
             y: (parent.height - self.height) / 2;
-            size: 20px;
-            tint: #ffffff;
+            width: 34px;
+            height: 34px;
+            border-radius: 17px;
+            background: sd-next-ta.has-hover ? #2e2e36ee : #141418d4;
+            border-width: 1px;
+            border-color: #ffffff24;
+
+            sd-next-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.raw-scroll-x = max(root.min-scroll-x, root.scroll-x - (root.tile-size + root.gap) * 3);
+                }
+            }
+
+            ChevronRightIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 20px;
+                tint: #ffffff;
+            }
         }
     }
 }

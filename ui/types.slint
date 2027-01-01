@@ -19,6 +19,39 @@ export struct StatArtistItem {
     rank: int,
 }
 
+export struct HomeChipUi {
+    title: string,
+    params: string,
+    browse-id: string,
+    selected: bool,
+}
+
+export struct HomeCardUi {
+    id: string,
+    title: string,
+    subtitle: string,
+    kind: string, // "song", "video", "album", "artist", "playlist", "podcast", "episode", "browse"
+    params: string,
+    cover: image,
+    has-cover: bool,
+    is-liked: bool,
+    is-explicit: bool,
+}
+
+export struct HomeShelfUi {
+    key: string,
+    title: string,
+    label: string,
+    browse-id: string,
+    params: string,
+    style: int, // 0=Carousel/Similar/Album, 1=SongGrid, 2=VideoShelf, 3=MoodsAndGenres
+    has-header-art: bool,
+    header-art: image,
+    header-artist: bool,
+    can-play-all: bool,
+    items: [HomeCardUi],
+}
+
 export global SongMenu {
     in-out property <bool> open: false;
     in-out property <TrackItem> track;

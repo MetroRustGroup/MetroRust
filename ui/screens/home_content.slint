@@ -1,33 +1,319 @@
+// Full Metrolist HomeContent.kt 1:1 desktop layout: Filter Chips, Speed Dial Grid, Dynamic FEmusic_home / Explore shelves,
+// Listen Again carousel, Quick Picks song grid, Wrapped card, and shimmer skeleton placeholders.
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme/theme.slint";
-import { TrackItem, SongMenu } from "../types.slint";
+import { TrackItem, SongMenu, HomeChipUi, HomeCardUi, HomeShelfUi } from "../types.slint";
 import { ChipShelf } from "../components/chip_shelf.slint";
-import { SectionTitle, TrackRow } from "../components/home_components.slint";
+import {
+    SectionTitle,
+    TrackRow,
+    GenreCard,
+    HomeCarouselCard,
+    HomeVideoCard,
+} from "../components/home_components.slint";
 import { SpeedDialGrid } from "../components/speed_dial_grid.slint";
-import { SpeedDialSkeleton, TrendingRowsSkeleton } from "../components/home_loading_placeholder.slint";
-import { ChevronLeftIcon, ChevronRightIcon, FavoriteIcon } from "../icons/metrolist_icons.slint";
+import {
+    ChipShelfSkeleton,
+    SpeedDialSkeleton,
+    CarouselShelfSkeleton,
+} from "../components/home_loading_placeholder.slint";
+import { WrappedHomeCard } from "../wrapped/wrapped_home_card.slint";
+import { ChevronLeftIcon, ChevronRightIcon } from "../icons/metrolist_icons.slint";
+
+component HomeDynamicShelfView inherits Rectangle {
+    in property <HomeShelfUi> shelf;
+    in property <string> current-video-id: "";
+    in property <length> container-w: 960px;
+
+    callback item-clicked(HomeCardUi);
+    callback open-section-browse();
+
+    property <length> raw-scroll-x: 0px;
+    property <length> card-step: root.shelf.style == 2 ? 228px : (root.shelf.style == 3 ? 236px : 164px);
+    property <int> col-count: root.shelf.style == 3
+        ? max(1, ceil((root.shelf.items.length * 1.0) / 4.0))
+        : root.shelf.items.length;
+    property <length> track-w: max(0px, self.col-count * self.card-step - 12px);
+    property <length> min-scroll-x: min(0px, root.container-w - self.track-w);
+    property <length> scroll-x: max(self.min-scroll-x, min(0px, self.raw-scroll-x));
+
+    // Song grid geometry for style == 1
+    property <int> song-cols: root.container-w >= 760px ? 3 : 2;
+    property <int> song-rows: max(1, ceil((root.shelf.items.length * 1.0) / self.song-cols));
+    property <length> song-col-w: (root.container-w - (self.song-cols - 1) * 16px) / self.song-cols;
+
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 10px;
+
+        SectionTitle {
+            title: root.shelf.title;
+            label: root.shelf.label;
+            has-artwork: root.shelf.has-header-art;
+            artwork: root.shelf.header-art;
+            is-artist-endpoint: root.shelf.header-artist;
+            show-action: root.shelf.browse-id != "" || root.shelf.items.length > 0;
+            action-clicked => { root.open-section-browse(); }
+        }
+
+        // Style 0: Standard Square/Circular Carousel & Similar To shelves
+        if root.shelf.style == 0 : wrap0 := Rectangle {
+            height: 204px;
+            clip: true;
+
+            TouchArea {
+                width: 100%;
+                height: 100%;
+                scroll-event(ev) => {
+                    if (abs(ev.delta-x) > abs(ev.delta-y) && abs(ev.delta-x) > 0px) {
+                        root.raw-scroll-x = max(root.min-scroll-x, min(0px, root.scroll-x + ev.delta-x));
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                Rectangle {
+                    x: root.scroll-x;
+                    y: 0px;
+                    width: root.track-w;
+                    height: 204px;
+                    animate x { duration: 180ms; easing: ease-out; }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+
+                        for card in root.shelf.items : HomeCarouselCard {
+                            card: card;
+                            is-active: root.current-video-id != "" && card.id == root.current-video-id;
+                            clicked => { root.item-clicked(card); }
+                        }
+                    }
+                }
+            }
+
+            if root.scroll-x < -2px : Rectangle {
+                x: 8px;
+                y: 64px;
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: p0-ta.has-hover ? #2e2e36ee : #141418d4;
+                border-width: 1px;
+                border-color: #ffffff24;
+                p0-ta := TouchArea { mouse-cursor: pointer; clicked => { root.raw-scroll-x = min(0px, root.scroll-x + 492px); } }
+                ChevronLeftIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+            }
+
+            if root.track-w > root.container-w && root.scroll-x > root.min-scroll-x + 2px : Rectangle {
+                x: parent.width - 42px;
+                y: 64px;
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: n0-ta.has-hover ? #2e2e36ee : #141418d4;
+                border-width: 1px;
+                border-color: #ffffff24;
+                n0-ta := TouchArea { mouse-cursor: pointer; clicked => { root.raw-scroll-x = max(root.min-scroll-x, root.scroll-x - 492px); } }
+                ChevronRightIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+            }
+        }
+
+        // Style 1: Song Grid (3 columns desktop)
+        if root.shelf.style == 1 : Rectangle {
+            height: root.song-rows * 60px + max(0, root.song-rows - 1) * 4px;
+            background: transparent;
+
+            for card[idx] in root.shelf.items : TrackRow {
+                x: mod(idx, root.song-cols) * (root.song-col-w + 16px);
+                y: floor(idx / root.song-cols) * 64px;
+                width: root.song-col-w;
+                height: 60px;
+                item: {
+                    video-id: card.id,
+                    title: card.title,
+                    artist: card.subtitle,
+                    duration: "",
+                    cover: card.cover,
+                    has-cover: card.has-cover,
+                    is-liked: card.is-liked,
+                };
+                is-active: root.current-video-id != "" && card.id == root.current-video-id;
+                action-icon: "⋮";
+                row-clicked => { root.item-clicked(card); }
+                action-clicked => { root.item-clicked(card); }
+            }
+        }
+
+        // Style 2: Video Shelf (16:9 widescreen cards)
+        if root.shelf.style == 2 : wrap2 := Rectangle {
+            height: 176px;
+            clip: true;
+
+            TouchArea {
+                width: 100%;
+                height: 100%;
+                scroll-event(ev) => {
+                    if (abs(ev.delta-x) > abs(ev.delta-y) && abs(ev.delta-x) > 0px) {
+                        root.raw-scroll-x = max(root.min-scroll-x, min(0px, root.scroll-x + ev.delta-x));
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                Rectangle {
+                    x: root.scroll-x;
+                    y: 0px;
+                    width: root.track-w;
+                    height: 176px;
+                    animate x { duration: 180ms; easing: ease-out; }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+
+                        for card in root.shelf.items : HomeVideoCard {
+                            card: card;
+                            is-active: root.current-video-id != "" && card.id == root.current-video-id;
+                            clicked => { root.item-clicked(card); }
+                        }
+                    }
+                }
+            }
+
+            if root.scroll-x < -2px : Rectangle {
+                x: 8px;
+                y: 44px;
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: p2-ta.has-hover ? #2e2e36ee : #141418d4;
+                border-width: 1px;
+                border-color: #ffffff24;
+                p2-ta := TouchArea { mouse-cursor: pointer; clicked => { root.raw-scroll-x = min(0px, root.scroll-x + 456px); } }
+                ChevronLeftIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+            }
+
+            if root.track-w > root.container-w && root.scroll-x > root.min-scroll-x + 2px : Rectangle {
+                x: parent.width - 42px;
+                y: 44px;
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: n2-ta.has-hover ? #2e2e36ee : #141418d4;
+                border-width: 1px;
+                border-color: #ffffff24;
+                n2-ta := TouchArea { mouse-cursor: pointer; clicked => { root.raw-scroll-x = max(root.min-scroll-x, root.scroll-x - 456px); } }
+                ChevronRightIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+            }
+        }
+
+        // Style 3: Moods & Genres (4-row horizontally grouped cards with outer 12px / inner 5px corners)
+        if root.shelf.style == 3 : wrap3 := Rectangle {
+            height: 4 * 52px + 3 * 5px;
+            clip: true;
+
+            TouchArea {
+                width: 100%;
+                height: 100%;
+                scroll-event(ev) => {
+                    if (abs(ev.delta-x) > abs(ev.delta-y) && abs(ev.delta-x) > 0px) {
+                        root.raw-scroll-x = max(root.min-scroll-x, min(0px, root.scroll-x + ev.delta-x));
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                Rectangle {
+                    x: root.scroll-x;
+                    y: 0px;
+                    width: root.track-w;
+                    height: parent.height;
+                    animate x { duration: 180ms; easing: ease-out; }
+
+                    for card[idx] in root.shelf.items : GenreCard {
+                        property <int> col-idx: floor(idx / 4);
+                        property <int> row-idx: mod(idx, 4);
+                        x: self.col-idx * 236px;
+                        y: self.row-idx * 57px;
+                        width: 230px;
+                        height: 52px;
+                        title: card.title;
+                        tl-r: idx == 0 ? 12px : 5px;
+                        tr-r: self.row-idx == 0 && self.col-idx == root.col-count - 1 ? 12px : 5px;
+                        bl-r: idx == min(3, root.shelf.items.length - 1) ? 12px : 5px;
+                        br-r: idx == root.shelf.items.length - 1 ? 12px : 5px;
+                        clicked => { root.item-clicked(card); }
+                    }
+                }
+            }
+
+            if root.scroll-x < -2px : Rectangle {
+                x: 8px;
+                y: (parent.height - self.height) / 2;
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: p3-ta.has-hover ? #2e2e36ee : #141418d4;
+                border-width: 1px;
+                border-color: #ffffff24;
+                p3-ta := TouchArea { mouse-cursor: pointer; clicked => { root.raw-scroll-x = min(0px, root.scroll-x + 472px); } }
+                ChevronLeftIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+            }
+
+            if root.track-w > root.container-w && root.scroll-x > root.min-scroll-x + 2px : Rectangle {
+                x: parent.width - 42px;
+                y: (parent.height - self.height) / 2;
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: n3-ta.has-hover ? #2e2e36ee : #141418d4;
+                border-width: 1px;
+                border-color: #ffffff24;
+                n3-ta := TouchArea { mouse-cursor: pointer; clicked => { root.raw-scroll-x = max(root.min-scroll-x, root.scroll-x - 472px); } }
+                ChevronRightIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+            }
+        }
+    }
+}
 
 export component HomeContent inherits Rectangle {
     in property <[TrackItem]> speed-dial-tracks: [];
     in property <[TrackItem]> home-tracks: [];
     in property <[TrackItem]> history-tracks: [];
+    in property <[HomeChipUi]> home-chips: [];
+    in property <[HomeShelfUi]> home-shelves: [];
     in property <string> current-video-id: "";
     in property <bool> is-loading-home: true;
+    in property <bool> show-wrapped-card: false;
     in-out property <string> selected-chip: "";
 
     callback chip-selected(string);
+    callback chip-activated(string, string);
     callback play-speed-dial(int);
     callback queue-speed-dial(int);
     callback surprise-me();
-    callback open-history();
-    callback refresh-home();
+    callback open-speed-dial-section();
+    callback open-home-section(int);
+    callback open-listen-again-section();
+    callback open-home-picks-section();
     callback play-home(int);
     callback queue-home(int);
     callback play-history(int);
+    callback open-home-item(HomeCardUi);
+    callback open-wrapped();
+
+    property <bool> has-any-content: root.speed-dial-tracks.length > 0
+        || root.home-tracks.length > 0
+        || root.history-tracks.length > 0
+        || root.home-shelves.length > 0;
+    property <bool> show-full-skeleton: root.is-loading-home && !self.has-any-content;
+    property <float> shimmer: root.is-loading-home ? (mod(animation-tick(), 1600ms) / 1600ms) : 0.0;
 
     background: transparent;
 
-    if !root.is-loading-home && root.home-tracks.length == 0 && root.speed-dial-tracks.length == 0 : VerticalLayout {
+    if !root.is-loading-home && !root.has-any-content : VerticalLayout {
         alignment: center;
         spacing: 8px;
         Text {
@@ -44,309 +330,223 @@ export component HomeContent inherits Rectangle {
         }
     }
 
-    if root.is-loading-home || root.home-tracks.length > 0 || root.speed-dial-tracks.length > 0 : home-scroll := ScrollView {
+    if root.show-full-skeleton : ScrollView {
         width: 100%;
         height: 100%;
 
-        property <bool> show-sd-skel: root.is-loading-home && root.speed-dial-tracks.length == 0;
-        property <bool> show-sugg-skel: root.is-loading-home && root.home-tracks.length == 0;
-        property <float> shimmer: (self.show-sd-skel || self.show-sugg-skel)
-            ? (mod(animation-tick(), 1600ms) / 1600ms)
-            : 0.0;
+        VerticalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 12px;
+            padding-bottom: 24px;
+            spacing: 18px;
+            alignment: start;
+
+            ChipShelfSkeleton { shimmer-pos: root.shimmer; }
+
+            SpeedDialSkeleton {
+                rows: 3;
+                tile-size: max(128px, min(160px, (self.width - 48px) / 7.45));
+                gap: 8px;
+                shimmer-pos: root.shimmer;
+            }
+
+            CarouselShelfSkeleton { shimmer-pos: root.shimmer; }
+            CarouselShelfSkeleton { shimmer-pos: root.shimmer; }
+            CarouselShelfSkeleton { shimmer-pos: root.shimmer; }
+        }
+    }
+
+    if root.has-any-content : home-scroll := ScrollView {
+        width: 100%;
+        height: 100%;
 
         property <length> pad: 24px;
-        property <length> top-pad: 16px;
-        property <length> gutter: 14px;
-        property <length> usable-w: max(312px, self.width - 2 * self.pad - self.gutter);
-        property <length> chips-h: 52px;
-
-        // 1. Speed Dial: 3-row horizontal grid matching Metrolist desktop screenshot
+        property <length> usable-w: max(320px, home-scroll.width - 2 * self.pad - 12px);
         property <int> sd-rows: 3;
-        property <length> sd-tile-size: max(132px, min(164px, (self.usable-w - 6 * 8px) / 6.75));
-        property <length> sd-gap: 8px;
-        property <bool> has-sd-section: root.speed-dial-tracks.length > 0 || self.show-sd-skel;
-        property <length> sd-top: self.top-pad + self.chips-h;
-        property <length> sd-grid-h: self.sd-rows * self.sd-tile-size + (self.sd-rows - 1) * self.sd-gap;
-        property <length> sd-block-h: self.has-sd-section ? (52px + self.sd-grid-h + 24px) : 0px;
+        property <length> sd-tile-size: max(128px, min(160px, (self.usable-w - 6 * 8px) / 7.45));
+        property <int> tr-cols: self.usable-w >= 760px ? 3 : 2;
+        property <length> tr-col-w: (self.usable-w - (self.tr-cols - 1) * 16px) / self.tr-cols;
+        property <int> tr-rows: max(1, ceil((root.home-tracks.length * 1.0) / self.tr-cols));
 
-        // 2. Trending songs for you: directly after Speed dial, 3 songs per row vertically
-        property <length> sugg-header-y: self.sd-top + self.sd-block-h;
-        property <bool> has-sugg-section: root.home-tracks.length > 0 || self.show-sugg-skel;
-        property <length> sugg-top: self.sugg-header-y + (self.has-sugg-section ? 56px : 0px);
-        property <int> tr-cols: 3;
-        property <int> tr-rows: root.home-tracks.length > 0
-            ? max(1, floor((root.home-tracks.length + self.tr-cols - 1) / self.tr-cols))
-            : 4;
-        property <length> tr-gap-x: 16px;
-        property <length> tr-gap-y: 4px;
-        property <length> tr-col-w: (self.usable-w - (self.tr-cols - 1) * self.tr-gap-x) / self.tr-cols;
-        property <length> tr-row-h: 60px;
-        property <length> tr-grid-h: self.tr-rows * self.tr-row-h + max(0, self.tr-rows - 1) * self.tr-gap-y;
-        property <length> sugg-block-h: self.has-sugg-section ? (56px + self.tr-grid-h + 24px) : 0px;
+        VerticalLayout {
+            padding-left: home-scroll.pad;
+            padding-right: home-scroll.pad;
+            padding-top: 12px;
+            padding-bottom: 24px;
+            spacing: 18px;
+            alignment: start;
 
-        // 3. Listen again: single-row horizontal carousel after Trending songs
-        property <length> la-header-y: self.sugg-header-y + self.sugg-block-h;
-        property <bool> has-la-section: root.history-tracks.length > 0;
-        property <length> la-top: self.la-header-y + (self.has-la-section ? 66px : 0px);
-        property <length> la-block-h: self.has-la-section ? (66px + 174px + 16px) : 0px;
-
-        content-height: self.la-header-y + self.la-block-h + self.top-pad;
-
-        ChipShelf {
-            x: home-scroll.pad;
-            y: home-scroll.top-pad;
-            width: home-scroll.usable-w;
-            selected-option <=> root.selected-chip;
-            option-clicked(mood) => { root.chip-selected(mood); }
-        }
-
-        if home-scroll.has-sd-section : SectionTitle {
-            x: home-scroll.pad;
-            y: home-scroll.sd-top;
-            width: home-scroll.usable-w;
-            title: "Speed dial";
-            action-clicked => { root.open-history(); }
-        }
-
-        if home-scroll.show-sd-skel : SpeedDialSkeleton {
-            x: home-scroll.pad;
-            y: home-scroll.sd-top + 52px;
-            width: home-scroll.usable-w;
-            rows: home-scroll.sd-rows;
-            tile-size: home-scroll.sd-tile-size;
-            gap: home-scroll.sd-gap;
-            shimmer-pos: home-scroll.shimmer;
-        }
-
-        if root.speed-dial-tracks.length > 0 : SpeedDialGrid {
-            x: home-scroll.pad;
-            y: home-scroll.sd-top + 52px;
-            width: home-scroll.usable-w;
-            items: root.speed-dial-tracks;
-            current-video-id: root.current-video-id;
-            rows: home-scroll.sd-rows;
-            tile-size: home-scroll.sd-tile-size;
-            gap: home-scroll.sd-gap;
-            show-surprise: true;
-            item-clicked(idx) => { root.play-speed-dial(idx); }
-            queue-clicked(idx) => { root.queue-speed-dial(idx); }
-            surprise-clicked => { root.surprise-me(); }
-        }
-
-        if home-scroll.has-sugg-section : SectionTitle {
-            x: home-scroll.pad;
-            y: home-scroll.sugg-header-y;
-            width: home-scroll.usable-w;
-            title: "Trending songs for you";
-            action-clicked => { root.refresh-home(); }
-        }
-
-        if home-scroll.show-sugg-skel : TrendingRowsSkeleton {
-            x: home-scroll.pad;
-            y: home-scroll.sugg-top;
-            width: home-scroll.usable-w;
-            cols: home-scroll.tr-cols;
-            rows: home-scroll.tr-rows;
-            col-w: home-scroll.tr-col-w;
-            row-h: home-scroll.tr-row-h;
-            gap-x: home-scroll.tr-gap-x;
-            gap-y: home-scroll.tr-gap-y;
-            shimmer-pos: home-scroll.shimmer;
-        }
-
-        if root.home-tracks.length > 0 : Rectangle {
-            x: home-scroll.pad;
-            y: home-scroll.sugg-top;
-            width: home-scroll.usable-w;
-            height: home-scroll.tr-grid-h;
-            background: transparent;
-
-            for item[idx] in root.home-tracks : TrackRow {
-                x: mod(idx, home-scroll.tr-cols) * (home-scroll.tr-col-w + home-scroll.tr-gap-x);
-                y: floor(idx / home-scroll.tr-cols) * (home-scroll.tr-row-h + home-scroll.tr-gap-y);
-                width: home-scroll.tr-col-w;
-                height: home-scroll.tr-row-h;
-                item: item;
-                is-active: false;
-                action-icon: "⋮";
-                row-clicked => { root.play-home(idx); }
-                action-clicked => { root.queue-home(idx); }
+            // 1. Mood / Activity Filter Chip Shelf
+            ChipShelf {
+                width: home-scroll.usable-w;
+                chips: root.home-chips;
+                selected-option <=> root.selected-chip;
+                option-clicked(mood) => { root.chip-selected(mood); }
+                chip-activated(title, params) => { root.chip-activated(title, params); }
             }
-        }
 
-        if home-scroll.has-la-section : SectionTitle {
-            x: home-scroll.pad;
-            y: home-scroll.la-header-y;
-            width: home-scroll.usable-w;
-            label: "RECENTLY PLAYED";
-            title: "Listen again";
-            has-artwork: root.history-tracks[0].has-cover;
-            artwork: root.history-tracks[0].cover;
-            action-clicked => { root.open-history(); }
-        }
+            // 2. Speed Dial (3-row horizontal tile grid + Surprise Me dice)
+            if root.speed-dial-tracks.length > 0 : VerticalLayout {
+                spacing: 10px;
+                SectionTitle {
+                    width: home-scroll.usable-w;
+                    title: "Speed dial";
+                    action-clicked => { root.open-speed-dial-section(); }
+                }
+                SpeedDialGrid {
+                    width: home-scroll.usable-w;
+                    items: root.speed-dial-tracks;
+                    current-video-id: root.current-video-id;
+                    rows: home-scroll.sd-rows;
+                    tile-size: home-scroll.sd-tile-size;
+                    gap: 8px;
+                    show-surprise: true;
+                    item-clicked(idx) => { root.play-speed-dial(idx); }
+                    queue-clicked(idx) => { root.queue-speed-dial(idx); }
+                    surprise-clicked => { root.surprise-me(); }
+                }
+            }
 
-        if home-scroll.has-la-section : la-wrap := Rectangle {
-            x: home-scroll.pad;
-            y: home-scroll.la-top;
-            width: home-scroll.usable-w;
-            height: 174px;
-            clip: true;
+            // 3. Seasonal Wrapped Home Card when active
+            if root.show-wrapped-card : WrappedHomeCard {
+                width: home-scroll.usable-w;
+                open-wrapped => { root.open-wrapped(); }
+            }
 
-            property <length> la-content-w: max(0px, root.history-tracks.length * 130px - 10px);
-            property <length> min-scroll-x: min(0px, self.width - self.la-content-w);
-            property <length> raw-scroll-x: 0px;
-            property <length> scroll-x: max(self.min-scroll-x, min(0px, self.raw-scroll-x));
+            // 4. Dynamic FEmusic_home & Explore Shelves directly below Speed dial (e.g., "Song mixes", "Quick picks", "Forgotten favorites")
+            for shelf[sidx] in root.home-shelves : HomeDynamicShelfView {
+                width: home-scroll.usable-w;
+                container-w: home-scroll.usable-w;
+                shelf: shelf;
+                current-video-id: root.current-video-id;
+                item-clicked(card) => { root.open-home-item(card); }
+                open-section-browse => { root.open-home-section(sidx); }
+            }
 
-            TouchArea {
-                width: 100%;
-                height: 100%;
-
-                scroll-event(ev) => {
-                    if (abs(ev.delta-x) > abs(ev.delta-y) && abs(ev.delta-x) > 0px) {
-                        la-wrap.raw-scroll-x = max(la-wrap.min-scroll-x, min(0px, la-wrap.scroll-x + ev.delta-x));
-                        return accept;
-                    }
-                    return reject;
+            // 5. Fallback Listen Again (Recently Played carousel) when dynamic shelves aren't populated yet
+            if root.home-shelves.length == 0 && root.history-tracks.length > 0 : VerticalLayout {
+                spacing: 10px;
+                SectionTitle {
+                    width: home-scroll.usable-w;
+                    label: "RECENTLY PLAYED";
+                    title: "Listen again";
+                    has-artwork: root.history-tracks[0].has-cover;
+                    artwork: root.history-tracks[0].cover;
+                    action-clicked => { root.open-listen-again-section(); }
                 }
 
-                Rectangle {
-                    x: la-wrap.scroll-x;
-                    y: 0px;
-                    width: la-wrap.la-content-w;
-                    height: 174px;
-                    background: transparent;
+                la-wrap := Rectangle {
+                    width: home-scroll.usable-w;
+                    height: 196px;
+                    clip: true;
 
-                    animate x { duration: 180ms; easing: ease-out; }
+                    property <length> la-content-w: max(0px, root.history-tracks.length * 162px - 12px);
+                    property <length> min-scroll-x: min(0px, self.width - self.la-content-w);
+                    property <length> raw-scroll-x: 0px;
+                    property <length> scroll-x: max(self.min-scroll-x, min(0px, self.raw-scroll-x));
 
-                    HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
-
-                        for item[idx] in root.history-tracks : Rectangle {
-                            width: 120px;
-                            height: 168px;
-                            border-radius: 10px;
-                            background: la-card-ta.has-hover ? Theme.surface-high : transparent;
-                            animate background { duration: 140ms; }
-
-                            la-card-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.play-history(idx); }
-                                pointer-event(ev) => {
-                                    if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
-                                        SongMenu.show(
-                                            item,
-                                            self.absolute-position.x + self.mouse-x,
-                                            self.absolute-position.y + self.mouse-y
-                                        );
-                                    }
-                                }
+                    TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        scroll-event(ev) => {
+                            if (abs(ev.delta-x) > abs(ev.delta-y) && abs(ev.delta-x) > 0px) {
+                                la-wrap.raw-scroll-x = max(la-wrap.min-scroll-x, min(0px, la-wrap.scroll-x + ev.delta-x));
+                                return accept;
                             }
+                            return reject;
+                        }
 
-                            VerticalLayout {
-                                padding: 3px;
-                                spacing: 5px;
+                        Rectangle {
+                            x: la-wrap.scroll-x;
+                            y: 0px;
+                            width: la-wrap.la-content-w;
+                            height: 196px;
+                            animate x { duration: 180ms; easing: ease-out; }
 
-                                Rectangle {
-                                    width: 114px;
-                                    height: 114px;
-                                    border-radius: 10px;
-                                    background: Theme.surface-high;
-                                    clip: true;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                alignment: start;
 
-                                    if item.has-cover : Image {
-                                        source: item.cover;
-                                        width: 100%;
-                                        height: 100%;
-                                        image-fit: ImageFit.cover;
-                                    }
-                                    if !item.has-cover : Text {
-                                        text: "♪";
-                                        color: Theme.text-muted;
-                                        font-size: 28px;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                Text {
-                                    text: item.title;
-                                    color: Theme.text-primary;
-                                    font-size: 12.5px;
-                                    font-weight: 600;
-                                    overflow: elide;
-                                }
-
-                                HorizontalLayout {
-                                    spacing: 4px;
-
-                                    if item.is-liked : FavoriteIcon {
-                                        y: (parent.height - self.height) / 2;
-                                        size: 11px;
-                                        tint: #f48fb1;
-                                    }
-
-                                    Text {
-                                        horizontal-stretch: 1;
-                                        text: item.artist + (item.duration != "" ? " • " + item.duration : "");
-                                        color: Theme.text-secondary;
-                                        font-size: 11px;
-                                        overflow: elide;
-                                    }
+                                for item[idx] in root.history-tracks : HomeCarouselCard {
+                                    card-size: 150px;
+                                    is-active: root.current-video-id != "" && item.video-id == root.current-video-id;
+                                    card: {
+                                        id: item.video-id,
+                                        title: item.title,
+                                        subtitle: item.artist + (item.duration != "" ? " · " + item.duration : ""),
+                                        kind: "song",
+                                        params: "",
+                                        cover: item.cover,
+                                        has-cover: item.has-cover,
+                                        is-liked: item.is-liked,
+                                        is-explicit: false,
+                                    };
+                                    clicked => { root.play-history(idx); }
                                 }
                             }
                         }
                     }
+
+                    if la-wrap.scroll-x < -2px : Rectangle {
+                        x: 8px;
+                        y: 62px;
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: la-prev-ta.has-hover ? #2e2e36ee : #141418d4;
+                        border-width: 1px;
+                        border-color: #ffffff24;
+                        la-prev-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { la-wrap.raw-scroll-x = min(0px, la-wrap.scroll-x + 486px); }
+                        }
+                        ChevronLeftIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+                    }
+
+                    if la-wrap.la-content-w > la-wrap.width && la-wrap.scroll-x > la-wrap.min-scroll-x + 2px : Rectangle {
+                        x: parent.width - 42px;
+                        y: 62px;
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: la-next-ta.has-hover ? #2e2e36ee : #141418d4;
+                        border-width: 1px;
+                        border-color: #ffffff24;
+                        la-next-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { la-wrap.raw-scroll-x = max(la-wrap.min-scroll-x, la-wrap.scroll-x - 486px); }
+                        }
+                        ChevronRightIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+                    }
                 }
             }
 
-            if la-wrap.scroll-x < -2px : Rectangle {
-                x: 8px;
-                y: 42px;
-                width: 32px;
-                height: 32px;
-                border-radius: 16px;
-                background: la-prev-ta.has-hover ? #2e2e36e6 : #1e1e24cc;
-                border-width: 1px;
-                border-color: #ffffff24;
+            // 6. Fallback Quick Picks / Trending songs for you (multi-column song rows)
+            if root.home-shelves.length == 0 && root.home-tracks.length > 0 : VerticalLayout {
+                spacing: 10px;
+                SectionTitle {
+                    width: home-scroll.usable-w;
+                    title: root.selected-chip != "" ? root.selected-chip + " picks" : "Trending songs for you";
+                    action-clicked => { root.open-home-picks-section(); }
+                }
 
-                la-prev-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        la-wrap.raw-scroll-x = min(0px, la-wrap.scroll-x + 390px);
+                Rectangle {
+                    width: home-scroll.usable-w;
+                    height: home-scroll.tr-rows * 60px + max(0, home-scroll.tr-rows - 1) * 4px;
+                    background: transparent;
+
+                    for item[idx] in root.home-tracks : TrackRow {
+                        x: mod(idx, home-scroll.tr-cols) * (home-scroll.tr-col-w + 16px);
+                        y: floor(idx / home-scroll.tr-cols) * 64px;
+                        width: home-scroll.tr-col-w;
+                        height: 60px;
+                        item: item;
+                        is-active: root.current-video-id != "" && item.video-id == root.current-video-id;
+                        action-icon: "⋮";
+                        row-clicked => { root.play-home(idx); }
+                        action-clicked => { root.queue-home(idx); }
                     }
-                }
-
-                ChevronLeftIcon {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    size: 18px;
-                    tint: #ffffff;
-                }
-            }
-
-            if la-wrap.la-content-w > la-wrap.width && la-wrap.scroll-x > la-wrap.min-scroll-x + 2px : Rectangle {
-                x: parent.width - 38px;
-                y: 42px;
-                width: 32px;
-                height: 32px;
-                border-radius: 16px;
-                background: la-next-ta.has-hover ? #2e2e36e6 : #1e1e24cc;
-                border-width: 1px;
-                border-color: #ffffff24;
-
-                la-next-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        la-wrap.raw-scroll-x = max(la-wrap.min-scroll-x, la-wrap.scroll-x - 390px);
-                    }
-                }
-
-                ChevronRightIcon {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    size: 18px;
-                    tint: #ffffff;
                 }
             }
         }

@@ -98,6 +98,28 @@ impl YouTubeItemParser {
         {
             return Self::parse_multi_row_item(r);
         }
+        if let Some(r) = wrapper
+            .get("musicNavigationButtonRenderer")
+            .and_then(Value::as_object)
+        {
+            let title = YouTubeResponseParser::run_text(
+                r.get("buttonText").and_then(Value::as_object),
+            )?;
+            let ep = YouTubeResponseParser::map_pointer(r, "/clickCommand/browseEndpoint")
+                .and_then(Value::as_object)?;
+            let id = ep.get("browseId").and_then(Value::as_str)?.to_string();
+            let params = ep
+                .get("params")
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            return Some(YTItem::Browse(BrowseItem {
+                id,
+                title,
+                thumbnail: None,
+                params,
+                subtitle: None,
+            }));
+        }
         if wrapper.contains_key("flexColumns") {
             return Self::parse_responsive_list_item(wrapper);
         }

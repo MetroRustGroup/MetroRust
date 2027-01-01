@@ -1,10 +1,11 @@
 import { ScrollView, Slider } from "std-widgets.slint";
 import { Theme } from "theme/theme.slint";
-import { TrackItem, LyricLine, StatArtistItem, SongMenu } from "types.slint";
+import { TrackItem, LyricLine, StatArtistItem, SongMenu, HomeChipUi, HomeCardUi, HomeShelfUi } from "types.slint";
 import { IconButton, TrackRow } from "components/home_components.slint";
 import { SeekBar } from "components/sliders/playback_progress_slider.slint";
 import { DesktopWideNavigationRail } from "navigation/adaptive_navigation_scaffold.slint";
 import { HomeContent } from "screens/home_content.slint";
+import { HomeSectionContent } from "screens/browse_content.slint";
 import { LibraryContent } from "screens/library_content.slint";
 import { HistoryContent } from "screens/history_content.slint";
 import { StatisticsScreen } from "screens/statistics_screen.slint";
@@ -23,7 +24,7 @@ import {
     AccountIcon,
 } from "icons/metrolist_icons.slint";
 
-export { Theme, TrackItem, LyricLine, StatArtistItem, SongMenu }
+export { Theme, TrackItem, LyricLine, StatArtistItem, SongMenu, HomeChipUi, HomeCardUi, HomeShelfUi }
 
 export component AppWindow inherits Window {
     title: "MetroRust";
@@ -38,6 +39,9 @@ export component AppWindow inherits Window {
     in-out property <[TrackItem]> home-tracks: [];
     in-out property <[TrackItem]> liked-tracks: [];
     in-out property <[TrackItem]> history-tracks: [];
+    in-out property <[HomeChipUi]> home-chips: [];
+    in-out property <[HomeShelfUi]> home-shelves: [];
+    in-out property <string> selected-home-chip: "";
     in-out property <[TrackItem]> stats-top-tracks: [];
     in-out property <[StatArtistItem]> stats-top-artists: [];
     in-out property <int> stats-period: 0;
@@ -55,6 +59,13 @@ export component AppWindow inherits Window {
     in-out property <bool> queue-undo-available: false;
     in-out property <int> active-tab: 0; // 0 = Home, 1 = Library, 2 = History, 3 = Up Next, 4 = Search
     in-out property <bool> is-loading-home: true;
+    in-out property <bool> home-section-open: false;
+    in-out property <string> home-section-title: "";
+    in-out property <int> home-section-layout: 0;
+    in-out property <bool> home-section-show-play-shuffle: false;
+    in-out property <bool> home-section-loading: false;
+    in-out property <[TrackItem]> home-section-tracks: [];
+    in-out property <[HomeCardUi]> home-section-cards: [];
     in-out property <bool> show-fullscreen-player: false;
     in-out property <string> search-query: "";
     in-out property <string> current-video-id: "";
@@ -104,6 +115,17 @@ export component AppWindow inherits Window {
     callback undo-queue-removal();
     callback toggle-like-current();
     callback refresh-home();
+    callback home-chip-activated(string, string);
+    callback open-home-item(HomeCardUi);
+    callback open-speed-dial-section();
+    callback open-home-section(int);
+    callback open-listen-again-section();
+    callback open-home-picks-section();
+    callback close-home-section();
+    callback play-home-section-all();
+    callback shuffle-home-section();
+    callback play-home-section-track(int);
+    callback queue-home-section-track(int);
     callback play-speed-dial(int);
     callback queue-speed-dial(int);
     callback surprise-me();
@@ -214,7 +236,11 @@ export component AppWindow inherits Window {
                             icon-size: 16px;
                             clicked => {
                                 root.show-suggestions = false;
-                                root.active-tab = 0;
+                                if (root.active-tab == 0 && root.home-section-open) {
+                                    root.close-home-section();
+                                } else {
+                                    root.active-tab = 0;
+                                }
                             }
                         }
 
@@ -326,15 +352,6 @@ export component AppWindow inherits Window {
                         alignment: end;
                         spacing: 10px;
 
-                        Text {
-                            text: root.status-text;
-                            color: Theme.text-secondary;
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            overflow: elide;
-                        }
-
                         // Account / YouTube Music Sign-In button matching Metrolist top bar
                         Rectangle {
                             width: 34px;
@@ -377,6 +394,11 @@ export component AppWindow inherits Window {
                 DesktopWideNavigationRail {
                     active-tab <=> root.active-tab;
                     queue-count: root.queue-count;
+                    tab-selected(t) => {
+                        if (t == 0 && root.home-section-open) {
+                            root.close-home-section();
+                        }
+                    }
                 }
 
                 Rectangle {
@@ -386,7 +408,10 @@ export component AppWindow inherits Window {
 
                 VerticalLayout {
                     horizontal-stretch: 1;
-                    padding: root.active-tab == 0 ? 14px : 20px;
+                    padding-top: root.active-tab == 0 ? 4px : 20px;
+                    padding-right: root.active-tab == 0 ? 8px : 20px;
+                    padding-bottom: root.active-tab == 0 ? 6px : 20px;
+                    padding-left: root.active-tab == 0 ? 6px : 20px;
                     spacing: 14px;
 
                     // Page Header & Actions (shown on Library/History/Up Next/Search; Home starts directly with ChipShelf like Metrolist)
@@ -518,29 +543,49 @@ export component AppWindow inherits Window {
                         background: Theme.surface;
                         clip: true;
 
-                        if root.active-tab == 0 : HomeContent {
+                        if root.active-tab == 0 && !root.home-section-open : HomeContent {
                             width: 100%;
                             height: 100%;
                             speed-dial-tracks: root.speed-dial-tracks;
                             home-tracks: root.home-tracks;
                             history-tracks: root.history-tracks;
+                            home-chips: root.home-chips;
+                            home-shelves: root.home-shelves;
+                            selected-chip <=> root.selected-home-chip;
                             current-video-id: root.current-video-id;
                             is-loading-home: root.is-loading-home;
-                            chip-selected(mood) => {
-                                root.show-suggestions = false;
-                                root.search-query = mood;
-                                root.active-tab = 4;
-                                root.status-text = "Searching '" + mood + "'...";
-                                root.search(mood);
+                            chip-activated(title, params) => {
+                                root.home-chip-activated(title, params);
                             }
                             play-speed-dial(idx) => { root.play-speed-dial(idx); }
                             queue-speed-dial(idx) => { root.queue-speed-dial(idx); }
                             surprise-me => { root.surprise-me(); }
-                            open-history => { root.active-tab = 2; }
-                            refresh-home => { root.refresh-home(); }
+                            open-speed-dial-section => { root.open-speed-dial-section(); }
+                            open-home-section(sidx) => { root.open-home-section(sidx); }
+                            open-listen-again-section => { root.open-listen-again-section(); }
+                            open-home-picks-section => { root.open-home-picks-section(); }
                             play-home(idx) => { root.play-home(idx); }
                             queue-home(idx) => { root.queue-home(idx); }
                             play-history(idx) => { root.play-history(idx); }
+                            open-home-item(card) => { root.open-home-item(card); }
+                        }
+
+                        if root.active-tab == 0 && root.home-section-open : HomeSectionContent {
+                            width: 100%;
+                            height: 100%;
+                            section-title: root.home-section-title;
+                            section-layout: root.home-section-layout;
+                            show-play-shuffle: root.home-section-show-play-shuffle;
+                            loading: root.home-section-loading;
+                            current-video-id: root.current-video-id;
+                            tracks: root.home-section-tracks;
+                            cards: root.home-section-cards;
+                            back-clicked => { root.close-home-section(); }
+                            play-all-clicked => { root.play-home-section-all(); }
+                            shuffle-clicked => { root.shuffle-home-section(); }
+                            track-clicked(idx) => { root.play-home-section-track(idx); }
+                            track-action-clicked(idx) => { root.queue-home-section-track(idx); }
+                            card-clicked(card) => { root.open-home-item(card); }
                         }
 
                         // Tab 1: Library

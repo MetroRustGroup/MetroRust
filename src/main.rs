@@ -1,7 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use metro_cli::db::history_store::StatisticsPeriod;
-use metro_cli::model::models::{Command, Event, PlaybackStatus, Track};
+use metro_cli::model::home_section_layout::{home_section_layout, HomeSectionLayout};
+use metro_cli::model::models::{Command, Event, HomeSection, PlaybackStatus, SongItem, Track, YTItem};
 use metro_cli::model::repeat_mode::RepeatMode;
 use metro_cli::network::http_client_provider;
 use metro_cli::playback::{mpris, player_session as engine};
@@ -256,6 +257,305 @@ fn patch_model_cover(model_rc: ModelRc<TrackItem>, video_id: &str, img: &Image) 
     }
 }
 
+fn patch_cards_cover(model_rc: ModelRc<HomeCardUi>, item_id: &str, img: &Image) {
+    if let Some(cards) = model_rc.as_any().downcast_ref::<VecModel<HomeCardUi>>() {
+        for c in 0..cards.row_count() {
+            if let Some(mut card) = cards.row_data(c) {
+                if card.id.as_str() == item_id && !card.has_cover {
+                    card.cover = img.clone();
+                    card.has_cover = true;
+                    cards.set_row_data(c, card);
+                }
+            }
+        }
+    }
+}
+
+fn patch_home_shelf_cover(model_rc: ModelRc<HomeShelfUi>, item_id: &str, img: &Image) {
+    if let Some(shelf_model) = model_rc.as_any().downcast_ref::<VecModel<HomeShelfUi>>() {
+        for s in 0..shelf_model.row_count() {
+            if let Some(mut shelf) = shelf_model.row_data(s) {
+                let mut changed_shelf = false;
+                patch_cards_cover(shelf.items.clone(), item_id, img);
+                if !shelf.has_header_art && shelf.key.as_str() == item_id {
+                    shelf.header_art = img.clone();
+                    shelf.has_header_art = true;
+                    changed_shelf = true;
+                }
+                if changed_shelf {
+                    shelf_model.set_row_data(s, shelf);
+                }
+            }
+        }
+    }
+}
+
+fn yt_items_to_cards(
+    items: &[YTItem],
+    cache: &CoverCache,
+    liked_ids: &LikedSet,
+) -> (Vec<HomeCardUi>, Vec<(String, String)>) {
+    let liked_guard = liked_ids.lock().ok();
+    let mut cover_requests = Vec::new();
+    let mut cards = Vec::with_capacity(items.len());
+
+    for it in items {
+        let (id, title, subtitle, kind, params, thumb, is_explicit) = match it {
+            YTItem::Song(s) => (
+                s.id.clone(),
+                s.title.clone(),
+                s.artist.clone(),
+                if s.is_video_song() { "video" } else { "song" },
+                s.endpoint_params.clone().unwrap_or_default(),
+                s.thumbnail_url.clone(),
+                s.is_explicit,
+            ),
+            YTItem::Album(a) => (
+                a.id.clone(),
+                a.title.clone(),
+                a.artists
+                    .iter()
+                    .map(|ar| ar.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                "album",
+                String::new(),
+                a.thumbnail.clone(),
+                a.is_explicit,
+            ),
+            YTItem::Artist(ar) => (
+                ar.id.clone(),
+                ar.title.clone(),
+                ar.monthly_listeners.clone().unwrap_or_default(),
+                "artist",
+                String::new(),
+                ar.thumbnail.clone(),
+                false,
+            ),
+            YTItem::Playlist(p) => (
+                p.id.clone(),
+                p.title.clone(),
+                p.author
+                    .clone()
+                    .unwrap_or_else(|| p.song_count.clone().unwrap_or_default()),
+                "playlist",
+                String::new(),
+                p.thumbnail.clone(),
+                false,
+            ),
+            YTItem::Podcast(pod) => (
+                pod.id.clone(),
+                pod.title.clone(),
+                pod.author.clone().unwrap_or_default(),
+                "podcast",
+                String::new(),
+                pod.thumbnail.clone(),
+                false,
+            ),
+            YTItem::Episode(ep) => (
+                ep.id.clone(),
+                ep.title.clone(),
+                ep.subtitle.clone().unwrap_or_default(),
+                "episode",
+                String::new(),
+                ep.thumbnail.clone(),
+                false,
+            ),
+            YTItem::Browse(b) => (
+                b.id.clone(),
+                b.title.clone(),
+                b.subtitle.clone().unwrap_or_default(),
+                "browse",
+                b.params.clone().unwrap_or_default(),
+                b.thumbnail.clone(),
+                false,
+            ),
+        };
+
+        let cover = cached_cover(cache, thumb.as_deref()).map(|c| rgba_to_slint_image(&c.rgba));
+        if let Some(url) = thumb {
+            cover_requests.push((id.clone(), url));
+        }
+        let is_liked = liked_guard
+            .as_ref()
+            .map(|set| set.contains(&id))
+            .unwrap_or(false);
+
+        cards.push(HomeCardUi {
+            id: id.into(),
+            title: title.into(),
+            subtitle: subtitle.into(),
+            kind: kind.into(),
+            params: params.into(),
+            has_cover: cover.is_some(),
+            cover: cover.unwrap_or_default(),
+            is_liked,
+            is_explicit,
+        });
+    }
+
+    (cards, cover_requests)
+}
+
+fn yt_items_to_tracks(items: &[YTItem]) -> Vec<Track> {
+    items
+        .iter()
+        .filter_map(|it| match it {
+            YTItem::Song(s) => Some(s.to_track()),
+            YTItem::Episode(ep) => Some(Track {
+                video_id: ep.id.clone(),
+                title: ep.title.clone(),
+                artist: ep
+                    .author
+                    .as_ref()
+                    .map(|a| a.name.clone())
+                    .or_else(|| ep.subtitle.clone())
+                    .unwrap_or_default(),
+                duration: ep.duration.map(Duration::from_secs),
+                thumbnail_url: ep.thumbnail.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn apply_home_section_yt_items(
+    ui: &AppWindow,
+    title: &str,
+    items: &[YTItem],
+    cache: &CoverCache,
+    liked_ids: &LikedSet,
+    raw_store: &Arc<Mutex<Vec<YTItem>>>,
+    songs_store: &Arc<Mutex<Vec<Track>>>,
+) -> Vec<(String, String)> {
+    let all_browse = !items.is_empty() && items.iter().all(|it| matches!(it, YTItem::Browse(_)));
+    let layout = if all_browse {
+        3
+    } else {
+        match home_section_layout(items) {
+            HomeSectionLayout::List => 0,
+            HomeSectionLayout::Grid => 1,
+            HomeSectionLayout::Videos => 2,
+        }
+    };
+    let tracks = yt_items_to_tracks(items);
+    let show_play_shuffle = !tracks.is_empty()
+        && items
+            .iter()
+            .all(|it| matches!(it, YTItem::Song(_) | YTItem::Episode(_)));
+    let ui_tracks = to_ui_items(&tracks, cache, liked_ids);
+    let (cards, cover_requests) = yt_items_to_cards(items, cache, liked_ids);
+
+    if let Ok(mut guard) = raw_store.lock() {
+        *guard = items.to_vec();
+    }
+    if let Ok(mut guard) = songs_store.lock() {
+        *guard = tracks;
+    }
+
+    ui.set_home_section_title(title.into());
+    ui.set_home_section_layout(layout);
+    ui.set_home_section_show_play_shuffle(show_play_shuffle);
+    ui.set_home_section_tracks(ModelRc::new(VecModel::from(ui_tracks)));
+    ui.set_home_section_cards(ModelRc::new(VecModel::from(cards)));
+    ui.set_home_section_open(true);
+    cover_requests
+}
+
+fn apply_home_section_tracks(
+    ui: &AppWindow,
+    title: &str,
+    tracks: &[Track],
+    cache: &CoverCache,
+    liked_ids: &LikedSet,
+    raw_store: &Arc<Mutex<Vec<YTItem>>>,
+    songs_store: &Arc<Mutex<Vec<Track>>>,
+) {
+    let raw_items: Vec<YTItem> = tracks
+        .iter()
+        .map(|t| YTItem::Song(SongItem::from_track(t)))
+        .collect();
+    let ui_tracks = to_ui_items(tracks, cache, liked_ids);
+
+    if let Ok(mut guard) = raw_store.lock() {
+        *guard = raw_items;
+    }
+    if let Ok(mut guard) = songs_store.lock() {
+        *guard = tracks.to_vec();
+    }
+
+    ui.set_home_section_title(title.into());
+    ui.set_home_section_layout(0);
+    ui.set_home_section_show_play_shuffle(!tracks.is_empty());
+    ui.set_home_section_loading(false);
+    ui.set_home_section_tracks(ModelRc::new(VecModel::from(ui_tracks)));
+    ui.set_home_section_cards(ModelRc::new(VecModel::from(Vec::<HomeCardUi>::new())));
+    ui.set_home_section_open(true);
+}
+
+fn to_home_shelf_ui(
+    sections: &[HomeSection],
+    cache: &CoverCache,
+    liked_ids: &LikedSet,
+) -> (Vec<HomeShelfUi>, Vec<(String, String)>) {
+    let mut cover_requests = Vec::new();
+    let mut shelves_ui = Vec::with_capacity(sections.len());
+
+    for (idx, sec) in sections.iter().enumerate() {
+        if sec.items.is_empty() {
+            continue;
+        }
+        let all_browse = sec.items.iter().all(|it| matches!(it, YTItem::Browse(_)));
+        let has_songs = sec.items.iter().any(|it| matches!(it, YTItem::Song(_)));
+        let all_videos = !sec.items.is_empty()
+            && sec
+                .items
+                .iter()
+                .all(|it| matches!(it, YTItem::Song(s) if s.is_video_song()));
+        let style = if all_browse {
+            3 // Moods & Genres 4-row cards
+        } else if all_videos {
+            2 // 16:9 Video Shelf
+        } else if sec.is_list_style && has_songs {
+            1 // Multi-column Song Grid
+        } else {
+            0 // Standard / Similar / Album Carousel
+        };
+
+        let header_art = cached_cover(cache, sec.thumbnail.as_deref())
+            .map(|c| rgba_to_slint_image(&c.rgba));
+        let key = sec
+            .header_browse_id
+            .clone()
+            .unwrap_or_else(|| format!("shelf:{idx}:{}", sec.title));
+        if let Some(url) = &sec.thumbnail {
+            cover_requests.push((key.clone(), url.clone()));
+        }
+
+        let (cards, card_reqs) = yt_items_to_cards(&sec.items, cache, liked_ids);
+        cover_requests.extend(card_reqs);
+
+        shelves_ui.push(HomeShelfUi {
+            key: key.into(),
+            title: sec.title.clone().into(),
+            label: sec.subtitle.clone().unwrap_or_default().into(),
+            browse_id: sec.browse_id.clone().unwrap_or_default().into(),
+            params: sec.params.clone().unwrap_or_default().into(),
+            style,
+            has_header_art: header_art.is_some(),
+            header_art: header_art.unwrap_or_default(),
+            header_artist: sec
+                .header_browse_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("UC")),
+            can_play_all: false,
+            items: ModelRc::new(VecModel::from(cards)),
+        });
+    }
+
+    (shelves_ui, cover_requests)
+}
+
 fn patch_model_liked(model_rc: ModelRc<TrackItem>, liked: &HashSet<String>) {
     if let Some(model) = model_rc.as_any().downcast_ref::<VecModel<TrackItem>>() {
         for i in 0..model.row_count() {
@@ -368,6 +668,9 @@ fn spawn_cover_fetch(
             patch_model_cover(ui.get_search_results(), &video_id, &img);
             patch_model_cover(ui.get_queue_items(), &video_id, &img);
             patch_model_cover(ui.get_stats_top_tracks(), &video_id, &img);
+            patch_model_cover(ui.get_home_section_tracks(), &video_id, &img);
+            patch_cards_cover(ui.get_home_section_cards(), &video_id, &img);
+            patch_home_shelf_cover(ui.get_home_shelves(), &video_id, &img);
         });
     });
 }
@@ -401,6 +704,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let ui = AppWindow::new()?;
     let speed_dial_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let home_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
+    let home_sections_store: Arc<Mutex<Vec<HomeSection>>> = Arc::new(Mutex::new(Vec::new()));
+    let home_section_raw_items: Arc<Mutex<Vec<YTItem>>> = Arc::new(Mutex::new(Vec::new()));
+    let home_section_songs: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
+    let home_section_req_id: Arc<Mutex<u64>> = Arc::new(Mutex::new(0));
     let liked_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let history_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let stats_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
@@ -543,11 +850,280 @@ fn main() -> Result<(), Box<dyn Error>> {
     let ui_weak = ui.as_weak();
     ui.on_refresh_home(move || {
         if let Some(ui) = ui_weak.upgrade() {
+            ui.set_home_section_open(false);
             ui.set_is_loading_home(true);
             ui.set_status_text("Refreshing suggestions...".into());
         }
         let _ = tx.send(Command::LoadHome {
             force_refresh: true,
+        });
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let ui_chip = ui.as_weak();
+    let req_chip = Arc::clone(&home_section_req_id);
+    ui.on_home_chip_activated(move |title, params| {
+        if let Ok(mut g) = req_chip.lock() {
+            *g += 1;
+        }
+        if let Some(ui) = ui_chip.upgrade() {
+            ui.set_home_section_open(false);
+            ui.set_is_loading_home(true);
+            ui.set_status_text(if title.is_empty() {
+                "Loading home feed...".into()
+            } else {
+                format!("Loading {title}...").into()
+            });
+        }
+        let _ = tx.send(Command::LoadHomeChip {
+            chip_title: (!title.is_empty()).then(|| title.to_string()),
+            params: (!params.is_empty()).then(|| params.to_string()),
+        });
+    });
+
+    let ui_sec_sd = ui.as_weak();
+    let sd_sec_ref = Arc::clone(&speed_dial_tracks);
+    let cache_sd_sec = Arc::clone(&cover_cache);
+    let liked_sd_sec = Arc::clone(&liked_ids);
+    let raw_sd_sec = Arc::clone(&home_section_raw_items);
+    let songs_sd_sec = Arc::clone(&home_section_songs);
+    let req_sd_sec = Arc::clone(&home_section_req_id);
+    ui.on_open_speed_dial_section(move || {
+        if let Ok(mut g) = req_sd_sec.lock() {
+            *g += 1;
+        }
+        if let (Some(ui), Ok(tracks)) = (ui_sec_sd.upgrade(), sd_sec_ref.lock()) {
+            apply_home_section_tracks(
+                &ui,
+                "Speed dial",
+                &tracks,
+                &cache_sd_sec,
+                &liked_sd_sec,
+                &raw_sd_sec,
+                &songs_sd_sec,
+            );
+        }
+    });
+
+    let ui_sec_la = ui.as_weak();
+    let hist_sec_ref = Arc::clone(&history_tracks);
+    let cache_la_sec = Arc::clone(&cover_cache);
+    let liked_la_sec = Arc::clone(&liked_ids);
+    let raw_la_sec = Arc::clone(&home_section_raw_items);
+    let songs_la_sec = Arc::clone(&home_section_songs);
+    let req_la_sec = Arc::clone(&home_section_req_id);
+    ui.on_open_listen_again_section(move || {
+        if let Ok(mut g) = req_la_sec.lock() {
+            *g += 1;
+        }
+        if let (Some(ui), Ok(tracks)) = (ui_sec_la.upgrade(), hist_sec_ref.lock()) {
+            apply_home_section_tracks(
+                &ui,
+                "Listen again",
+                &tracks,
+                &cache_la_sec,
+                &liked_la_sec,
+                &raw_la_sec,
+                &songs_la_sec,
+            );
+        }
+    });
+
+    let ui_sec_pk = ui.as_weak();
+    let home_sec_ref = Arc::clone(&home_tracks);
+    let cache_pk_sec = Arc::clone(&cover_cache);
+    let liked_pk_sec = Arc::clone(&liked_ids);
+    let raw_pk_sec = Arc::clone(&home_section_raw_items);
+    let songs_pk_sec = Arc::clone(&home_section_songs);
+    let req_pk_sec = Arc::clone(&home_section_req_id);
+    ui.on_open_home_picks_section(move || {
+        if let Ok(mut g) = req_pk_sec.lock() {
+            *g += 1;
+        }
+        if let (Some(ui), Ok(tracks)) = (ui_sec_pk.upgrade(), home_sec_ref.lock()) {
+            let chip = ui.get_selected_home_chip();
+            let title = if chip.is_empty() {
+                "Trending songs for you".to_string()
+            } else {
+                format!("{chip} picks")
+            };
+            apply_home_section_tracks(
+                &ui,
+                &title,
+                &tracks,
+                &cache_pk_sec,
+                &liked_pk_sec,
+                &raw_pk_sec,
+                &songs_pk_sec,
+            );
+        }
+    });
+
+    let tx_sec = handle.cmd_tx.clone();
+    let ui_sec_shelf = ui.as_weak();
+    let shelf_sec_ref = Arc::clone(&home_sections_store);
+    let cache_shelf_sec = Arc::clone(&cover_cache);
+    let liked_shelf_sec = Arc::clone(&liked_ids);
+    let raw_shelf_sec = Arc::clone(&home_section_raw_items);
+    let songs_shelf_sec = Arc::clone(&home_section_songs);
+    let req_shelf_sec = Arc::clone(&home_section_req_id);
+    let rt_shelf_sec = rt.handle().clone();
+    ui.on_open_home_section(move |sidx| {
+        let Some(ui) = ui_sec_shelf.upgrade() else {
+            return;
+        };
+        let Ok(guard) = shelf_sec_ref.lock() else {
+            return;
+        };
+        let Some(sec) = guard.get(sidx as usize).cloned() else {
+            return;
+        };
+        drop(guard);
+
+        let req_id = if let Ok(mut g) = req_shelf_sec.lock() {
+            *g += 1;
+            *g
+        } else {
+            0
+        };
+
+        let cover_reqs = apply_home_section_yt_items(
+            &ui,
+            &sec.title,
+            &sec.items,
+            &cache_shelf_sec,
+            &liked_shelf_sec,
+            &raw_shelf_sec,
+            &songs_shelf_sec,
+        );
+        for (id, url) in cover_reqs {
+            spawn_cover_fetch(
+                &rt_shelf_sec,
+                ui_sec_shelf.clone(),
+                Arc::clone(&cache_shelf_sec),
+                id,
+                url,
+            );
+        }
+
+        let browse_id = sec
+            .browse_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty() && !id.starts_with("UC"));
+        if let Some(bid) = browse_id {
+            ui.set_home_section_loading(true);
+            let _ = tx_sec.send(Command::FetchHomeSectionBrowse {
+                request_id: req_id,
+                browse_id: bid.to_string(),
+                params: sec.params.clone(),
+                title: sec.title.clone(),
+            });
+        } else {
+            ui.set_home_section_loading(false);
+        }
+    });
+
+    let ui_sec_close = ui.as_weak();
+    let req_close = Arc::clone(&home_section_req_id);
+    ui.on_close_home_section(move || {
+        if let Ok(mut g) = req_close.lock() {
+            *g += 1;
+        }
+        if let Some(ui) = ui_sec_close.upgrade() {
+            ui.set_home_section_open(false);
+            ui.set_home_section_loading(false);
+        }
+    });
+
+    let tx_sec_play = handle.cmd_tx.clone();
+    let songs_play_ref = Arc::clone(&home_section_songs);
+    ui.on_play_home_section_all(move || {
+        if let Ok(guard) = songs_play_ref.lock() {
+            if !guard.is_empty() {
+                let _ = tx_sec_play.send(Command::PlayTracks(guard.clone()));
+            }
+        }
+    });
+
+    let tx_sec_shuf = handle.cmd_tx.clone();
+    let songs_shuf_ref = Arc::clone(&home_section_songs);
+    ui.on_shuffle_home_section(move || {
+        if let Ok(guard) = songs_shuf_ref.lock() {
+            if !guard.is_empty() {
+                let _ = tx_sec_shuf.send(Command::ShuffleTracks(guard.clone()));
+            }
+        }
+    });
+
+    let tx_sec_row = handle.cmd_tx.clone();
+    let songs_row_ref = Arc::clone(&home_section_songs);
+    ui.on_play_home_section_track(move |idx| {
+        if let Ok(guard) = songs_row_ref.lock() {
+            let i = idx as usize;
+            if i < guard.len() {
+                let mut ordered = Vec::with_capacity(guard.len() - i);
+                ordered.extend_from_slice(&guard[i..]);
+                let _ = tx_sec_row.send(Command::PlayTracks(ordered));
+            }
+        }
+    });
+
+    let tx_sec_q = handle.cmd_tx.clone();
+    let songs_q_ref = Arc::clone(&home_section_songs);
+    ui.on_queue_home_section_track(move |idx| {
+        if let Ok(guard) = songs_q_ref.lock() {
+            if let Some(track) = guard.get(idx as usize).cloned() {
+                let _ = tx_sec_q.send(Command::EnqueueTrack(track));
+            }
+        }
+    });
+
+    let tx = handle.cmd_tx.clone();
+    let ui_open = ui.as_weak();
+    let req_open = Arc::clone(&home_section_req_id);
+    let raw_open = Arc::clone(&home_section_raw_items);
+    let songs_open = Arc::clone(&home_section_songs);
+    ui.on_open_home_item(move |card| {
+        if card.kind.as_str() == "browse" && !card.id.is_empty() {
+            let req_id = if let Ok(mut g) = req_open.lock() {
+                *g += 1;
+                *g
+            } else {
+                0
+            };
+            if let Some(ui) = ui_open.upgrade() {
+                if let Ok(mut g) = raw_open.lock() {
+                    g.clear();
+                }
+                if let Ok(mut g) = songs_open.lock() {
+                    g.clear();
+                }
+                ui.set_home_section_title(card.title.clone());
+                ui.set_home_section_layout(0);
+                ui.set_home_section_show_play_shuffle(false);
+                ui.set_home_section_tracks(ModelRc::new(VecModel::from(Vec::<TrackItem>::new())));
+                ui.set_home_section_cards(ModelRc::new(VecModel::from(Vec::<HomeCardUi>::new())));
+                ui.set_home_section_loading(true);
+                ui.set_home_section_open(true);
+            }
+            let _ = tx.send(Command::FetchHomeSectionBrowse {
+                request_id: req_id,
+                browse_id: card.id.to_string(),
+                params: (!card.params.is_empty()).then(|| card.params.to_string()),
+                title: card.title.to_string(),
+            });
+            return;
+        }
+        if let Some(ui) = ui_open.upgrade() {
+            ui.set_status_text(format!("Opening {}...", card.title).into());
+        }
+        let _ = tx.send(Command::OpenHomeItem {
+            kind: card.kind.to_string(),
+            id: card.id.to_string(),
+            params: (!card.params.is_empty()).then(|| card.params.to_string()),
+            title: card.title.to_string(),
+            subtitle: card.subtitle.to_string(),
+            thumbnail_url: None,
         });
     });
 
@@ -799,6 +1375,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let ui_weak = ui.as_weak();
     let sd_bg = Arc::clone(&speed_dial_tracks);
     let home_bg = Arc::clone(&home_tracks);
+    let home_sections_bg = Arc::clone(&home_sections_store);
+    let home_section_raw_bg = Arc::clone(&home_section_raw_items);
+    let home_section_songs_bg = Arc::clone(&home_section_songs);
+    let home_section_req_bg = Arc::clone(&home_section_req_id);
     let liked_bg = Arc::clone(&liked_tracks);
     let hist_bg = Arc::clone(&history_tracks);
     let stats_bg = Arc::clone(&stats_tracks);
@@ -836,6 +1416,67 @@ fn main() -> Result<(), Box<dyn Error>> {
                         | Event::QueueChanged(tracks) => {
                             fetch_covers_for(tracks, &rt_handle, &ui_weak, &cache_bg);
                         }
+                        Event::HomePageLoaded { sections, .. } => {
+                            for (idx, sec) in sections.iter().enumerate() {
+                                if let Some(url) = &sec.thumbnail {
+                                    let key = sec
+                                        .header_browse_id
+                                        .clone()
+                                        .unwrap_or_else(|| format!("shelf:{idx}:{}", sec.title));
+                                    spawn_cover_fetch(
+                                        &rt_handle,
+                                        ui_weak.clone(),
+                                        Arc::clone(&cache_bg),
+                                        key,
+                                        url.clone(),
+                                    );
+                                }
+                                for it in &sec.items {
+                                    let (id, url) = match it {
+                                        YTItem::Song(s) => (&s.id, s.thumbnail_url.as_deref()),
+                                        YTItem::Album(a) => (&a.id, a.thumbnail.as_deref()),
+                                        YTItem::Artist(ar) => (&ar.id, ar.thumbnail.as_deref()),
+                                        YTItem::Playlist(p) => (&p.id, p.thumbnail.as_deref()),
+                                        YTItem::Podcast(pod) => (&pod.id, pod.thumbnail.as_deref()),
+                                        YTItem::Episode(ep) => (&ep.id, ep.thumbnail.as_deref()),
+                                        YTItem::Browse(b) => (&b.id, b.thumbnail.as_deref()),
+                                    };
+                                    if let Some(thumb_url) = url {
+                                        spawn_cover_fetch(
+                                            &rt_handle,
+                                            ui_weak.clone(),
+                                            Arc::clone(&cache_bg),
+                                            id.clone(),
+                                            thumb_url.to_string(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        Event::HomeSectionBrowseLoaded { sections, .. } => {
+                            for sec in sections {
+                                for it in &sec.items {
+                                    let (id, url) = match it {
+                                        YTItem::Song(s) => (&s.id, s.thumbnail_url.as_deref()),
+                                        YTItem::Album(a) => (&a.id, a.thumbnail.as_deref()),
+                                        YTItem::Artist(ar) => (&ar.id, ar.thumbnail.as_deref()),
+                                        YTItem::Playlist(p) => (&p.id, p.thumbnail.as_deref()),
+                                        YTItem::Podcast(pod) => (&pod.id, pod.thumbnail.as_deref()),
+                                        YTItem::Episode(ep) => (&ep.id, ep.thumbnail.as_deref()),
+                                        YTItem::Browse(b) => (&b.id, b.thumbnail.as_deref()),
+                                    };
+                                    if let Some(thumb_url) = url {
+                                        spawn_cover_fetch(
+                                            &rt_handle,
+                                            ui_weak.clone(),
+                                            Arc::clone(&cache_bg),
+                                            id.clone(),
+                                            thumb_url.to_string(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
                         Event::StatsUpdated(stats) => {
                             let tracks: Vec<Track> =
                                 stats.top_tracks.iter().map(|s| s.track.clone()).collect();
@@ -858,6 +1499,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let ui_weak = ui_weak.clone();
                     let sd_bg = Arc::clone(&sd_bg);
                     let home_bg = Arc::clone(&home_bg);
+                    let home_sections_ui = Arc::clone(&home_sections_bg);
+                    let home_section_raw_ui = Arc::clone(&home_section_raw_bg);
+                    let home_section_songs_ui = Arc::clone(&home_section_songs_bg);
+                    let home_section_req_ui = Arc::clone(&home_section_req_bg);
                     let liked_bg = Arc::clone(&liked_bg);
                     let hist_bg = Arc::clone(&hist_bg);
                     let stats_bg = Arc::clone(&stats_bg);
@@ -981,6 +1626,67 @@ fn main() -> Result<(), Box<dyn Error>> {
                             ui.set_is_loading_home(false);
                             if ui.get_current_video_id().is_empty() {
                                 ui.set_status_text(format!("{count} suggestions ready").into());
+                            }
+                        }
+                        Event::HomePageLoaded {
+                            chips,
+                            sections,
+                            selected_chip,
+                        } => {
+                            let sel_chip = selected_chip.unwrap_or_default();
+                            let chips_ui: Vec<HomeChipUi> = chips
+                                .into_iter()
+                                .map(|c| {
+                                    let is_sel = !sel_chip.is_empty() && c.title == sel_chip;
+                                    HomeChipUi {
+                                        title: c.title.into(),
+                                        params: c.params.unwrap_or_default().into(),
+                                        browse_id: c.browse_id.unwrap_or_default().into(),
+                                        selected: is_sel,
+                                    }
+                                })
+                                .collect();
+                            let (shelves_ui, _reqs) =
+                                to_home_shelf_ui(&sections, &cache_ui, &liked_ids_ui);
+                            if let Ok(mut guard) = home_sections_ui.lock() {
+                                *guard = sections;
+                            }
+                            ui.set_home_chips(ModelRc::new(VecModel::from(chips_ui)));
+                            ui.set_home_shelves(ModelRc::new(VecModel::from(shelves_ui)));
+                            ui.set_selected_home_chip(sel_chip.into());
+                            ui.set_is_loading_home(false);
+                        }
+                        Event::HomeSectionBrowseLoaded {
+                            request_id,
+                            title,
+                            sections,
+                        } => {
+                            let is_current = home_section_req_ui
+                                .lock()
+                                .map(|g| *g == request_id)
+                                .unwrap_or(false);
+                            if is_current && ui.get_home_section_open() {
+                                let merged: Vec<YTItem> = sections
+                                    .into_iter()
+                                    .flat_map(|s| s.items)
+                                    .collect();
+                                if !merged.is_empty() {
+                                    let display_title = if title.is_empty() {
+                                        ui.get_home_section_title().to_string()
+                                    } else {
+                                        title
+                                    };
+                                    let _ = apply_home_section_yt_items(
+                                        &ui,
+                                        &display_title,
+                                        &merged,
+                                        &cache_ui,
+                                        &liked_ids_ui,
+                                        &home_section_raw_ui,
+                                        &home_section_songs_ui,
+                                    );
+                                }
+                                ui.set_home_section_loading(false);
                             }
                         }
                         Event::SearchResults { query, tracks } => {

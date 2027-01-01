@@ -1,3 +1,4 @@
+use crate::api::youtube_browse_operations::YouTubeBrowseOperations;
 use crate::api::youtube_repository::{ActiveDownload, AudioStream, YouTubeSource};
 use crate::auth::account_selection::AccountProfile;
 use crate::auth::auth_manager;
@@ -5,7 +6,10 @@ use crate::auth::youtube_session::{YouTubeAuthSession, session_cookie_summary};
 use crate::auth::youtube_sync_state::shared_youtube_sync_state;
 use crate::auth::youtube_webview_login;
 use crate::db::history_store::{LocalLibrary, StatisticsPeriod};
-use crate::model::models::{AuthStatusInfo, Command, Event, LyricsData, PlaybackStatus, SongItem, Track};
+use crate::model::models::{
+    AuthStatusInfo, Chip, Command, Event, HomeSection, LyricsData, PlaybackStatus, SongItem, Track,
+    YTItem,
+};
 use crate::model::repeat_mode::RepeatMode;
 use crate::playback::audio_output_device::{self as audio, AudioOutput};
 use crate::playback::music_queue::MusicQueue;
@@ -45,6 +49,20 @@ enum SearchAction {
 
 enum InternalEvent {
     HomeDone(Vec<Track>),
+    HomePageDone {
+        chips: Vec<Chip>,
+        sections: Vec<HomeSection>,
+        selected_chip: Option<String>,
+    },
+    HomeSectionBrowseDone {
+        request_id: u64,
+        title: String,
+        sections: Vec<HomeSection>,
+    },
+    QueueTracksReady {
+        tracks: Vec<Track>,
+        shuffle: bool,
+    },
     HomeFailed(String),
     SearchDone {
         query: String,
@@ -799,20 +817,204 @@ fn spawn_home_load(
     let source = Arc::clone(source);
     let internal_tx = internal_tx.clone();
     tokio::spawn(async move {
-        if let Some(session) = auth_session
-            && let Ok(tracks) = auth_manager::fetch_home_feed(&session, 60).await
-            && !tracks.is_empty()
-        {
-            let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
-            return;
+        let auth_clone = auth_session.clone();
+        let browse_fut = async move {
+            let home_res = YouTubeBrowseOperations::get_home(None, auth_clone.as_ref()).await;
+            let explore_res = YouTubeBrowseOperations::get_browse("FEmusic_explore", None, auth_clone.as_ref()).await;
+            (home_res, explore_res)
+        };
+        let flat_fut = async {
+            if let Some(session) = auth_session.as_ref()
+                && let Ok(tracks) = auth_manager::fetch_home_feed(session, 60).await
+                && !tracks.is_empty()
+            {
+                return Ok(tracks);
+            }
+            source.get_home_suggestions(force_refresh, seed_ids).await
+        };
+
+        let ((home_page, explore_page), flat_res) = tokio::join!(browse_fut, flat_fut);
+
+        if let Ok(mut page) = home_page {
+            let mut sections = page.sections;
+            if let Ok(exp) = explore_page {
+                for sec in exp.sections {
+                    let already = sections
+                        .iter()
+                        .any(|s| s.title.eq_ignore_ascii_case(&sec.title));
+                    if !already && !sec.items.is_empty() {
+                        sections.push(sec);
+                    }
+                }
+            }
+            let _ = internal_tx.send(InternalEvent::HomePageDone {
+                chips: std::mem::take(&mut page.chips),
+                sections,
+                selected_chip: None,
+            });
         }
-        match source.get_home_suggestions(force_refresh, seed_ids).await {
+
+        match flat_res {
             Ok(tracks) => {
                 let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
             }
             Err(error) => {
                 let _ = internal_tx.send(InternalEvent::HomeFailed(error));
             }
+        }
+    });
+}
+
+fn home_section_tracks(sections: &[HomeSection]) -> Vec<Track> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for sec in sections {
+        for item in &sec.items {
+            if let YTItem::Song(s) = item {
+                if !s.id.is_empty() && seen.insert(s.id.clone()) {
+                    out.push(s.to_track());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn spawn_home_chip_load(
+    source: &Arc<YouTubeSource>,
+    internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    chip_title: Option<String>,
+    params: Option<String>,
+    auth_session: Option<YouTubeAuthSession>,
+) {
+    let source = Arc::clone(source);
+    let internal_tx = internal_tx.clone();
+    tokio::spawn(async move {
+        if let Some(p) = params.as_deref().filter(|s| !s.is_empty()) {
+            match YouTubeBrowseOperations::get_home(Some(p), auth_session.as_ref()).await {
+                Ok(page) => {
+                    let tracks = home_section_tracks(&page.sections);
+                    let _ = internal_tx.send(InternalEvent::HomePageDone {
+                        chips: page.chips,
+                        sections: page.sections,
+                        selected_chip: chip_title,
+                    });
+                    if !tracks.is_empty() {
+                        let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+                    }
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("[warn] Chip load failed, falling back to search: {e}");
+                }
+            }
+        }
+        if let Some(title) = chip_title {
+            if let Ok(tracks) = source.search(&title, 18).await {
+                let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+            }
+        } else if let Ok(page) = YouTubeBrowseOperations::get_home(None, auth_session.as_ref()).await {
+            let tracks = home_section_tracks(&page.sections);
+            let _ = internal_tx.send(InternalEvent::HomePageDone {
+                chips: page.chips,
+                sections: page.sections,
+                selected_chip: None,
+            });
+            if !tracks.is_empty() {
+                let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+            }
+        }
+    });
+}
+
+fn spawn_open_home_item(
+    source: &Arc<YouTubeSource>,
+    internal_tx: &mpsc::UnboundedSender<InternalEvent>,
+    kind: String,
+    id: String,
+    params: Option<String>,
+    title: String,
+    auth_session: Option<YouTubeAuthSession>,
+) {
+    let source = Arc::clone(source);
+    let internal_tx = internal_tx.clone();
+    tokio::spawn(async move {
+        let mut tracks: Vec<Track> = Vec::new();
+        match kind.as_str() {
+            "album" => {
+                if let Ok(page) = YouTubeBrowseOperations::get_album(&id, auth_session.as_ref()).await {
+                    tracks = page.songs.iter().map(SongItem::to_track).collect();
+                }
+            }
+            "playlist" => {
+                if let Ok(sections) =
+                    YouTubeBrowseOperations::get_playlist_sections(&id, auth_session.as_ref()).await
+                {
+                    for (_, items) in sections {
+                        for it in items {
+                            if let YTItem::Song(s) = it {
+                                tracks.push(s.to_track());
+                            }
+                        }
+                    }
+                }
+            }
+            "artist" => {
+                if let Ok((radio_tracks, _)) = source.get_radio_tracks(&id, None, 20).await {
+                    tracks = radio_tracks;
+                } else if let Ok(artist) =
+                    YouTubeBrowseOperations::get_artist(&id, auth_session.as_ref()).await
+                {
+                    for (_, items) in artist.sections {
+                        for it in items {
+                            if let YTItem::Song(s) = it {
+                                tracks.push(s.to_track());
+                            }
+                        }
+                    }
+                }
+            }
+            "podcast" => {
+                if let Ok(page) = YouTubeBrowseOperations::get_podcast(&id, auth_session.as_ref()).await {
+                    for ep in page.episodes {
+                        tracks.push(Track {
+                            video_id: ep.id,
+                            title: ep.title,
+                            artist: ep.author.map(|a| a.name).unwrap_or_else(|| title.clone()),
+                            duration: ep.duration.map(Duration::from_secs),
+                            thumbnail_url: ep.thumbnail,
+                        });
+                    }
+                }
+            }
+            _ => {
+                if let Ok(page) =
+                    YouTubeBrowseOperations::get_browse(&id, params.as_deref(), auth_session.as_ref()).await
+                {
+                    for sec in page.sections {
+                        for it in sec.items {
+                            if let YTItem::Song(s) = it {
+                                tracks.push(s.to_track());
+                            }
+                        }
+                    }
+                }
+                if tracks.is_empty() && !title.is_empty() {
+                    if let Ok(search_tracks) = source.search(&title, 18).await {
+                        tracks = search_tracks;
+                    }
+                }
+            }
+        }
+        if !tracks.is_empty() {
+            let _ = internal_tx.send(InternalEvent::QueueTracksReady {
+                tracks,
+                shuffle: false,
+            });
+        } else {
+            let _ = internal_tx.send(InternalEvent::HomeFailed(format!(
+                "No playable tracks found for '{title}'"
+            )));
         }
     });
 }
@@ -987,6 +1189,49 @@ async fn engine_loop(
                         state.cached_home = tracks.clone();
                         state.emit(Event::HomeLoaded(tracks));
                         state.emit_library();
+                    }
+                    InternalEvent::HomePageDone {
+                        chips,
+                        sections,
+                        selected_chip,
+                    } => {
+                        state.emit(Event::HomePageLoaded {
+                            chips,
+                            sections,
+                            selected_chip,
+                        });
+                    }
+                    InternalEvent::HomeSectionBrowseDone {
+                        request_id,
+                        title,
+                        sections,
+                    } => {
+                        state.emit(Event::HomeSectionBrowseLoaded {
+                            request_id,
+                            title,
+                            sections,
+                        });
+                    }
+                    InternalEvent::QueueTracksReady {
+                        mut tracks,
+                        shuffle,
+                    } => {
+                        if tracks.is_empty() {
+                            continue;
+                        }
+                        if shuffle && tracks.len() > 1 {
+                            let mut rng = crate::playback::spread_shuffle::SimpleRng::from_time();
+                            for i in (1..tracks.len()).rev() {
+                                let j = rng.gen_range(i + 1);
+                                tracks.swap(i, j);
+                            }
+                        }
+                        let songs: Vec<SongItem> = tracks.iter().map(SongItem::from_track).collect();
+                        state.queue.set_queue(songs, 0, false);
+                        state.emit_queue();
+                        let first = tracks.remove(0);
+                        state.selection_id += 1;
+                        state.start_track(first, true, false, &source, &audio, &internal_tx);
                     }
                     InternalEvent::HomeFailed(error) => {
                         eprintln!("[error] Home load failed: {error}");
@@ -1303,6 +1548,98 @@ async fn engine_loop(
                             home_seed_ids(&state.library),
                             state.auth_session.clone(),
                         );
+                    }
+                    Command::LoadHomeChip { chip_title, params } => {
+                        spawn_home_chip_load(
+                            &source,
+                            &internal_tx,
+                            chip_title,
+                            params,
+                            state.auth_session.clone(),
+                        );
+                    }
+                    Command::OpenHomeItem {
+                        kind,
+                        id,
+                        params,
+                        title,
+                        subtitle,
+                        thumbnail_url,
+                    } => {
+                        if matches!(kind.as_str(), "song" | "video" | "episode") {
+                            let track = Track {
+                                video_id: id,
+                                title,
+                                artist: subtitle,
+                                duration: None,
+                                thumbnail_url,
+                            };
+                            state.selection_id += 1;
+                            state.start_track(track, true, true, &source, &audio, &internal_tx);
+                        } else {
+                            spawn_open_home_item(
+                                &source,
+                                &internal_tx,
+                                kind,
+                                id,
+                                params,
+                                title,
+                                state.auth_session.clone(),
+                            );
+                        }
+                    }
+                    Command::FetchHomeSectionBrowse {
+                        request_id,
+                        browse_id,
+                        params,
+                        title,
+                    } => {
+                        let tx = internal_tx.clone();
+                        let auth = state.auth_session.clone();
+                        tokio::spawn(async move {
+                            let sections = match YouTubeBrowseOperations::get_browse(
+                                &browse_id,
+                                params.as_deref(),
+                                auth.as_ref(),
+                            )
+                            .await
+                            {
+                                Ok(page) => page.sections,
+                                Err(_) => Vec::new(),
+                            };
+                            let _ = tx.send(InternalEvent::HomeSectionBrowseDone {
+                                request_id,
+                                title,
+                                sections,
+                            });
+                        });
+                    }
+                    Command::PlayTracks(mut tracks) => {
+                        if let Some(first) = tracks.first().cloned() {
+                            let songs: Vec<SongItem> =
+                                tracks.iter().map(SongItem::from_track).collect();
+                            state.queue.set_queue(songs, 0, false);
+                            state.emit_queue();
+                            tracks.remove(0);
+                            state.selection_id += 1;
+                            state.start_track(first, true, false, &source, &audio, &internal_tx);
+                        }
+                    }
+                    Command::ShuffleTracks(mut tracks) => {
+                        if !tracks.is_empty() {
+                            let mut rng = crate::playback::spread_shuffle::SimpleRng::from_time();
+                            for i in (1..tracks.len()).rev() {
+                                let j = rng.gen_range(i + 1);
+                                tracks.swap(i, j);
+                            }
+                            let first = tracks.first().cloned().unwrap();
+                            let songs: Vec<SongItem> =
+                                tracks.iter().map(SongItem::from_track).collect();
+                            state.queue.set_queue(songs, 0, false);
+                            state.emit_queue();
+                            state.selection_id += 1;
+                            state.start_track(first, true, false, &source, &audio, &internal_tx);
+                        }
                     }
                     Command::Search(query) => {
                         state.suggest_counter.fetch_add(1, Ordering::AcqRel);

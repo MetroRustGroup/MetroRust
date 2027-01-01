@@ -371,25 +371,62 @@ impl YouTubeResponseParser {
             }
         }
         let parsed = Self::parse_browse_response(response, None);
+        let mut header_meta: HashMap<String, (Option<String>, Option<String>, Option<String>, bool, bool)> =
+            HashMap::new();
+        for shelf in Self::find_all_objects(&response_val, "musicCarouselShelfRenderer") {
+            let hdr = match shelf
+                .get("header")
+                .and_then(|h| h.get("musicCarouselShelfBasicHeaderRenderer"))
+                .and_then(Value::as_object)
+            {
+                Some(h) => h,
+                None => continue,
+            };
+            let Some(title) = Self::run_text(hdr.get("title").and_then(Value::as_object)) else {
+                continue;
+            };
+            let strapline = Self::run_text(hdr.get("strapline").and_then(Value::as_object));
+            let thumb = Self::map_pointer(
+                hdr,
+                "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails",
+            )
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(|t| t.get("url"))
+            .and_then(Value::as_str)
+            .map(ToString::to_string);
+            let h_browse = Self::map_pointer(hdr, "/title/runs/0/navigationEndpoint/browseEndpoint")
+                .and_then(|b| b.get("browseId"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            let is_sub = hdr.get("numItemsPerColumn").is_some();
+            header_meta.insert(title, (strapline, thumb, h_browse, is_sub, false));
+        }
+        for shelf in Self::find_all_objects(&response_val, "musicShelfRenderer") {
+            let title = Self::run_text(shelf.get("title").and_then(Value::as_object))
+                .unwrap_or_else(|| "Items".to_string());
+            header_meta.entry(title).or_insert((None, None, None, false, true));
+        }
         let sections = parsed
             .sections
             .into_iter()
             .map(|(title, items)| {
                 let browse = parsed.section_browse_ids.get(&title).cloned();
+                let meta = header_meta.get(&title);
                 HomeSection {
                     title,
                     items,
-                    subtitle: None,
+                    subtitle: meta.and_then(|m| m.0.clone()),
                     browse_id: browse.as_ref().and_then(|b| b.0.clone()),
                     params: browse.and_then(|b| b.1),
-                    is_list_style: false,
+                    is_list_style: meta.is_some_and(|m| m.4),
                     is_category_component: false,
-                    is_multi_row: false,
+                    is_multi_row: meta.is_some_and(|m| m.3),
                     continuation: None,
                     has_title: true,
                     is_personal: false,
-                    thumbnail: None,
-                    header_browse_id: None,
+                    thumbnail: meta.and_then(|m| m.1.clone()),
+                    header_browse_id: meta.and_then(|m| m.2.clone()),
                     num_items_per_column: None,
                     is_responsive_list: false,
                 }

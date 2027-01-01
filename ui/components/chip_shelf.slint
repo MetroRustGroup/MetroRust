@@ -1,4 +1,7 @@
+// Horizontally scrollable Expressive M3 filter chip bar mirroring Metrolist ChipShelf.kt.
 import { Theme } from "../theme/theme.slint";
+import { HomeChipUi } from "../types.slint";
+import { ChevronLeftIcon, ChevronRightIcon } from "../icons/metrolist_icons.slint";
 
 export component ExpressiveFilterChip inherits Rectangle {
     in property <string> label;
@@ -6,12 +9,12 @@ export component ExpressiveFilterChip inherits Rectangle {
     callback clicked();
 
     height: 32px;
-    border-radius: root.checked ? 16px : 8px;
+    border-radius: 16px;
     background: root.checked
         ? Theme.accent-container
-        : (ta.pressed ? Theme.surface-hover : (ta.has-hover ? Theme.surface-hover : Theme.surface-high));
+        : (ta.pressed ? Theme.surface-hover : (ta.has-hover ? #282830 : #18181e));
     border-width: 1px;
-    border-color: root.checked ? Theme.accent : Theme.border;
+    border-color: root.checked ? Theme.accent : #ffffff1c;
 
     animate border-radius { duration: 160ms; easing: ease-out; }
     animate background { duration: 150ms; easing: ease-out; }
@@ -22,13 +25,13 @@ export component ExpressiveFilterChip inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 14px;
+        padding-right: 14px;
 
         Text {
             text: root.label;
-            color: root.checked ? Theme.accent : Theme.text-primary;
-            font-size: 12px;
+            color: root.checked ? Theme.accent : #e8e8f0;
+            font-size: 12.5px;
             font-weight: root.checked ? 600 : 500;
             vertical-alignment: center;
         }
@@ -36,35 +39,115 @@ export component ExpressiveFilterChip inherits Rectangle {
 }
 
 export component ChipShelf inherits Rectangle {
+    in property <[HomeChipUi]> chips: [];
     in property <[string]> options: [
-        "Podcasts", "Romance", "Relax", "Feel good", "Sleep",
-        "Energize", "Party", "Sad", "Workout", "Commute", "Focus"
+        "Podcasts", "Romance", "Relax", "Feel good", "Energize",
+        "Commute", "Party", "Workout", "Sad", "Focus", "Sleep"
     ];
     in-out property <string> selected-option: "";
     callback option-clicked(string);
+    callback chip-activated(string, string);
 
-    height: 44px;
+    property <length> raw-scroll-x: 0px;
+    property <length> approx-w: max(self.width, (root.chips.length > 0 ? root.chips.length : root.options.length) * 96px);
+    property <length> min-scroll-x: min(0px, self.width - self.approx-w);
+    property <length> scroll-x: max(self.min-scroll-x, min(0px, self.raw-scroll-x));
+
+    height: 48px;
     background: transparent;
     clip: true;
 
-    HorizontalLayout {
-        x: 0px;
-        y: (parent.height - 32px) / 2;
-        height: 32px;
-        spacing: 8px;
-        alignment: start;
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        scroll-event(ev) => {
+            if (abs(ev.delta-x) > 0px) {
+                root.raw-scroll-x = max(root.min-scroll-x, min(0px, root.scroll-x + ev.delta-x));
+                return accept;
+            }
+            return reject;
+        }
 
-        for mood in root.options : ExpressiveFilterChip {
-            label: mood;
-            checked: root.selected-option == mood;
-            clicked => {
-                if (root.selected-option == mood) {
-                    root.selected-option = "";
-                } else {
-                    root.selected-option = mood;
+        Rectangle {
+            x: root.scroll-x;
+            y: 0px;
+            height: 48px;
+            background: transparent;
+            animate x { duration: 160ms; easing: ease-out; }
+
+            if root.chips.length > 0 : HorizontalLayout {
+                x: 0px;
+                y: (parent.height - 32px) / 2;
+                height: 32px;
+                spacing: 8px;
+                alignment: start;
+
+                for ch in root.chips : ExpressiveFilterChip {
+                    label: ch.title;
+                    checked: root.selected-option == ch.title;
+                    clicked => {
+                        if (root.selected-option == ch.title) {
+                            root.selected-option = "";
+                            root.option-clicked("");
+                            root.chip-activated("", "");
+                        } else {
+                            root.selected-option = ch.title;
+                            root.option-clicked(ch.title);
+                            root.chip-activated(ch.title, ch.params);
+                        }
+                    }
                 }
-                root.option-clicked(mood);
+            }
+
+            if root.chips.length == 0 : HorizontalLayout {
+                x: 0px;
+                y: (parent.height - 32px) / 2;
+                height: 32px;
+                spacing: 8px;
+                alignment: start;
+
+                for mood in root.options : ExpressiveFilterChip {
+                    label: mood;
+                    checked: root.selected-option == mood;
+                    clicked => {
+                        if (root.selected-option == mood) {
+                            root.selected-option = "";
+                            root.option-clicked("");
+                            root.chip-activated("", "");
+                        } else {
+                            root.selected-option = mood;
+                            root.option-clicked(mood);
+                            root.chip-activated(mood, "");
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if root.scroll-x < -2px : Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        background: l-ta.has-hover ? #2e2e36ee : #1c1c22cc;
+        border-width: 1px;
+        border-color: #ffffff20;
+        l-ta := TouchArea { mouse-cursor: pointer; clicked => { root.raw-scroll-x = min(0px, root.scroll-x + 220px); } }
+        ChevronLeftIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 16px; tint: #ffffff; }
+    }
+
+    if root.approx-w > root.width && root.scroll-x > root.min-scroll-x + 2px : Rectangle {
+        x: parent.width - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        background: r-ta.has-hover ? #2e2e36ee : #1c1c22cc;
+        border-width: 1px;
+        border-color: #ffffff20;
+        r-ta := TouchArea { mouse-cursor: pointer; clicked => { root.raw-scroll-x = max(root.min-scroll-x, root.scroll-x - 220px); } }
+        ChevronRightIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 16px; tint: #ffffff; }
     }
 }
