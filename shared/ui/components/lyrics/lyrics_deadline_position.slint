@@ -1,7 +1,26 @@
-// Synchronized deadline position helper mirroring LyricsDeadlinePosition.kt.
+// 1:1 Slint state bridge for Metrolist LyricsDeadlinePosition.kt.
+// Driven by Rust's DeadlineLyricsClock so UI only wakes on actual lyric transitions.
 
 export global LyricsDeadlinePosition {
+    // Existing bindings (100% backward-compatible)
     in-out property <int> base-position-ms: 0;
     in-out property <float> playback-speed: 1.0;
     in-out property <bool> is-playing: false;
+
+    // 1:1 LyricsDeadlinePosition.kt state
+    in-out property <int> published-position-ms: 0;
+    in-out property <int> seek-generation: 0;
+    in-out property <int> timing-offset-ms: 0;
+    in-out property <int> global-offset-ms: 0;
+    in-out property <bool> is-buffering: false;
+    in-out property <bool> is-casting: false;
+    in-out property <bool> is-visible: true;
+    in-out property <bool> enabled: true;
+    in-out property <bool> has-animated-words: false;
+
+    // Derived values (safe clamping, mirrors effectiveSpeed & lyricsPositionForOffset)
+    out property <float> effective-speed: root.is-casting ? 1.0 : max(0.0, root.playback-speed);
+    out property <int> combined-offset-ms: root.timing-offset-ms + root.global-offset-ms;
+    out property <int> effective-position-ms: max(0, root.published-position-ms + root.timing-offset-ms + root.global-offset-ms);
+    out property <bool> should-interpolate: root.enabled && root.is-visible && root.is-playing && !root.is-buffering && root.effective-speed > 0.0;
 }

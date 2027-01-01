@@ -1,7 +1,8 @@
-// Lyrics line entry & romanized/translated subline renderer mirroring Lines.kt.
+// 1:1 Slint port of Metrolist Lines.kt (InlineLyricsLine, LyricsBgReveal, ActiveLyricsLineContent).
 import { Theme } from "../../theme/theme.slint";
 
 export component LyricLineRow inherits Rectangle {
+    // Existing bindings (100% backward-compatible)
     in property <string> text: "";
     in property <string> romanized: "";
     in property <string> translated: "";
@@ -9,44 +10,325 @@ export component LyricLineRow inherits Rectangle {
     in property <bool> is-selected: false;
     in property <bool> selectable: false;
     in property <color> active-color: #ffffff;
-    in property <color> inactive-color: #ffffff80;
-    callback clicked();
+    in property <color> inactive-color: #ffffff59;
 
-    background: root.is-selected ? Theme.accent-container.with-alpha(0.65) : (ta.has-hover ? #ffffff10 : transparent);
+    // 1:1 Lines.kt parity props (safe defaults)
+    in property <int> distance: 0;
+    in property <int> alignment: 0; // 0 = left/start, 1 = center, 2 = right/end
+    in property <bool> is-interactive: true;
+    in property <bool> is-selection-mode: false;
+    in property <bool> is-lrc-synced: true;
+    in property <bool> is-auto-scroll-enabled: true;
+    in property <bool> compact-lines: false;
+    in property <bool> is-plus-lighter: false;
+    in property <bool> has-multiple-singers: false;
+    in property <bool> has-joining-script: false;
+    in property <bool> romanize-as-main: false;
+    in property <bool> show-original-lyrics: true;
+    in property <bool> show-translations: true;
+    in property <float> base-font-size-px: 22.0;
+    in property <float> text-size-multiplier: 1.0;
+
+    // Background vocal props (LyricsBgReveal)
+    in property <string> background-text: "";
+    in property <string> background-romanized: "";
+    in property <string> background-translated: "";
+    in property <bool> bg-before-main: false;
+    in property <bool> always-show-background-lines: false;
+
+    callback clicked();
+    callback long-clicked();
+
+    // Exact Lines.kt opacity & distance-scale tiers
+    property <float> unlit-alpha: root.compact-lines ? 0.58 : (root.is-plus-lighter ? 0.20 : 0.35);
+    property <float> line-alpha: root.is-active ? 1.0 : self.unlit-alpha;
+    property <float> translation-alpha: root.is-active ? 0.50 : self.unlit-alpha;
+    property <float> scale-factor: (root.is-active || !root.is-auto-scroll-enabled || root.is-selection-mode)
+        ? 1.0
+        : (root.is-lrc-synced
+            ? (root.distance <= 1 ? 0.97 : (root.distance <= 3 ? 0.93 : (root.distance == 4 ? 0.90 : 0.85)))
+            : 0.92);
+
+    property <length> eff-main-px: max(12.0, root.base-font-size-px * max(0.5, root.text-size-multiplier) * self.scale-factor) * 1px;
+    property <length> eff-sub-px: self.eff-main-px * 0.62;
+    property <length> eff-bg-roman-px: self.eff-main-px * 0.48;
+    property <length> eff-letter-spacing: root.has-joining-script ? 0px : -0.5px;
+
+    property <TextHorizontalAlignment> h-align: root.alignment == 1
+        ? TextHorizontalAlignment.center
+        : (root.alignment == 2 ? TextHorizontalAlignment.right : TextHorizontalAlignment.left);
+
+    // 10% directional multi-singer inset matching MULTI_SINGER_PADDING_RATIO = 0.10f
+    property <length> singer-side-inset: root.has-multiple-singers ? max(0px, self.width * 0.10) : 0px;
+    property <length> pad-left-extra: root.alignment == 2
+        ? self.singer-side-inset
+        : (root.alignment == 1 ? self.singer-side-inset / 2 : 0px);
+    property <length> pad-right-extra: root.alignment == 0
+        ? self.singer-side-inset
+        : (root.alignment == 1 ? self.singer-side-inset / 2 : 0px);
+
+    // Deduplicated main/secondary text resolution
+    property <bool> has-distinct-roman: root.romanized != "" && root.romanized != root.text;
+    property <bool> use-roman-main: root.romanize-as-main && self.has-distinct-roman;
+    property <string> main-display-text: self.use-roman-main ? root.romanized : root.text;
+    property <string> sub-display-text: self.use-roman-main
+        ? (root.show-original-lyrics ? root.text : "")
+        : (self.has-distinct-roman ? root.romanized : "");
+    property <bool> show-subline: self.sub-display-text != "" && self.sub-display-text != self.main-display-text;
+    property <bool> show-translation: root.show-translations
+        && root.translated != ""
+        && root.translated != root.text
+        && root.translated != root.romanized;
+
+    property <bool> has-bg-section: root.background-text != "" || root.background-romanized != "" || root.background-translated != "";
+    property <bool> show-bg: self.has-bg-section && (root.always-show-background-lines || root.is-active || root.is-selection-mode);
+    property <bool> can-interact: root.is-interactive || root.selectable || root.is-selection-mode;
+
+    // Smooth GPU-only color/opacity transitions (no per-frame font-size relayout thrashing)
+    property <color> main-color: root.is-active
+        ? root.active-color
+        : (root.compact-lines || root.is-plus-lighter
+            ? root.active-color.with-alpha(self.line-alpha)
+            : root.inactive-color);
+    property <color> sub-color: root.active-color.with-alpha(self.line-alpha * 0.85);
+    property <color> trans-color: root.active-color.with-alpha(self.translation-alpha);
+
+    animate main-color { duration: 260ms; easing: ease-out; }
+    animate sub-color { duration: 260ms; easing: ease-out; }
+    animate trans-color { duration: 260ms; easing: ease-out; }
+    animate background { duration: 150ms; }
+
+    min-width: 0px;
+    min-height: self.can-interact ? 48px : 0px;
     border-radius: 12px;
-    animate background { duration: 130ms; }
+    clip: true;
+    background: root.is-selected
+        ? Theme.accent.with-alpha(0.15)
+        : (self.can-interact && ta.has-hover ? #ffffff10 : transparent);
+
+    lp-timer := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            ta.long-pressed = true;
+            if (root.can-interact) {
+                root.long-clicked();
+            }
+        }
+    }
 
     ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        property <bool> long-pressed: false;
+        property <length> down-x: 0px;
+        property <length> down-y: 0px;
+
+        enabled: root.can-interact;
+        mouse-cursor: root.can-interact ? pointer : default;
+
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                self.long-pressed = false;
+                self.down-x = self.mouse-x;
+                self.down-y = self.mouse-y;
+                lp-timer.restart();
+            } else if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                lp-timer.stop();
+                root.long-clicked();
+            } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                lp-timer.stop();
+            }
+        }
+        moved => {
+            if (lp-timer.running && (abs(self.mouse-x - self.down-x) > 8px || abs(self.mouse-y - self.down-y) > 8px)) {
+                lp-timer.stop();
+            }
+        }
+        clicked => {
+            if (!self.long-pressed) {
+                root.clicked();
+            }
+            self.long-pressed = false;
+        }
     }
 
     VerticalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        padding-top: 8px;
-        padding-bottom: 8px;
+        padding-left: 12px + root.pad-left-extra;
+        padding-right: 12px + root.pad-right-extra;
+        padding-top: 12px;
+        padding-bottom: 12px;
         spacing: 4px;
 
+        // Background vocals before main line (LyricsBgReveal)
+        if root.has-bg-section && root.bg-before-main : Rectangle {
+            height: root.show-bg ? bg-top-col.preferred-height : 0px;
+            opacity: root.show-bg ? 0.80 : 0.0;
+            clip: true;
+            animate height { duration: 280ms; easing: ease-out; }
+            animate opacity { duration: 260ms; easing: ease-out; }
+
+            bg-top-col := VerticalLayout {
+                padding-bottom: 12px;
+                spacing: 4px;
+
+                if root.background-text != "" : Text {
+                    text: root.background-text;
+                    color: root.main-color;
+                    font-size: root.eff-sub-px;
+                    font-weight: 700;
+                    letter-spacing: root.eff-letter-spacing;
+                    horizontal-alignment: root.h-align;
+                    wrap: word-wrap;
+                }
+                if root.background-romanized != "" && root.background-romanized != root.background-text : Text {
+                    text: root.background-romanized;
+                    color: root.sub-color;
+                    font-size: root.eff-bg-roman-px;
+                    font-weight: 600;
+                    horizontal-alignment: root.h-align;
+                    wrap: word-wrap;
+                }
+                if root.show-translations && root.background-translated != "" && root.background-translated != root.background-text : Text {
+                    text: root.background-translated;
+                    color: root.trans-color;
+                    font-size: root.eff-bg-roman-px;
+                    font-weight: 500;
+                    horizontal-alignment: root.h-align;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Main lyric line
         Text {
-            text: root.text;
-            color: root.is-active ? root.active-color : root.inactive-color;
-            font-size: root.is-active ? 22px : 18px;
-            font-weight: root.is-active ? 800 : 600;
+            text: root.main-display-text;
+            color: root.main-color;
+            font-size: root.eff-main-px;
+            font-weight: 700;
+            letter-spacing: root.eff-letter-spacing;
+            horizontal-alignment: root.h-align;
             wrap: word-wrap;
         }
-        if root.romanized != "" : Text {
-            text: root.romanized;
-            color: root.active-color.with-alpha(0.75);
-            font-size: 13px;
+
+        // Secondary romanization or original line
+        if root.show-subline : Text {
+            text: root.sub-display-text;
+            color: root.sub-color;
+            font-size: root.eff-sub-px;
+            font-weight: 600;
+            horizontal-alignment: root.h-align;
             wrap: word-wrap;
         }
-        if root.translated != "" : Text {
+
+        // Translation line
+        if root.show-translation : Text {
             text: root.translated;
-            color: Theme.accent;
-            font-size: 13.5px;
+            color: root.trans-color;
+            font-size: root.eff-sub-px;
             font-weight: 500;
+            horizontal-alignment: root.h-align;
             wrap: word-wrap;
+        }
+
+        // Background vocals after main line (LyricsBgReveal)
+        if root.has-bg-section && !root.bg-before-main : Rectangle {
+            height: root.show-bg ? bg-bot-col.preferred-height : 0px;
+            opacity: root.show-bg ? 0.80 : 0.0;
+            clip: true;
+            animate height { duration: 280ms; easing: ease-out; }
+            animate opacity { duration: 260ms; easing: ease-out; }
+
+            bg-bot-col := VerticalLayout {
+                padding-top: 12px;
+                spacing: 4px;
+
+                if root.background-text != "" : Text {
+                    text: root.background-text;
+                    color: root.main-color;
+                    font-size: root.eff-sub-px;
+                    font-weight: 700;
+                    letter-spacing: root.eff-letter-spacing;
+                    horizontal-alignment: root.h-align;
+                    wrap: word-wrap;
+                }
+                if root.background-romanized != "" && root.background-romanized != root.background-text : Text {
+                    text: root.background-romanized;
+                    color: root.sub-color;
+                    font-size: root.eff-bg-roman-px;
+                    font-weight: 600;
+                    horizontal-alignment: root.h-align;
+                    wrap: word-wrap;
+                }
+                if root.show-translations && root.background-translated != "" && root.background-translated != root.background-text : Text {
+                    text: root.background-translated;
+                    color: root.trans-color;
+                    font-size: root.eff-bg-roman-px;
+                    font-weight: 500;
+                    horizontal-alignment: root.h-align;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of ActiveLyricsLineContent (miniplayer / single-line active lyric display, max 800px).
+export component ActiveLyricsLineContent inherits Rectangle {
+    in property <string> main-text: "";
+    in property <string> secondary-text: "";
+    in property <string> translated-text: "";
+    in property <bool> is-active: true;
+    in property <bool> main-line-only: false;
+    in property <bool> single-line: false;
+    in property <bool> has-joining-script: false;
+    in property <int> alignment: 1; // 0 = left, 1 = center, 2 = right
+    in property <color> text-color: #ffffff;
+    in property <length> font-size: 16px;
+
+    property <color> eff-main-color: root.is-active ? root.text-color : root.text-color.with-alpha(0.35);
+    property <color> eff-secondary-color: self.eff-main-color.with-alpha(root.is-active ? 0.80 : 0.28);
+    property <color> eff-trans-color: root.text-color.with-alpha(root.is-active ? 0.70 : 0.30);
+    property <TextHorizontalAlignment> h-align: root.alignment == 1
+        ? TextHorizontalAlignment.center
+        : (root.alignment == 2 ? TextHorizontalAlignment.right : TextHorizontalAlignment.left);
+
+    max-width: 800px;
+    background: transparent;
+    clip: true;
+
+    VerticalLayout {
+        spacing: 4px;
+        alignment: center;
+
+        Text {
+            text: root.main-text;
+            color: root.eff-main-color;
+            font-size: root.font-size;
+            font-weight: 700;
+            letter-spacing: root.has-joining-script ? 0px : -0.5px;
+            horizontal-alignment: root.h-align;
+            wrap: root.single-line ? TextWrap.no-wrap : TextWrap.word-wrap;
+            overflow: TextOverflow.elide;
+        }
+
+        if !root.main-line-only && root.secondary-text != "" : Text {
+            text: root.secondary-text;
+            color: root.eff-secondary-color;
+            font-size: root.font-size * 0.64;
+            font-weight: 600;
+            horizontal-alignment: root.h-align;
+            wrap: root.single-line ? TextWrap.no-wrap : TextWrap.word-wrap;
+            overflow: TextOverflow.elide;
+        }
+
+        if !root.main-line-only && root.translated-text != "" : Text {
+            text: root.translated-text;
+            color: root.eff-trans-color;
+            font-size: root.font-size * 0.64;
+            font-weight: 500;
+            horizontal-alignment: root.h-align;
+            wrap: root.single-line ? TextWrap.no-wrap : TextWrap.word-wrap;
+            overflow: TextOverflow.elide;
         }
     }
 }

@@ -1,24 +1,50 @@
-// Top/bottom gradient scrim keeping active lyrics legible mirroring LyricsContrastScrim.kt.
+// 1:1 Slint port of Metrolist LyricsContrastScrim.kt.
+// Full-frame WCAG contrast scrim driven by Rust's LyricsContrastScrimState,
+// plus optional non-overlapping top/bottom edge fades for backward compatibility.
 
 export component LyricsContrastScrim inherits Rectangle {
-    in property <color> scrim-color: #0b0b10cc;
+    // Full-frame WCAG contrast scrim properties (1:1 with LyricsContrastScrim.kt)
+    in property <color> scrim-color: #000000;
+    in property <float> scrim-alpha: 0.0;
+    in property <bool> scrim-visible: true;
+
+    // Optional top/bottom edge-fade props (safe defaults; clamped to prevent overlap)
+    in property <bool> show-edge-fade: false;
+    in property <color> edge-scrim-color: #0b0b10cc;
     in property <length> edge-height: 40px;
 
-    background: transparent;
+    property <float> clamped-alpha: clamp(root.scrim-alpha, 0.0, 1.0);
+    property <length> safe-edge-h: min(max(0px, root.edge-height), parent.height / 2);
 
+    background: transparent;
+    clip: true;
+
+    // Full-frame adaptive contrast scrim (skips paint completely when transparent)
     Rectangle {
         x: 0px;
         y: 0px;
         width: 100%;
-        height: root.edge-height;
-        background: @linear-gradient(180deg, root.scrim-color 0%, transparent 100%);
+        height: 100%;
+        background: root.scrim-color;
+        opacity: root.scrim-visible ? root.clamped-alpha : 0.0;
+        visible: self.opacity > 0.002;
+        animate opacity { duration: 500ms; easing: ease-out; }
     }
 
-    Rectangle {
+    // Optional top/bottom scroll-edge fade
+    if root.show-edge-fade && root.safe-edge-h > 0px : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: root.safe-edge-h;
+        background: @linear-gradient(180deg, root.edge-scrim-color 0%, transparent 100%);
+    }
+
+    if root.show-edge-fade && root.safe-edge-h > 0px : Rectangle {
         x: 0px;
         y: parent.height - self.height;
         width: 100%;
-        height: root.edge-height;
-        background: @linear-gradient(0deg, root.scrim-color 0%, transparent 100%);
+        height: root.safe-edge-h;
+        background: @linear-gradient(0deg, root.edge-scrim-color 0%, transparent 100%);
     }
 }

@@ -1,8 +1,10 @@
+// 1:1 Slint port of Metrolist LyricsView.kt.
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../../theme/theme.slint";
 import { LyricLine } from "../../types.slint";
 
 export component LyricsView inherits Rectangle {
+    // Existing bindings (100% compatible with app.slint & fullscreen_player.slint)
     in property <string> current-video-id: "";
     in property <[LyricLine]> lyrics-lines: [];
     in property <bool> lyrics-loading: false;
@@ -13,302 +15,649 @@ export component LyricsView inherits Rectangle {
     in property <bool> lrclib-fallback: true;
     in property <bool> fullscreen-mode: true;
 
+    // Optional 1:1 LyricsView.kt parity props (safe defaults)
+    in property <string> songwriters-text: "";
+    in property <string> curator-text: "";
+    in property <bool> is-visible: true;
+    in property <bool> click-to-seek: true;
+    in property <bool> auto-scroll-setting: true;
+    in property <int> text-alignment: -1; // -1 = auto, 0 = left, 1 = center, 2 = right
+    in property <float> text-size-multiplier: 1.0;
+    in property <color> text-color: #ffffff;
+    in property <color> fade-color: #101014;
+    in property <bool> is-selection-mode: false;
+    in property <int> selected-count: 0;
+    in property <int> share-line-limit: 5;
+    in property <bool> share-limit-reached: false;
+    in property <bool> share-enabled: false;
+
     callback seek-to-ms(int);
     callback toggle-lrclib-fallback();
+    callback line-long-clicked(int);
+    callback toggle-line-selection(int);
+    callback clear-selection();
+    callback share-selection();
 
-    property <bool> manual-scroll: false;
+    // Auto-scroll, pending-seek, and shared long-press state (1 timer instead of N)
+    property <bool> is-auto-scroll-enabled: root.auto-scroll-setting;
+    property <bool> is-first-pass: true;
+    property <int> pending-seek-index: -1;
     property <length> last-auto-y: 0px;
+    property <int> lp-candidate-idx: -1;
+
+    property <bool> has-lyrics: root.current-video-id != "" && root.lyrics-lines.length > 0;
+    property <bool> should-follow: root.is-visible && root.is-auto-scroll-enabled && root.lyrics-synced && !root.is-selection-mode;
+    property <int> effective-active-index: root.pending-seek-index >= 0 ? root.pending-seek-index : root.active-lyric-index;
+
+    // Exact LyricsView.kt viewport-clamped fade heights
+    property <length> fade-top-h: root.fullscreen-mode
+        ? min(130px, self.height / 4)
+        : min(24px, self.height / 10);
+    property <length> fade-bot-h: root.fullscreen-mode
+        ? min(160px, self.height / 4)
+        : min(32px, self.height / 10);
+    property <length> pad-top: root.fullscreen-mode ? max(84px, self.height * 0.36) : 16px;
+    property <length> pad-bot: root.fullscreen-mode ? max(110px, self.height * 0.44) : 28px;
+
+    property <float> safe-mult: clamp(root.text-size-multiplier, 0.6, 2.0);
+    property <length> base-font-px: (root.fullscreen-mode ? 24.0 : 13.5) * self.safe-mult * 1px;
+    property <TextHorizontalAlignment> h-align: root.text-alignment == 0
+        ? TextHorizontalAlignment.left
+        : (root.text-alignment == 1
+            ? TextHorizontalAlignment.center
+            : (root.text-alignment == 2
+                ? TextHorizontalAlignment.right
+                : (root.fullscreen-mode ? TextHorizontalAlignment.center : TextHorizontalAlignment.left)));
+
+    // Proportional anchor calculation using actual measured lyr-col.height (prevents wrapped-line drift)
+    function scroll-to-line(line-idx: int) {
+        if (!root.has-lyrics || line-idx < 0 || root.lyrics-lines.length <= 0) {
+            return;
+        }
+        let clamped-idx = min(line-idx, root.lyrics-lines.length - 1);
+        let content-h = max(1px, lyr-col.height - root.pad-top - root.pad-bot);
+        let avg-row-h = content-h / root.lyrics-lines.length;
+        let target-center-y = root.pad-top + (clamped-idx + 0.5) * avg-row-h;
+        let min-y = min(0px, lyr-scroll.height - lyr-col.height);
+        // Anchor at 50% (LYRICS_ANCHOR_RATIO) in fullscreen, 38% in compact side panel
+        let anchor-y = lyr-scroll.height * (root.fullscreen-mode ? 0.5 : 0.38);
+        let target-y = clamp(anchor-y - target-center-y, min-y, 0px);
+        root.last-auto-y = target-y;
+        lyr-scroll.content-y = target-y;
+        root.is-first-pass = false;
+    }
 
     changed current-video-id => {
-        root.manual-scroll = false;
+        pending-seek-timer.stop();
+        lp-timer.stop();
+        root.pending-seek-index = -1;
+        root.is-auto-scroll-enabled = root.auto-scroll-setting;
+        root.is-first-pass = true;
         root.last-auto-y = 0px;
         lyr-scroll.content-y = 0px;
     }
 
+    changed is-visible => {
+        if (root.is-visible) {
+            root.is-auto-scroll-enabled = root.auto-scroll-setting;
+            root.pending-seek-index = -1;
+            root.is-first-pass = true;
+            if (root.lyrics-synced && root.active-lyric-index >= 0) {
+                root.scroll-to-line(root.active-lyric-index);
+            }
+        }
+    }
+
     changed active-lyric-index => {
-        if (root.fullscreen-mode && !root.manual-scroll && root.lyrics-synced && root.active-lyric-index >= 0) {
-            root.last-auto-y = max(
-                min(0px, lyr-scroll.height - lyr-col.height),
-                min(0px, -(96px + root.active-lyric-index * 62px - lyr-scroll.height * 0.42))
-            );
-            lyr-scroll.content-y = root.last-auto-y;
+        if (root.pending-seek-index >= 0 && root.active-lyric-index == root.pending-seek-index) {
+            pending-seek-timer.stop();
+            root.pending-seek-index = -1;
+            root.is-first-pass = false;
+        }
+        if (root.should-follow && root.active-lyric-index >= 0) {
+            root.scroll-to-line(root.active-lyric-index);
+        }
+    }
+
+    changed lyrics-lines => {
+        root.is-first-pass = true;
+        if (root.should-follow && root.active-lyric-index >= 0) {
+            root.scroll-to-line(root.active-lyric-index);
+        } else {
+            root.last-auto-y = 0px;
+            lyr-scroll.content-y = 0px;
+        }
+    }
+
+    // 650ms pending-seek settlement timeout matching PENDING_SEEK_TIMEOUT_MS
+    pending-seek-timer := Timer {
+        interval: 650ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.pending-seek-index = -1;
+        }
+    }
+
+    // Single shared long-press timer for selection mode
+    lp-timer := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (root.lp-candidate-idx >= 0 && root.share-enabled) {
+                root.line-long-clicked(root.lp-candidate-idx);
+            }
+            root.lp-candidate-idx = -1;
         }
     }
 
     background: transparent;
     clip: true;
 
-    VerticalLayout {
-        spacing: 8px;
-
-        // Top metadata bar in compact / side-panel mode
-        if !root.fullscreen-mode : HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            padding-top: 8px;
-            padding-bottom: 4px;
-            alignment: space-between;
-            spacing: 8px;
-
-            Text {
-                horizontal-stretch: 1;
-                text: root.lyrics-source != "" ? root.lyrics-source : (root.current-video-id == "" ? "No track playing" : "Lyrics");
-                color: Theme.text-muted;
-                font-size: 11px;
-                vertical-alignment: center;
-                overflow: elide;
+    FocusScope {
+        enabled: root.is-selection-mode;
+        key-pressed(ev) => {
+            if (root.is-selection-mode && ev.text == Key.Escape) {
+                root.clear-selection();
+                return accept;
             }
-
-            Rectangle {
-                height: 22px;
-                border-radius: 11px;
-                background: root.lrclib-fallback ? Theme.accent-container : Theme.surface-high;
-
-                sp-lrc-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.toggle-lrclib-fallback(); }
-                }
-
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    Text {
-                        text: root.lrclib-fallback ? "LRCLIB: On" : "LRCLIB: Off";
-                        color: root.lrclib-fallback ? Theme.accent : Theme.text-muted;
-                        font-size: 10px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                }
-            }
+            return reject;
         }
 
-        // Main lyrics viewport
-        Rectangle {
-            vertical-stretch: 1;
-            background: transparent;
-            clip: true;
+        VerticalLayout {
+            spacing: 8px;
 
-            if root.current-video-id == "" : VerticalLayout {
-                alignment: center;
-                padding: 20px;
+            // Top metadata bar in compact / side-panel mode
+            if !root.fullscreen-mode : HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 4px;
+                alignment: space-between;
                 spacing: 8px;
 
-                if !root.fullscreen-mode : Text {
-                    text: "♪";
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.lyrics-source != ""
+                        ? root.lyrics-source
+                        : (root.current-video-id == "" ? "No track playing" : "Lyrics");
                     color: Theme.text-muted;
-                    font-size: 30px;
-                    horizontal-alignment: center;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
-                Text {
-                    text: "Play a song to view lyrics";
-                    color: root.fullscreen-mode ? #ffffffb0 : Theme.text-secondary;
-                    font-size: root.fullscreen-mode ? 18px : 13px;
-                    font-weight: root.fullscreen-mode ? 600 : 400;
-                    horizontal-alignment: center;
+
+                Rectangle {
+                    height: 22px;
+                    border-radius: 11px;
+                    background: root.lrclib-fallback ? Theme.accent-container : Theme.surface-high;
+
+                    sp-lrc-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-lrclib-fallback(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: root.lrclib-fallback ? "LRCLIB: On" : "LRCLIB: Off";
+                            color: root.lrclib-fallback ? Theme.accent : Theme.text-muted;
+                            font-size: 10px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
 
-            if root.current-video-id != "" && root.lyrics-loading : VerticalLayout {
-                alignment: center;
-                padding: 20px;
-                Text {
-                    text: "Loading lyrics...";
-                    color: root.fullscreen-mode ? #ffffffb0 : Theme.text-secondary;
-                    font-size: root.fullscreen-mode ? 18px : 13px;
-                    font-weight: root.fullscreen-mode ? 600 : 400;
-                    horizontal-alignment: center;
-                }
-            }
+            // Main lyrics viewport
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: 0px;
+                background: transparent;
+                clip: true;
 
-            if root.current-video-id != "" && !root.lyrics-loading && root.lyrics-lines.length == 0 : VerticalLayout {
-                alignment: center;
-                padding: 24px;
-                spacing: 6px;
+                if root.current-video-id == "" : VerticalLayout {
+                    alignment: center;
+                    padding: 20px;
+                    spacing: 8px;
 
-                if !root.fullscreen-mode : Text {
-                    text: "♪";
-                    color: Theme.text-muted;
-                    font-size: 28px;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: root.lyrics-error != "" ? root.lyrics-error : "No lyrics available for this track";
-                    color: root.fullscreen-mode ? #ffffff99 : Theme.text-secondary;
-                    font-size: root.fullscreen-mode ? 18px : 13px;
-                    font-weight: root.fullscreen-mode ? 600 : 400;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                }
-            }
-
-            lyr-scroll := ScrollView {
-                width: 100%;
-                height: 100%;
-                visible: root.current-video-id != "" && !root.lyrics-loading && root.lyrics-lines.length > 0;
-                scrolled => {
-                    if (root.fullscreen-mode && root.lyrics-synced && abs(lyr-scroll.content-y - root.last-auto-y) > 40px) {
-                        root.manual-scroll = true;
+                    if !root.fullscreen-mode : Text {
+                        text: "♪";
+                        color: Theme.text-muted;
+                        font-size: 30px;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Play a song to view lyrics";
+                        color: root.fullscreen-mode ? root.text-color.with-alpha(0.70) : Theme.text-secondary;
+                        font-size: root.fullscreen-mode ? 18px : 13px;
+                        font-weight: root.fullscreen-mode ? 600 : 400;
+                        horizontal-alignment: center;
                     }
                 }
 
-                lyr-col := VerticalLayout {
-                    padding-left: root.fullscreen-mode ? 20px : 14px;
-                    padding-right: root.fullscreen-mode ? 20px : 14px;
-                    padding-top: root.fullscreen-mode ? 96px : 10px;
-                    padding-bottom: root.fullscreen-mode ? 110px : 20px;
-                    spacing: root.fullscreen-mode ? 18px : 6px;
-                    alignment: start;
+                // Full-screen loading placeholder only when lyrics are empty (keeps existing lyrics on refresh)
+                if root.current-video-id != "" && root.lyrics-loading && root.lyrics-lines.length == 0 : VerticalLayout {
+                    alignment: center;
+                    padding: 20px;
+                    Text {
+                        text: "Loading lyrics...";
+                        color: root.fullscreen-mode ? root.text-color.with-alpha(0.70) : Theme.text-secondary;
+                        font-size: root.fullscreen-mode ? 18px : 13px;
+                        font-weight: root.fullscreen-mode ? 600 : 400;
+                        horizontal-alignment: center;
+                    }
+                }
 
-                    for line[idx] in root.lyrics-lines : Rectangle {
-                        border-radius: root.fullscreen-mode ? 14px : 8px;
-                        background: !root.fullscreen-mode && root.lyrics-synced && idx == root.active-lyric-index
-                            ? Theme.accent-container
-                            : (line.time-ms >= 0 && line-ta.has-hover
-                                ? (root.fullscreen-mode ? #ffffff16 : Theme.surface-high)
-                                : transparent);
-                        animate background { duration: 150ms; }
+                if root.current-video-id != "" && !root.lyrics-loading && root.lyrics-lines.length == 0 : VerticalLayout {
+                    alignment: center;
+                    padding: 24px;
+                    spacing: 6px;
 
-                        line-ta := TouchArea {
-                            enabled: line.time-ms >= 0;
-                            mouse-cursor: line.time-ms >= 0 ? pointer : default;
-                            clicked => {
-                                if (line.time-ms >= 0) {
-                                    root.manual-scroll = false;
-                                    root.seek-to-ms(line.time-ms);
+                    if !root.fullscreen-mode : Text {
+                        text: "♪";
+                        color: Theme.text-muted;
+                        font-size: 28px;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.lyrics-error != "" ? root.lyrics-error : "No lyrics available for this track";
+                        color: root.fullscreen-mode ? root.text-color.with-alpha(0.65) : Theme.text-secondary;
+                        font-size: root.fullscreen-mode ? 18px : 13px;
+                        font-weight: root.fullscreen-mode ? 600 : 400;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // Scrollable lyrics list (only mounted when lines exist)
+                lyr-scroll := ScrollView {
+                    width: 100%;
+                    height: 100%;
+                    visible: root.has-lyrics;
+                    scrolled => {
+                        if (!root.is-first-pass
+                            && !root.is-selection-mode
+                            && root.lyrics-synced
+                            && root.is-auto-scroll-enabled
+                            && abs(lyr-scroll.content-y - root.last-auto-y) > 36px)
+                        {
+                            pending-seek-timer.stop();
+                            root.pending-seek-index = -1;
+                            root.is-auto-scroll-enabled = false;
+                        }
+                    }
+
+                    lyr-col := VerticalLayout {
+                        padding-left: root.fullscreen-mode ? 20px : 12px;
+                        padding-right: root.fullscreen-mode ? 20px : 12px;
+                        padding-top: root.pad-top;
+                        padding-bottom: root.pad-bot;
+                        spacing: root.fullscreen-mode ? 16px : 6px;
+                        alignment: start;
+
+                        if root.has-lyrics : VerticalLayout {
+                            spacing: root.fullscreen-mode ? 16px : 6px;
+
+                            for line[idx] in root.lyrics-lines : line-row := Rectangle {
+                                property <bool> is-active: root.lyrics-synced && idx == root.effective-active-index;
+                                property <int> dist: root.effective-active-index >= 0 ? abs(idx - root.effective-active-index) : 99;
+                                property <bool> can-tap: (root.is-selection-mode && line.text != "")
+                                    || (!root.is-selection-mode && root.click-to-seek && line.time-ms >= 0)
+                                    || (root.share-enabled && line.text != "");
+
+                                min-height: root.fullscreen-mode ? 48px : 30px;
+                                border-radius: root.fullscreen-mode ? 12px : 8px;
+                                clip: true;
+                                background: !root.fullscreen-mode && self.is-active
+                                    ? Theme.accent-container
+                                    : (self.can-tap && line-ta.has-hover
+                                        ? (root.fullscreen-mode ? #ffffff16 : Theme.surface-high)
+                                        : transparent);
+                                animate background { duration: 150ms; }
+
+                                line-ta := TouchArea {
+                                    property <bool> did-long-press: false;
+                                    property <length> down-x: 0px;
+                                    property <length> down-y: 0px;
+
+                                    enabled: line-row.can-tap;
+                                    mouse-cursor: line-row.can-tap ? pointer : default;
+
+                                    pointer-event(ev) => {
+                                        if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                                            self.did-long-press = false;
+                                            self.down-x = self.mouse-x;
+                                            self.down-y = self.mouse-y;
+                                            if (root.share-enabled && line.text != "") {
+                                                root.lp-candidate-idx = idx;
+                                                lp-timer.restart();
+                                            }
+                                        } else if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                                            lp-timer.stop();
+                                            root.lp-candidate-idx = -1;
+                                            if (root.share-enabled && line.text != "") {
+                                                root.line-long-clicked(idx);
+                                            }
+                                        } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                                            if (lp-timer.running) {
+                                                lp-timer.stop();
+                                                root.lp-candidate-idx = -1;
+                                            } else if (root.share-enabled && root.lp-candidate-idx == -1 && root.is-selection-mode) {
+                                                self.did-long-press = true;
+                                            }
+                                        }
+                                    }
+                                    moved => {
+                                        if (lp-timer.running && (abs(self.mouse-x - self.down-x) > 8px || abs(self.mouse-y - self.down-y) > 8px)) {
+                                            lp-timer.stop();
+                                            root.lp-candidate-idx = -1;
+                                        }
+                                    }
+                                    clicked => {
+                                        if (self.did-long-press) {
+                                            self.did-long-press = false;
+                                            return;
+                                        }
+                                        if (root.is-selection-mode) {
+                                            if (line.text != "") {
+                                                root.toggle-line-selection(idx);
+                                            }
+                                        } else if (root.click-to-seek && line.time-ms >= 0) {
+                                            root.pending-seek-index = idx;
+                                            pending-seek-timer.restart();
+                                            if (root.auto-scroll-setting) {
+                                                root.is-auto-scroll-enabled = true;
+                                            }
+                                            root.scroll-to-line(idx);
+                                            root.seek-to-ms(line.time-ms);
+                                        } else if (root.share-enabled && line.text != "") {
+                                            root.line-long-clicked(idx);
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: root.fullscreen-mode ? 12px : 8px;
+                                    padding-right: root.fullscreen-mode ? 12px : 8px;
+                                    padding-top: root.fullscreen-mode ? 8px : 5px;
+                                    padding-bottom: root.fullscreen-mode ? 8px : 5px;
+
+                                    Text {
+                                        text: line.text == "" ? " " : line.text;
+                                        color: root.fullscreen-mode
+                                            ? (line-row.is-active
+                                                ? root.text-color
+                                                : (root.lyrics-synced
+                                                    ? (line-row.dist == 1
+                                                        ? root.text-color.with-alpha(0.55)
+                                                        : root.text-color.with-alpha(0.32))
+                                                    : root.text-color.with-alpha(0.88)))
+                                            : (line-row.is-active
+                                                ? Theme.accent
+                                                : (root.lyrics-synced && root.effective-active-index >= 0 && idx < root.effective-active-index
+                                                    ? Theme.text-muted
+                                                    : Theme.text-primary));
+                                        font-size: root.base-font-px;
+                                        font-weight: root.fullscreen-mode
+                                            ? (line-row.is-active ? 800 : 700)
+                                            : (line-row.is-active ? 700 : 500);
+                                        horizontal-alignment: root.h-align;
+                                        wrap: word-wrap;
+                                        animate color { duration: 240ms; easing: ease-out; }
+                                    }
+                                }
+                            }
+
+                            // End-of-list songwriters & provider attribution (matches LyricsListItem.Provider)
+                            if root.songwriters-text != "" || root.curator-text != "" || root.lyrics-source != "" : VerticalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-top: 12px;
+                                padding-bottom: 24px;
+                                spacing: 4px;
+
+                                if root.songwriters-text != "" : Text {
+                                    text: root.songwriters-text;
+                                    color: root.fullscreen-mode ? root.text-color.with-alpha(0.65) : Theme.text-muted;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    horizontal-alignment: root.h-align;
+                                    wrap: word-wrap;
+                                }
+
+                                if root.curator-text != "" || root.lyrics-source != "" : Text {
+                                    text: root.curator-text != "" ? root.curator-text : root.lyrics-source;
+                                    color: root.fullscreen-mode ? root.text-color.with-alpha(0.55) : Theme.text-muted;
+                                    font-size: 11px;
+                                    horizontal-alignment: root.h-align;
+                                    wrap: word-wrap;
                                 }
                             }
                         }
+                    }
+                }
+
+                // Viewport-clamped top & bottom edge fades (never overlap on short containers)
+                if root.has-lyrics && root.fade-top-h > 0px : Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: root.fade-top-h;
+                    background: @linear-gradient(
+                        180deg,
+                        (root.fullscreen-mode ? root.fade-color.with-alpha(0.70) : Theme.bg.with-alpha(0.85)) 0%,
+                        (root.fullscreen-mode ? root.fade-color.with-alpha(0.24) : Theme.bg.with-alpha(0.25)) 50%,
+                        transparent 100%
+                    );
+                }
+
+                if root.has-lyrics && root.fade-bot-h > 0px : Rectangle {
+                    x: 0px;
+                    y: parent.height - self.height;
+                    width: parent.width;
+                    height: root.fade-bot-h;
+                    background: @linear-gradient(
+                        0deg,
+                        (root.fullscreen-mode ? root.fade-color.with-alpha(0.74) : Theme.bg.with-alpha(0.85)) 0%,
+                        (root.fullscreen-mode ? root.fade-color.with-alpha(0.24) : Theme.bg.with-alpha(0.25)) 50%,
+                        transparent 100%
+                    );
+                }
+
+                // Non-destructive top loading pill when refreshing already-displayed lyrics
+                if root.lyrics-loading && root.has-lyrics : Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: 12px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: Theme.surface-high.with-alpha(0.92);
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text {
+                            text: "Updating lyrics...";
+                            color: Theme.text-secondary;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Selection / Share bar (matches LyricsView.kt bottom Surface)
+                if root.is-selection-mode : Rectangle {
+                    x: 12px;
+                    y: parent.height - self.height - 12px;
+                    width: max(0px, parent.width - 24px);
+                    border-radius: 20px;
+                    background: Theme.surface-high;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    drop-shadow-blur: 14px;
+                    drop-shadow-color: #00000080;
+
+                    VerticalLayout {
+                        padding-left: 14px;
+                        padding-right: 10px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 4px;
+
+                        if root.share-limit-reached : Text {
+                            text: "Maximum " + root.share-line-limit + " lines can be selected";
+                            color: #ef5350;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
 
                         HorizontalLayout {
-                            padding-left: root.fullscreen-mode ? 14px : 8px;
-                            padding-right: root.fullscreen-mode ? 14px : 8px;
-                            padding-top: root.fullscreen-mode ? 6px : 5px;
-                            padding-bottom: root.fullscreen-mode ? 6px : 5px;
+                            spacing: 8px;
+                            alignment: space-between;
 
                             Text {
-                                text: line.text == "" ? " " : line.text;
-                                color: root.fullscreen-mode
-                                    ? ((root.lyrics-synced && idx == root.active-lyric-index)
-                                        ? #ffffff
-                                        : (root.lyrics-synced
-                                            ? ((root.active-lyric-index >= 0 && (idx == root.active-lyric-index - 1 || idx == root.active-lyric-index + 1))
-                                                ? #ffffff88
-                                                : #ffffff44)
-                                            : #ffffffde))
-                                    : ((root.lyrics-synced && idx == root.active-lyric-index)
-                                        ? Theme.accent
-                                        : (root.lyrics-synced && root.active-lyric-index >= 0 && idx < root.active-lyric-index
-                                            ? Theme.text-muted
-                                            : Theme.text-primary));
-                                font-size: root.fullscreen-mode
-                                    ? ((root.lyrics-synced && idx == root.active-lyric-index) ? 27px : 24px)
-                                    : ((root.lyrics-synced && idx == root.active-lyric-index) ? 14px : 13px);
-                                font-weight: root.fullscreen-mode
-                                    ? ((root.lyrics-synced && idx == root.active-lyric-index) ? 800 : 700)
-                                    : ((root.lyrics-synced && idx == root.active-lyric-index) ? 700 : 400);
-                                horizontal-alignment: root.fullscreen-mode ? center : left;
-                                wrap: word-wrap;
-                                animate color { duration: 220ms; }
+                                horizontal-stretch: 1;
+                                text: root.selected-count + " / " + root.share-line-limit + " selected";
+                                color: Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle {
+                                height: 30px;
+                                border-radius: 15px;
+                                background: cancel-ta.has-hover ? Theme.surface-hover : transparent;
+                                cancel-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.clear-selection(); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: "Cancel";
+                                        color: Theme.text-secondary;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 30px;
+                                border-radius: 15px;
+                                background: root.selected-count > 0
+                                    ? (share-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent)
+                                    : Theme.surface;
+                                share-ta := TouchArea {
+                                    enabled: root.selected-count > 0;
+                                    mouse-cursor: root.selected-count > 0 ? pointer : default;
+                                    clicked => { root.share-selection(); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    Text {
+                                        text: "Share";
+                                        color: root.selected-count > 0 ? Theme.on-accent : Theme.text-muted;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Soft top & bottom fade masks matching Metrolist LyricsView progressive edge fade
-            if root.fullscreen-mode && root.lyrics-lines.length > 0 : Rectangle {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                height: 68px;
-                background: @linear-gradient(180deg, #101014b0 0%, #10101440 50%, #10101400 100%);
-            }
+                // Bottom-centered Sync pill (works in both fullscreen & compact mode, hidden in selection mode)
+                if root.has-lyrics && !root.is-auto-scroll-enabled && root.lyrics-synced && !root.is-selection-mode : Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height - (root.fullscreen-mode ? 28px : 14px);
+                    height: 36px;
+                    border-radius: 18px;
+                    background: sync-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent-container;
+                    border-width: 1px;
+                    border-color: Theme.accent.with-alpha(0.5);
+                    drop-shadow-blur: 14px;
+                    drop-shadow-color: #00000066;
+                    animate background { duration: 140ms; }
 
-            if root.fullscreen-mode && root.lyrics-lines.length > 0 : Rectangle {
-                x: 0px;
-                y: parent.height - self.height;
-                width: parent.width;
-                height: 76px;
-                background: @linear-gradient(0deg, #101014b8 0%, #10101440 50%, #10101400 100%);
-            }
+                    sync-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            pending-seek-timer.stop();
+                            root.pending-seek-index = -1;
+                            root.is-auto-scroll-enabled = true;
+                            if (root.active-lyric-index >= 0) {
+                                root.scroll-to-line(root.active-lyric-index);
+                            }
+                        }
+                    }
 
-            // Floating Sync pill shown when user scrolls manually
-            if root.fullscreen-mode && root.manual-scroll && root.lyrics-synced : Rectangle {
-                x: parent.width - self.width - 14px;
-                y: parent.height - self.height - 14px;
-                height: 32px;
-                border-radius: 16px;
-                background: sync-ta.has-hover ? #ffffff : #ffffffdc;
-                drop-shadow-blur: 12px;
-                drop-shadow-color: #00000066;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 6px;
 
-                sync-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.manual-scroll = false;
-                        if (root.active-lyric-index >= 0) {
-                            root.last-auto-y = max(
-                                min(0px, lyr-scroll.height - lyr-col.height),
-                                min(0px, -(96px + root.active-lyric-index * 62px - lyr-scroll.height * 0.42))
-                            );
-                            lyr-scroll.content-y = root.last-auto-y;
+                        Text {
+                            text: "↻  Sync";
+                            color: sync-ta.has-hover ? Theme.on-accent : Theme.accent;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
                         }
                     }
                 }
+            }
 
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: 6px;
+            // Bottom attribution & LRCLIB strip in fullscreen mode
+            if root.fullscreen-mode && root.current-video-id != "" : HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-bottom: 4px;
+                alignment: space-between;
+                spacing: 10px;
 
-                    Text {
-                        text: "↻ Sync";
-                        color: #121212;
-                        font-size: 12px;
-                        font-weight: 700;
-                        vertical-alignment: center;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.lyrics-source != "" ? root.lyrics-source : "";
+                    color: root.text-color.with-alpha(0.55);
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    height: 24px;
+                    border-radius: 12px;
+                    background: root.lrclib-fallback ? #ffffff28 : #ffffff14;
+
+                    fs-lrc-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-lrclib-fallback(); }
                     }
-                }
-            }
-        }
 
-        // Bottom attribution strip in fullscreen mode
-        if root.fullscreen-mode && root.current-video-id != "" : HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-bottom: 4px;
-            alignment: space-between;
-            spacing: 10px;
-
-            Text {
-                horizontal-stretch: 1;
-                text: root.lyrics-source != "" ? root.lyrics-source : "";
-                color: #ffffff80;
-                font-size: 11px;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-
-            Rectangle {
-                height: 24px;
-                border-radius: 12px;
-                background: root.lrclib-fallback ? #ffffff28 : #ffffff14;
-
-                fs-lrc-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.toggle-lrclib-fallback(); }
-                }
-
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    Text {
-                        text: root.lrclib-fallback ? "LRCLIB: On" : "LRCLIB: Off";
-                        color: #ffffffd0;
-                        font-size: 11px;
-                        font-weight: 600;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Text {
+                            text: root.lrclib-fallback ? "LRCLIB: On" : "LRCLIB: Off";
+                            color: root.text-color.with-alpha(0.82);
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }
