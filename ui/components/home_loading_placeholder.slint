@@ -3,17 +3,19 @@ import { SkeletonBox } from "loading_shimmer.slint";
 
 export component ChipShelfSkeleton inherits Rectangle {
     in property <float> shimmer-pos: 0.0;
+    min-width: 0px;
     height: 48px;
     background: transparent;
     clip: true;
 
     HorizontalLayout {
+        x: 0px;
         y: 8px;
         height: 32px;
         spacing: 8px;
         alignment: start;
 
-        for w in [72px, 96px, 64px, 88px, 76px, 104px, 68px] : SkeletonBox {
+        for w in [72px, 96px, 64px, 88px, 76px, 104px, 68px, 92px, 80px, 74px, 98px, 66px, 86px, 78px] : SkeletonBox {
             width: w;
             height: 32px;
             border-radius: 16px;
@@ -28,17 +30,22 @@ export component SpeedDialSkeleton inherits Rectangle {
     in property <length> gap: 8px;
     in property <float> shimmer-pos: 0.0;
 
-    property <int> cols: max(1, floor((self.width + root.gap) / (root.tile-size + root.gap)) + 1);
-    height: root.rows * root.tile-size + max(0, root.rows - 1) * root.gap;
+    property <int> safe-rows: max(1, root.rows);
+    property <length> safe-tile: max(1px, root.tile-size);
+    property <length> safe-gap: max(0px, root.gap);
+    property <length> stride: self.safe-tile + self.safe-gap;
+    property <int> cols: min(20, max(1, ceil((max(0px, self.width) + self.safe-gap) / self.stride)));
+
+    min-width: 0px;
+    height: self.safe-rows * self.safe-tile + (self.safe-rows - 1) * self.safe-gap;
     background: transparent;
     clip: true;
 
-    for idx in 45 : SkeletonBox {
-        x: floor(idx / root.rows) * (root.tile-size + root.gap);
-        y: mod(idx, root.rows) * (root.tile-size + root.gap);
-        width: root.tile-size;
-        height: root.tile-size;
-        visible: floor(idx / root.rows) < root.cols;
+    for idx in (root.cols * root.safe-rows) : SkeletonBox {
+        x: floor(idx / root.safe-rows) * root.stride;
+        y: mod(idx, root.safe-rows) * root.stride;
+        width: root.safe-tile;
+        height: root.safe-tile;
         border-radius: 12px;
         shimmer-pos: root.shimmer-pos;
     }
@@ -49,7 +56,13 @@ export component CarouselShelfSkeleton inherits Rectangle {
     in property <length> gap: 12px;
     in property <float> shimmer-pos: 0.0;
 
-    height: 54px + root.tile-size + 46px;
+    property <length> safe-tile: max(1px, root.tile-size);
+    property <length> safe-gap: max(0px, root.gap);
+    property <length> stride: self.safe-tile + self.safe-gap;
+    property <int> card-count: min(20, max(1, ceil((max(0px, self.width) + self.safe-gap) / self.stride)));
+
+    min-width: 0px;
+    height: 54px + self.safe-tile + 46px;
     background: transparent;
     clip: true;
 
@@ -62,39 +75,42 @@ export component CarouselShelfSkeleton inherits Rectangle {
         shimmer-pos: root.shimmer-pos;
     }
 
-    HorizontalLayout {
-        x: 0px;
+    for idx in root.card-count : Rectangle {
+        x: idx * root.stride;
         y: 54px;
-        spacing: root.gap;
-        alignment: start;
+        width: root.safe-tile;
+        height: root.safe-tile + 38px;
+        background: transparent;
 
-        for idx in [0, 1, 2, 3, 4, 5, 6] : VerticalLayout {
-            width: root.tile-size;
-            spacing: 6px;
-            SkeletonBox {
-                width: root.tile-size;
-                height: root.tile-size;
-                border-radius: 12px;
-                shimmer-pos: root.shimmer-pos;
-            }
-            SkeletonBox {
-                width: root.tile-size * 0.85;
-                height: 14px;
-                border-radius: 7px;
-                shimmer-pos: root.shimmer-pos;
-            }
-            SkeletonBox {
-                width: root.tile-size * 0.55;
-                height: 12px;
-                border-radius: 6px;
-                shimmer-pos: root.shimmer-pos;
-            }
+        SkeletonBox {
+            x: 0px;
+            y: 0px;
+            width: root.safe-tile;
+            height: root.safe-tile;
+            border-radius: 12px;
+            shimmer-pos: root.shimmer-pos;
+        }
+        SkeletonBox {
+            x: 0px;
+            y: root.safe-tile + 6px;
+            width: root.safe-tile * 0.85;
+            height: 14px;
+            border-radius: 7px;
+            shimmer-pos: root.shimmer-pos;
+        }
+        SkeletonBox {
+            x: 0px;
+            y: root.safe-tile + 26px;
+            width: root.safe-tile * 0.55;
+            height: 12px;
+            border-radius: 6px;
+            shimmer-pos: root.shimmer-pos;
         }
     }
 }
 
 export component TrendingRowsSkeleton inherits Rectangle {
-    in property <int> cols: 3;
+    in property <int> cols: 0; // 0 = auto-fit to width
     in property <int> rows: 4;
     in property <length> col-w: 340px;
     in property <length> row-h: 56px;
@@ -102,45 +118,63 @@ export component TrendingRowsSkeleton inherits Rectangle {
     in property <length> gap-y: 4px;
     in property <float> shimmer-pos: 0.0;
 
-    height: root.rows * root.row-h + max(0, root.rows - 1) * root.gap-y;
+    property <int> safe-rows: max(1, root.rows);
+    property <length> safe-col-w: max(72px, root.col-w);
+    property <length> safe-row-h: max(44px, root.row-h);
+    property <length> safe-gap-x: max(0px, root.gap-x);
+    property <length> safe-gap-y: max(0px, root.gap-y);
+    property <length> stride-x: self.safe-col-w + self.safe-gap-x;
+    property <int> safe-cols: root.cols > 0
+        ? min(12, root.cols)
+        : min(12, max(1, ceil((max(0px, self.width) + self.safe-gap-x) / self.stride-x)));
+
+    min-width: 0px;
+    height: self.safe-rows * self.safe-row-h + (self.safe-rows - 1) * self.safe-gap-y;
     background: transparent;
     clip: true;
 
-    for idx in 12 : Rectangle {
-        x: mod(idx, root.cols) * (root.col-w + root.gap-x);
-        y: floor(idx / root.cols) * (root.row-h + root.gap-y);
-        visible: floor(idx / root.cols) < root.rows;
-        width: root.col-w;
-        height: root.row-h;
+    for idx in (root.safe-cols * root.safe-rows) : Rectangle {
+        x: floor(idx / root.safe-rows) * root.stride-x;
+        y: mod(idx, root.safe-rows) * (root.safe-row-h + root.safe-gap-y);
+        width: root.safe-col-w;
+        height: root.safe-row-h;
         border-radius: 10px;
+        background: transparent;
+        clip: true;
 
         HorizontalLayout {
             padding-left: 8px;
             padding-right: 8px;
             spacing: 12px;
 
-            SkeletonBox {
-                width: 44px;
-                height: 44px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 6px;
-                shimmer-pos: root.shimmer-pos;
-            }
-
             VerticalLayout {
-                horizontal-stretch: 1;
                 alignment: center;
-                spacing: 6px;
 
                 SkeletonBox {
-                    width: 68%;
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 6px;
+                    shimmer-pos: root.shimmer-pos;
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: transparent;
+
+                SkeletonBox {
+                    x: 0px;
+                    y: (parent.height - 28px) / 2;
+                    width: parent.width * 0.68;
                     height: 12px;
                     border-radius: 4px;
                     shimmer-pos: root.shimmer-pos;
                 }
 
                 SkeletonBox {
-                    width: 44%;
+                    x: 0px;
+                    y: (parent.height - 28px) / 2 + 18px;
+                    width: parent.width * 0.44;
                     height: 10px;
                     border-radius: 4px;
                     shimmer-pos: root.shimmer-pos;

@@ -1,23 +1,139 @@
-// Replicates Metrolist's LoadingShimmer.kt smoothstep sweep (1600ms linear cycle, no hard ridge).
+// Mirrors Metrolist's LoadingShimmer.kt:
+// - LoadingShimmerState: lifecycle / reduced-motion / obscured gate
+// - SkeletonBox: 1600ms linear 480px smoothstep alpha sweep (0.6 -> 1.0 -> 0.6) painted directly
+//   onto the Rectangle background so border-radius is always honored cleanly
+// - ExpressiveEntrance: 70ms-per-index staggered 24px rise + fade entrance
+
+export global LoadingShimmerState {
+    in-out property <bool> reduced-motion: false;
+    in-out property <bool> window-active: true;
+    in-out property <bool> content-obscured: false;
+    out property <bool> animate: !self.reduced-motion && self.window-active && !self.content-obscured;
+}
+
 export component SkeletonBox inherits Rectangle {
-    in property <float> shimmer-pos: 0.0;
-    background: #1c1c22;
-    clip: true;
+    // Pass shimmer-pos (0.0..1.0) to drive externally, or leave at -1.0 to auto-run the 1600ms linear cycle.
+    in property <float> shimmer-pos: -1.0;
+    in property <bool> animate: LoadingShimmerState.animate;
+    in property <color> base-color: #2c2c34;
+    in property <length> shimmer-width: 480px;
+    // Matches valentinilk defaultShimmerTheme (15deg diagonal tilt from horizontal 90deg).
+    in property <angle> shimmer-angle: 105deg;
+    // Optional ShimmerBounds.View sync: set view-width + offset-x to share one beam across sibling cards.
+    in property <length> view-width: 0px;
+    in property <length> offset-x: 0px;
+
+    property <float> resting-alpha: 0.6;
+    property <float> base-alpha: clamp(root.base-color.alpha / 255.0, 0.0, 1.0);
+    property <color> resting-color: root.base-color.with-alpha(self.base-alpha * self.resting-alpha);
+
+    property <float> phase: root.animate
+        ? (root.shimmer-pos >= 0.0
+            ? clamp(root.shimmer-pos, 0.0, 1.0)
+            : mod(animation-tick() / 1ms, 1600.0) / 1600.0)
+        : 0.0;
+
+    property <length> safe-w: max(1px, self.width);
+    property <length> safe-shimmer-w: max(1px, root.shimmer-width);
+    property <length> span: root.view-width > 0px ? root.view-width : self.safe-w;
+    property <length> origin: root.view-width > 0px ? root.offset-x : 0px;
+
+    property <float> band-left: (-self.safe-shimmer-w + self.phase * (self.span + self.safe-shimmer-w) - self.origin) / self.safe-w;
+    property <float> band-w: self.safe-shimmer-w / self.safe-w;
+    property <float> half-band: self.band-w * 0.5;
+    property <float> center: self.band-left + self.half-band;
+
+    // Short-circuit to solid resting-color whenever the beam does not overlap this box or animation is off.
+    property <bool> band-overlaps: root.animate
+        && self.width > 0px
+        && self.height > 0px
+        && self.band-left < 1.0
+        && (self.band-left + self.band-w) > 0.0;
+
+    // 9 clamped stops matching LoadingShimmer.kt's [0, 0.16, 0.5, 0.84, 1, 0.84, 0.5, 0.16, 0] smoothstep bell.
+    property <float> p0: clamp(self.band-left, 0.0, 1.0);
+    property <float> p1: clamp(self.band-left + self.band-w * 0.125, 0.0, 1.0);
+    property <float> p2: clamp(self.band-left + self.band-w * 0.250, 0.0, 1.0);
+    property <float> p3: clamp(self.band-left + self.band-w * 0.375, 0.0, 1.0);
+    property <float> p4: clamp(self.band-left + self.band-w * 0.500, 0.0, 1.0);
+    property <float> p5: clamp(self.band-left + self.band-w * 0.625, 0.0, 1.0);
+    property <float> p6: clamp(self.band-left + self.band-w * 0.750, 0.0, 1.0);
+    property <float> p7: clamp(self.band-left + self.band-w * 0.875, 0.0, 1.0);
+    property <float> p8: clamp(self.band-left + self.band-w, 0.0, 1.0);
+
+    pure function smoothstep(u: float) -> float {
+        return u * u * (3.0 - 2.0 * u);
+    }
+
+    pure function sample-color(x: float) -> color {
+        return root.base-color.with-alpha(
+            root.base-alpha * (
+                root.resting-alpha
+                + (1.0 - root.resting-alpha)
+                    * root.smoothstep(clamp(1.0 - abs(x - root.center) / root.half-band, 0.0, 1.0))
+            )
+        );
+    }
+
+    min-width: 0px;
+    min-height: 0px;
+    background: root.band-overlaps
+        ? @linear-gradient(
+            root.shimmer-angle,
+            root.sample-color(root.p0) root.p0,
+            root.sample-color(root.p1) root.p1,
+            root.sample-color(root.p2) root.p2,
+            root.sample-color(root.p3) root.p3,
+            root.sample-color(root.p4) root.p4,
+            root.sample-color(root.p5) root.p5,
+            root.sample-color(root.p6) root.p6,
+            root.sample-color(root.p7) root.p7,
+            root.sample-color(root.p8) root.p8
+        )
+        : root.resting-color;
+}
+
+export component ExpressiveEntrance inherits Rectangle {
+    in property <int> index: 0;
+    in property <bool> animate: LoadingShimmerState.animate;
+    in property <length> rise: 24px;
+
+    property <bool> entered: false;
+    property <bool> shown: !root.animate || self.entered;
+
+    preferred-width: inner.preferred-width;
+    preferred-height: inner.preferred-height;
+    background: transparent;
+
+    Timer {
+        interval: max(16ms, max(0, root.index) * 70ms);
+        running: root.animate && !root.entered;
+        triggered => {
+            root.entered = true;
+        }
+    }
 
     Rectangle {
-        x: (root.shimmer-pos * 2.2 - 0.6) * parent.width;
-        y: 0px;
-        width: max(48px, parent.width * 0.72);
-        height: parent.height;
-        background: @linear-gradient(
-            90deg,
-            #ffffff00 0%,
-            #ffffff04 12.5%,
-            #ffffff0d 37.5%,
-            #ffffff14 50%,
-            #ffffff0d 62.5%,
-            #ffffff04 87.5%,
-            #ffffff00 100%
-        );
+        x: 0px;
+        y: root.shown ? 0px : root.rise;
+        width: 100%;
+        height: 100%;
+        opacity: root.shown ? 1.0 : 0.0;
+        background: transparent;
+
+        animate y {
+            duration: 480ms;
+            easing: cubic-bezier(0.18, 1.06, 0.32, 1.0);
+        }
+        animate opacity {
+            duration: 320ms;
+            easing: cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        }
+
+        inner := VerticalLayout {
+            padding: 0px;
+            spacing: 0px;
+            @children
+        }
     }
 }
