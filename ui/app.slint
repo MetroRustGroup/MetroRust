@@ -33,7 +33,6 @@ export component AppWindow inherits Window {
     preferred-height: 680px;
     background: Theme.bg;
 
-    in-out property <string> app-version: "0.1.0";
     in-out property <[TrackItem]> speed-dial-tracks: [];
     in-out property <[TrackItem]> home-tracks: [];
     in-out property <[TrackItem]> liked-tracks: [];
@@ -88,17 +87,6 @@ export component AppWindow inherits Window {
     in-out property <int> side-panel-tab: 0; // 0 = Queue, 1 = Lyrics
     in-out property <bool> show-volume-popup: false;
 
-    in-out property <bool> update-available: false;
-    in-out property <string> update-version: "";
-    in-out property <string> update-notes: "";
-    in-out property <string> update-url: "";
-    in-out property <bool> update-can-self-install: false;
-    in-out property <bool> show-update-dialog: false;
-    in-out property <bool> update-checking: false;
-    in-out property <bool> update-downloading: false;
-    in-out property <bool> update-ready-restart: false;
-    in-out property <string> update-status: "";
-
     in-out property <bool> show-account-menu: false;
     in-out property <bool> auth-signed-in: false;
     in-out property <bool> auth-syncing: false;
@@ -145,10 +133,6 @@ export component AppWindow inherits Window {
     callback seek-to(float);
     callback seek-to-ms(int);
     callback toggle-lrclib-fallback();
-    callback check-for-updates();
-    callback install-update();
-    callback skip-update();
-    callback restart-for-update();
     callback auth-web-login();
     callback auth-sign-in(string);
     callback auth-sign-out();
@@ -187,10 +171,6 @@ export component AppWindow inherits Window {
                 }
                 if (root.show-account-menu) {
                     root.show-account-menu = false;
-                    return accept;
-                }
-                if (root.show-update-dialog) {
-                    root.show-update-dialog = false;
                     return accept;
                 }
                 if (root.show-volume-popup) {
@@ -352,63 +332,6 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                             horizontal-alignment: right;
                             overflow: elide;
-                        }
-
-                        if root.update-available : Rectangle {
-                            height: 28px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 14px;
-                            background: upd-pill-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
-                            animate background { duration: 140ms; }
-
-                            upd-pill-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.show-update-dialog = true; }
-                            }
-
-                            HorizontalLayout {
-                                padding-left: 11px;
-                                padding-right: 11px;
-                                Text {
-                                    text: "↑ v" + root.update-version;
-                                    color: Theme.on-accent;
-                                    font-size: 11px;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        if !root.update-available : Rectangle {
-                            height: 28px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 14px;
-                            background: ver-pill-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
-                            border-width: 1px;
-                            border-color: Theme.border;
-                            animate background { duration: 140ms; }
-
-                            ver-pill-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.show-update-dialog = true;
-                                    if (!root.update-checking) {
-                                        root.check-for-updates();
-                                    }
-                                }
-                            }
-
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
-                                Text {
-                                    text: "v" + root.app-version;
-                                    color: Theme.text-secondary;
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
                         }
 
                         // Account / YouTube Music Sign-In button matching Metrolist top bar
@@ -1087,190 +1010,6 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
                                 overflow: elide;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Update Dialog Modal
-        if root.show-update-dialog && !root.show-fullscreen-player : Rectangle {
-            width: 100%;
-            height: 100%;
-            background: #00000088;
-
-            TouchArea {
-                clicked => { root.show-update-dialog = false; }
-            }
-
-            Rectangle {
-                width: 440px;
-                height: root.update-available ? 340px : 210px;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                border-radius: 18px;
-                background: Theme.surface;
-                border-width: 1px;
-                border-color: Theme.border;
-                drop-shadow-blur: 28px;
-                drop-shadow-color: #000000a0;
-
-                TouchArea {}
-
-                VerticalLayout {
-                    padding: 20px;
-                    spacing: 14px;
-
-                    HorizontalLayout {
-                        alignment: space-between;
-
-                        VerticalLayout {
-                            spacing: 2px;
-                            Text {
-                                text: root.update-available
-                                    ? "Update Available — v" + root.update-version
-                                    : "MetroRust v" + root.app-version;
-                                color: Theme.text-primary;
-                                font-size: 17px;
-                                font-weight: 700;
-                            }
-                            Text {
-                                text: root.update-status != ""
-                                    ? root.update-status
-                                    : (root.update-checking
-                                        ? "Checking GitHub Releases..."
-                                        : (root.update-available
-                                            ? "Current version: v" + root.app-version
-                                            : "You're up to date"));
-                                color: Theme.text-secondary;
-                                font-size: 12px;
-                            }
-                        }
-
-                        IconButton {
-                            icon: "✕";
-                            size: 30px;
-                            icon-size: 12px;
-                            clicked => { root.show-update-dialog = false; }
-                        }
-                    }
-
-                    if root.update-available : Rectangle {
-                        vertical-stretch: 1;
-                        border-radius: 12px;
-                        background: Theme.bg;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        clip: true;
-
-                        ScrollView {
-                            width: 100%;
-                            height: 100%;
-                            VerticalLayout {
-                                padding: 12px;
-                                Text {
-                                    text: root.update-notes != "" ? root.update-notes : "No release notes provided.";
-                                    color: Theme.text-secondary;
-                                    font-size: 12px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                    }
-
-                    if !root.update-available : Rectangle {
-                        vertical-stretch: 1;
-                    }
-
-                    HorizontalLayout {
-                        alignment: end;
-                        spacing: 8px;
-
-                        if root.update-available && !root.update-ready-restart && !root.update-downloading : Rectangle {
-                            height: 34px;
-                            border-radius: 17px;
-                            background: skip-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
-                            skip-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.skip-update(); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                Text {
-                                    text: "Skip";
-                                    color: Theme.text-secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        if !root.update-available && !root.update-checking : Rectangle {
-                            height: 34px;
-                            border-radius: 17px;
-                            background: chk-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
-                            chk-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.check-for-updates(); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                Text {
-                                    text: "Check Again";
-                                    color: Theme.on-accent;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        if root.update-available && !root.update-ready-restart && root.update-can-self-install : Rectangle {
-                            height: 34px;
-                            border-radius: 17px;
-                            background: root.update-downloading
-                                ? Theme.surface-high
-                                : (inst-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent);
-                            inst-ta := TouchArea {
-                                enabled: !root.update-downloading;
-                                mouse-cursor: root.update-downloading ? default : pointer;
-                                clicked => { root.install-update(); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                Text {
-                                    text: root.update-downloading ? "Downloading..." : "Update Now";
-                                    color: root.update-downloading ? Theme.text-muted : Theme.on-accent;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        if root.update-ready-restart : Rectangle {
-                            height: 34px;
-                            border-radius: 17px;
-                            background: rst-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
-                            rst-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.restart-for-update(); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                Text {
-                                    text: "Restart to Apply";
-                                    color: Theme.on-accent;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                }
                             }
                         }
                     }

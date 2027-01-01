@@ -44,13 +44,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run tests
-        env:
-          METRORUST_GITHUB_REPO: ${{ github.repository }}
         run: cargo test --locked
 
       - name: Build linux-x64 AppImage
-        env:
-          METRORUST_GITHUB_REPO: ${{ github.repository }}
         run: ./packaging/linux/build-appimage.sh
 
       - name: Upload Linux artifact
@@ -76,13 +72,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run tests
-        env:
-          METRORUST_GITHUB_REPO: ${{ github.repository }}
         run: cargo test --locked
 
       - name: Build Windows release binary
-        env:
-          METRORUST_GITHUB_REPO: ${{ github.repository }}
         run: cargo build --release --locked
 
       - name: Prepare Windows installer icon and build Installer-windows-x64.exe
