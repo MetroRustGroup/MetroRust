@@ -2,54 +2,145 @@
 import { Theme } from "../../theme/theme.slint";
 
 export component MetroProgressSlider inherits Rectangle {
+    // Core playback inputs
     in property <float> value: 0.0;
+    in property <float> buffered-value: 0.0;
     in property <bool> enabled: true;
     in property <color> active-color: Theme.accent;
-    in property <color> track-color: #ffffff30;
+    in property <color> track-color: root.active-color.with-alpha(0.28);
+    in property <color> buffered-color: root.active-color.with-alpha(0.45);
+
+    // Train sprite & transition state driven by Rust MetroProgressTransitionState
+    in property <image> train-image;
+    in property <bool> has-train-image: false;
+    in property <float> train-aspect-ratio: 3.5;
+    in property <bool> transition-active: false;
+    in property <float> transition-head: 0.0;
+    in property <float> transition-alpha: 1.0;
+
+    // Read-only outputs for live timestamp preview & Rust transition math
+    out property <bool> is-dragging: false;
+    out property <float> display-value: root.is-dragging
+        ? root.drag-value
+        : (root.transition-active ? root.transition-head : clamp(root.value, 0.0, 1.0));
+    out property <float> track-width-px: self.width / 1px;
+
+    callback drag-started(float);
+    callback drag-moved(float);
+    callback drag-cancelled();
+    callback track-width-changed(float);
     callback seek-to(float);
 
-    height: 24px;
-    background: transparent;
-
-    property <float> clamped: clamp(root.value, 0.0, 1.0);
-
-    Rectangle {
-        y: (parent.height - self.height) / 2;
-        width: 100%;
-        height: ta.has-hover ? 6px : 4px;
-        border-radius: 3px;
-        background: root.track-color;
-        animate height { duration: 120ms; }
-
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: parent.width * root.clamped;
-            height: 100%;
-            border-radius: 3px;
-            background: root.active-color;
+    changed track-width-px => {
+        if (root.track-width-px > 0.0) {
+            root.track-width-changed(root.track-width-px);
         }
     }
 
+    height: 48px;
+    background: transparent;
+    clip: true;
+
+    property <float> drag-value: 0.0;
+
+    // Exact MetroProgress.kt proportions (48dp container, 4dp rail, 22dp train)
+    property <length> track-thickness: 4px;
+    property <length> rail-top: (self.height - self.track-thickness) / 2;
+    property <length> train-h: min(22px, max(0px, self.rail-top));
+    property <length> train-w: self.train-h * max(0.5, root.train-aspect-ratio);
+
+    // Unclamped head lets the train drive past 1.0 off the right edge on track change;
+    // clamped head keeps rail segments within [0.0, 1.0].
+    property <float> head-fraction: root.display-value;
+    property <float> clamped-head: clamp(self.head-fraction, 0.0, 1.0);
+    property <float> clamped-buffered: clamp(root.buffered-value, 0.0, 1.0);
+    property <float> remaining-start: max(self.clamped-head, self.clamped-buffered);
+
+    property <length> head-x: self.width * self.head-fraction;
+    property <length> train-left-x: self.head-x - self.train-w;
+    property <float> effective-alpha: root.is-dragging
+        ? 1.0
+        : (root.transition-active ? root.transition-alpha : 1.0);
+
+    // 1. Pill-clipped rail with 3 non-overlapping segments (matches clipPath in MetroProgress.kt)
     Rectangle {
-        x: max(0px, min(parent.width - self.width, parent.width * root.clamped - self.width / 2));
-        y: (parent.height - self.height) / 2;
-        width: ta.has-hover || ta.pressed ? 14px : 10px;
-        height: self.width;
-        border-radius: self.width / 2;
-        background: root.active-color;
-        animate width { duration: 120ms; }
+        x: 0px;
+        y: root.rail-top;
+        width: parent.width;
+        height: root.track-thickness;
+        border-radius: root.track-thickness / 2;
+        background: transparent;
+        clip: true;
+
+        // Played track behind the train
+        if root.clamped-head > 0.0 : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * root.clamped-head;
+            height: parent.height;
+            background: root.active-color;
+        }
+
+        // Buffered portion ahead of the train
+        if root.clamped-buffered > root.clamped-head : Rectangle {
+            x: parent.width * root.clamped-head;
+            y: 0px;
+            width: parent.width * (root.clamped-buffered - root.clamped-head);
+            height: parent.height;
+            background: root.buffered-color;
+        }
+
+        // Inactive track ahead of train and buffer
+        if root.remaining-start < 1.0 : Rectangle {
+            x: parent.width * root.remaining-start;
+            y: 0px;
+            width: parent.width * (1.0 - root.remaining-start);
+            height: parent.height;
+            background: root.track-color;
+        }
     }
 
+    // 2. Metro train riding on top of the rail (front nose aligned to head-x).
+    // At 00:00 (head-x == 0), body sits in [-train-w, 0] and is not drawn.
+    if root.head-x > 0px && root.effective-alpha > 0.0 && root.width > 0px && root.has-train-image : Image {
+        x: root.train-left-x;
+        y: root.rail-top - root.train-h;
+        width: root.train-w;
+        height: root.train-h;
+        source: root.train-image;
+        image-fit: fill;
+        image-rendering: smooth;
+        opacity: root.effective-alpha;
+    }
+
+    // 3. Scrubbing TouchArea (seeks on release, cancels active transition on press)
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
-        clicked => {
-            root.seek-to(clamp(self.mouse-x / root.width, 0.0, 1.0));
+
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.is-dragging = true;
+                root.drag-value = clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0);
+                root.drag-started(root.drag-value);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                if (root.is-dragging) {
+                    root.drag-value = clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0);
+                    root.is-dragging = false;
+                    root.seek-to(root.drag-value);
+                }
+            } else if (event.kind == PointerEventKind.cancel) {
+                if (root.is-dragging) {
+                    root.is-dragging = false;
+                    root.drag-cancelled();
+                }
+            }
         }
+
         moved => {
-            if (self.pressed) {
-                root.seek-to(clamp(self.mouse-x / root.width, 0.0, 1.0));
+            if (root.is-dragging) {
+                root.drag-value = clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0);
+                root.drag-moved(root.drag-value);
             }
         }
     }

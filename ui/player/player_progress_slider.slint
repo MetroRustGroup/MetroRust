@@ -1,50 +1,83 @@
-import { SeekBar } from "../components/sliders/playback_progress_slider.slint";
+import { PlaybackProgressSlider } from "../components/sliders/playback_progress_slider.slint";
 
 export component PlayerProgressSlider inherits Rectangle {
     in property <float> progress: 0.0;
+    in property <float> buffered-progress: 0.0;
     in property <bool> interactive: false;
+    in property <bool> is-playing: false;
     in property <int> duration-secs: 0;
     in property <string> elapsed-text: "0:00";
     in property <string> total-text: "0:00";
     in property <bool> show-timers: true;
+    in property <int> slider-style: 1; // 0 = Default, 1 = Metro, 2 = Squiggly, 3 = Wavy
 
+    // MetroProgress bindings
+    in property <image> metro-train-image;
+    in property <bool> has-metro-train-image: false;
+    in property <float> metro-train-aspect-ratio: 3.5;
+    in property <bool> metro-transition-active: false;
+    in property <float> metro-transition-head: 0.0;
+    in property <float> metro-transition-alpha: 1.0;
+
+    out property <bool> is-dragging: slider.is-dragging;
+    out property <float> track-width-px: slider.track-width-px;
+
+    callback drag-started(float);
+    callback drag-moved(float);
+    callback drag-cancelled();
+    callback track-width-changed(float);
     callback seek-requested(float);
 
     pure function format-secs(total: int) -> string {
         return floor(total / 60) + ":" + (mod(total, 60) < 10 ? "0" : "") + mod(total, 60);
     }
 
-    height: root.show-timers ? 40px : 18px;
+    height: root.slider-style == 1
+        ? (root.show-timers ? 66px : 48px)
+        : (root.show-timers ? 40px : 24px);
     background: transparent;
 
     VerticalLayout {
-        spacing: 5px;
+        spacing: root.slider-style == 1 ? 2px : 5px;
 
-        seek := SeekBar {
-            progress: root.progress;
-            interactive: root.interactive;
+        slider := PlaybackProgressSlider {
+            style: root.slider-style;
+            value: root.progress;
+            buffered-fraction: root.buffered-progress;
+            enabled: root.interactive;
+            is-playing: root.is-playing;
+            active-color: #ffffff;
             track-color: #ffffff38;
-            fill-color: #ffffff;
-            thumb-color: #ffffff;
-            always-show-thumb: true;
+            metro-train-image: root.metro-train-image;
+            has-metro-train-image: root.has-metro-train-image;
+            metro-train-aspect-ratio: root.metro-train-aspect-ratio;
+            metro-transition-active: root.metro-transition-active;
+            metro-transition-head: root.metro-transition-head;
+            metro-transition-alpha: root.metro-transition-alpha;
+            drag-started(r) => { root.drag-started(r); }
+            drag-moved(r) => { root.drag-moved(r); }
+            drag-cancelled => { root.drag-cancelled(); }
+            track-width-changed(w) => { root.track-width-changed(w); }
             seek-requested(ratio) => { root.seek-requested(ratio); }
         }
 
         if root.show-timers : HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
             alignment: space-between;
 
             Text {
-                text: seek.scrubbing
-                    ? root.format-secs(round(seek.display-progress * root.duration-secs))
+                text: slider.is-dragging
+                    ? root.format-secs(round(clamp(slider.display-value, 0.0, 1.0) * root.duration-secs))
                     : root.elapsed-text;
-                color: #ffffffb8;
+                color: #ffffffbf;
                 font-size: 11.5px;
                 font-weight: 500;
             }
 
             Text {
                 text: root.total-text;
-                color: #ffffffb8;
+                color: #ffffffbf;
                 font-size: 11.5px;
                 font-weight: 500;
             }

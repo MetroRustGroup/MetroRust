@@ -2178,6 +2178,9 @@ async fn engine_loop(
                                     state.emit_queue();
                                 }
                             }
+                            crate::viewmodels::player_view_model::MetroEasterEggState::mark_skip(
+                                Some(&prev_track.video_id),
+                            );
                             state.start_track(prev_track, false, false, &source, &audio, &internal_tx);
                         } else if matches!(state.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
                             state.seek_to(Duration::ZERO, &source, &audio, &internal_tx);

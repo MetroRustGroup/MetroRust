@@ -78,6 +78,14 @@ export component AppWindow inherits Window {
     in-out property <string> elapsed-text: "0:00";
     in-out property <string> total-text: "0:00";
     in-out property <float> progress: 0.0;
+    in-out property <float> buffered-progress: 0.0;
+    in-out property <int> slider-style: 1;
+    in-out property <image> metro-train-image;
+    in-out property <bool> has-metro-train-image: false;
+    in-out property <float> metro-train-aspect-ratio: 3.5;
+    in-out property <bool> metro-transition-active: false;
+    in-out property <float> metro-transition-head: 0.0;
+    in-out property <float> metro-transition-alpha: 1.0;
     in-out property <int> duration-secs: 0;
     in-out property <bool> can-seek: false;
     in-out property <image> now-playing-cover;
@@ -155,6 +163,10 @@ export component AppWindow inherits Window {
     callback next-track();
     callback volume-changed(float);
     callback seek-to(float);
+    callback metro-drag-started(float);
+    callback metro-drag-moved(float);
+    callback metro-drag-cancelled();
+    callback metro-track-width-changed(float);
     callback seek-to-ms(int);
     callback toggle-lrclib-fallback();
     callback auth-web-login();
@@ -1080,6 +1092,18 @@ export component AppWindow inherits Window {
             progress: root.progress;
             duration-secs: root.duration-secs;
             can-seek: root.can-seek;
+            buffered-progress: root.buffered-progress;
+            slider-style: root.slider-style;
+            metro-train-image: root.metro-train-image;
+            has-metro-train-image: root.has-metro-train-image;
+            metro-train-aspect-ratio: root.metro-train-aspect-ratio;
+            metro-transition-active: root.metro-transition-active;
+            metro-transition-head: root.metro-transition-head;
+            metro-transition-alpha: root.metro-transition-alpha;
+            metro-drag-started(r) => { root.metro-drag-started(r); }
+            metro-drag-moved(r) => { root.metro-drag-moved(r); }
+            metro-drag-cancelled => { root.metro-drag-cancelled(); }
+            metro-track-width-changed(w) => { root.metro-track-width-changed(w); }
             artwork: root.now-playing-cover;
             blurred-artwork: root.now-playing-blurred-cover;
             has-cover: root.has-now-playing-cover;

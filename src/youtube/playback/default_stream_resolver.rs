@@ -1229,6 +1229,13 @@ async fn extract_single_profile(
         &filter,
         hints.allow_progressive,
     )
+    .or_else(|| {
+        if !hints.allow_progressive {
+            pick_audio_format(&sd.adaptive_formats, &sd.formats, &filter, true)
+        } else {
+            None
+        }
+    })
     .ok_or_else(|| {
         StreamResolveError::new(
             StreamResolveReason::NoPlayableStream,

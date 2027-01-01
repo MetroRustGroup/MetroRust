@@ -8,13 +8,18 @@ use metro_cli::network::http_client_provider;
 use metro_cli::playback::{mpris, player_session as engine};
 use slint::{
     Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
-    VecModel,
+    Timer, TimerMode, VecModel,
 };
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use metro_cli::viewmodels::player_view_model::{
+    apply_metro_edge_fade_rgba, MetroProgressTransitionState,
+};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::time::Instant;
 
 slint::include_modules!();
 
@@ -694,6 +699,191 @@ fn fetch_covers_for(
     }
 }
 
+struct MetroTrainAsset {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    unmasked: Image,
+    aspect_ratio: f32,
+}
+
+struct MetroUiRuntime {
+    asset: Option<MetroTrainAsset>,
+    state: RefCell<MetroProgressTransitionState>,
+    is_dragging: Cell<bool>,
+    last_was_masked: Cell<bool>,
+    timer: Timer,
+}
+
+impl MetroUiRuntime {
+    fn new() -> Self {
+        const TRAIN_BYTES: &[u8] = include_bytes!("../ui/resources/drawable/metro_train.webp");
+        let asset = image::load_from_memory(TRAIN_BYTES).ok().map(|img| {
+            let rgba = img.to_rgba8();
+            let width = rgba.width();
+            let height = rgba.height();
+            let raw = rgba.into_raw();
+            let unmasked = rgba_to_slint_image(&(width, height, raw.clone()));
+            let aspect_ratio = width as f32 / height.max(1) as f32;
+            MetroTrainAsset {
+                width,
+                height,
+                rgba: raw,
+                unmasked,
+                aspect_ratio,
+            }
+        });
+        Self {
+            asset,
+            state: RefCell::new(MetroProgressTransitionState::new()),
+            is_dragging: Cell::new(false),
+            last_was_masked: Cell::new(false),
+            timer: Timer::default(),
+        }
+    }
+
+    fn apply_train_mask(&self, ui: &AppWindow, head_fraction: f32, track_width_px: f32) {
+        let Some(asset) = &self.asset else {
+            return;
+        };
+        if let Some(masked) = apply_metro_edge_fade_rgba(
+            &asset.rgba,
+            asset.width,
+            asset.height,
+            head_fraction,
+            track_width_px,
+        ) {
+            ui.set_metro_train_image(rgba_to_slint_image(&(asset.width, asset.height, masked)));
+            self.last_was_masked.set(true);
+        } else if self.last_was_masked.replace(false) {
+            ui.set_metro_train_image(asset.unmasked.clone());
+        }
+    }
+}
+
+fn with_metro_runtime<R>(f: impl FnOnce(&MetroUiRuntime) -> R) -> R {
+    thread_local! {
+        static METRO_RUNTIME: OnceCell<MetroUiRuntime> = const { OnceCell::new() };
+    }
+    METRO_RUNTIME.with(|cell| f(cell.get_or_init(MetroUiRuntime::new)))
+}
+
+fn metro_init_ui(ui: &AppWindow) {
+    with_metro_runtime(|rt| {
+        if let Some(asset) = &rt.asset {
+            ui.set_metro_train_image(asset.unmasked.clone());
+            ui.set_has_metro_train_image(true);
+            ui.set_metro_train_aspect_ratio(asset.aspect_ratio);
+        }
+    });
+}
+
+fn metro_on_track_width(width_px: f32) {
+    with_metro_runtime(|rt| rt.state.borrow_mut().set_track_width(width_px));
+}
+
+fn metro_on_drag_started(ui: &AppWindow, ratio: f32) {
+    with_metro_runtime(|rt| {
+        rt.timer.stop();
+        rt.is_dragging.set(true);
+        let width_px = {
+            let mut s = rt.state.borrow_mut();
+            s.on_drag_started();
+            s.track_width_px
+        };
+        ui.set_metro_transition_active(false);
+        ui.set_metro_transition_alpha(1.0);
+        rt.apply_train_mask(ui, ratio.clamp(0.0, 1.0), width_px);
+    });
+}
+
+fn metro_on_drag_moved(ui: &AppWindow, ratio: f32) {
+    with_metro_runtime(|rt| {
+        let width_px = rt.state.borrow().track_width_px;
+        rt.apply_train_mask(ui, ratio.clamp(0.0, 1.0), width_px);
+    });
+}
+
+fn metro_on_drag_ended(ui: &AppWindow, ratio: f32) {
+    with_metro_runtime(|rt| {
+        rt.is_dragging.set(false);
+        let width_px = rt.state.borrow().track_width_px;
+        rt.apply_train_mask(ui, ratio.clamp(0.0, 1.0), width_px);
+    });
+}
+
+fn metro_on_progress(ui: &AppWindow, song_id: &str, ratio: f32) {
+    with_metro_runtime(|rt| {
+        let is_dragging = rt.is_dragging.get();
+        let (is_transitioning, width_px) = {
+            let mut s = rt.state.borrow_mut();
+            s.observe_progress(Some(song_id), ratio, is_dragging);
+            (s.is_transitioning, s.track_width_px)
+        };
+        if !is_dragging && !is_transitioning {
+            rt.apply_train_mask(ui, ratio, width_px);
+        }
+    });
+}
+
+fn metro_on_song_changed(ui: &AppWindow, song_id: &str) {
+    let ui_weak = ui.as_weak();
+    let animate = ui.get_show_fullscreen_player();
+    with_metro_runtime(|rt| {
+        rt.timer.stop();
+        let aspect = rt.asset.as_ref().map(|a| a.aspect_ratio).unwrap_or(3.5);
+        let is_dragging = rt.is_dragging.get();
+        let (running, head, alpha, width_px) = {
+            let mut s = rt.state.borrow_mut();
+            let running = s.on_song_changed(song_id, is_dragging, animate, aspect, Instant::now());
+            (running, s.head_fraction, s.alpha, s.track_width_px)
+        };
+
+        ui.set_metro_transition_active(running);
+        ui.set_metro_transition_head(head);
+        ui.set_metro_transition_alpha(alpha);
+        rt.apply_train_mask(ui, head, width_px);
+
+        if running {
+            rt.timer
+                .start(TimerMode::Repeated, Duration::from_millis(16), move || {
+                    let Some(ui) = ui_weak.upgrade() else {
+                        return;
+                    };
+                    with_metro_runtime(|rt| {
+                        let (still_running, head, alpha, width_px) = {
+                            let mut s = rt.state.borrow_mut();
+                            let still = s.tick(Instant::now());
+                            (still, s.head_fraction, s.alpha, s.track_width_px)
+                        };
+                        if !still_running {
+                            rt.timer.stop();
+                        }
+                        ui.set_metro_transition_active(still_running);
+                        ui.set_metro_transition_head(head);
+                        ui.set_metro_transition_alpha(alpha);
+                        rt.apply_train_mask(&ui, head, width_px);
+                    });
+                });
+        }
+    });
+}
+
+fn metro_on_track_cleared(ui: &AppWindow) {
+    with_metro_runtime(|rt| {
+        rt.timer.stop();
+        rt.is_dragging.set(false);
+        rt.state.borrow_mut().reset();
+        ui.set_metro_transition_active(false);
+        ui.set_metro_transition_head(0.0);
+        ui.set_metro_transition_alpha(1.0);
+        if let Some(asset) = &rt.asset {
+            ui.set_metro_train_image(asset.unmasked.clone());
+            rt.last_was_masked.set(false);
+        }
+    });
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let rt = tokio::runtime::Runtime::new()?;
     let _guard = rt.enter();
@@ -702,6 +892,33 @@ fn main() -> Result<(), Box<dyn Error>> {
     mpris::start(handle.cmd_tx.clone(), handle.subscribe());
 
     let ui = AppWindow::new()?;
+    metro_init_ui(&ui);
+
+    let ui_weak_m = ui.as_weak();
+    ui.on_metro_drag_started(move |ratio| {
+        if let Some(ui) = ui_weak_m.upgrade() {
+            metro_on_drag_started(&ui, ratio);
+        }
+    });
+
+    let ui_weak_m = ui.as_weak();
+    ui.on_metro_drag_moved(move |ratio| {
+        if let Some(ui) = ui_weak_m.upgrade() {
+            metro_on_drag_moved(&ui, ratio);
+        }
+    });
+
+    let ui_weak_m = ui.as_weak();
+    ui.on_metro_drag_cancelled(move || {
+        if let Some(ui) = ui_weak_m.upgrade() {
+            let cur = ui.get_progress();
+            metro_on_drag_ended(&ui, cur);
+        }
+    });
+
+    ui.on_metro_track_width_changed(move |width_px| {
+        metro_on_track_width(width_px);
+    });
     let speed_dial_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let home_tracks: Arc<Mutex<Vec<Track>>> = Arc::new(Mutex::new(Vec::new()));
     let home_sections_store: Arc<Mutex<Vec<HomeSection>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1331,7 +1548,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let tx = handle.cmd_tx.clone();
     let dur_ref = Arc::clone(&current_duration);
+    let ui_weak_seek = ui.as_weak();
     ui.on_seek_to(move |ratio| {
+        if let Some(ui) = ui_weak_seek.upgrade() {
+            metro_on_drag_ended(&ui, ratio);
+        }
         if let Ok(guard) = dur_ref.lock() {
             if let Some(total) = *guard {
                 let target_secs = total.as_secs_f64() * (ratio.clamp(0.0, 1.0) as f64);
@@ -1727,6 +1948,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 .map(|s| s.contains(&track.video_id))
                                 .unwrap_or(false);
                             ui.set_is_current_liked(is_liked);
+                            let song_id = track.video_id.clone();
                             ui.set_current_video_id(track.video_id.into());
                             ui.set_now_playing(track.title.into());
                             ui.set_artist_text(track.artist.into());
@@ -1743,7 +1965,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .into(),
                             );
                             ui.set_progress(0.0);
-
+                            metro_on_song_changed(&ui, &song_id);
                             if let Some(cover) =
                                 cached_cover(&cache_ui, track.thumbnail_url.as_deref())
                             {
@@ -1777,6 +1999,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             ui.set_duration_secs(0);
                             ui.set_can_seek(false);
                             ui.set_progress(0.0);
+                            metro_on_track_cleared(&ui);
                             ui.set_has_now_playing_cover(false);
                             ui.set_lyrics_lines(ModelRc::new(VecModel::from(Vec::<LyricLine>::new())));
                             ui.set_lyrics_synced(false);
@@ -1833,6 +2056,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     0.0
                                 };
                                 ui.set_progress(ratio);
+                                let cur_id = ui.get_current_video_id();
+                                metro_on_progress(&ui, cur_id.as_str(), ratio);
                             } else {
                                 ui.set_total_text("--:--".into());
                                 ui.set_can_seek(false);

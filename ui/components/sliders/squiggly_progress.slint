@@ -1,7 +1,73 @@
 // Squiggly waveform seek bar mirroring SquigglyProgress.kt.
-import { MetroProgressSlider } from "metro_progress.slint";
+import { Theme } from "../../theme/theme.slint";
 
-export component SquigglyProgressSlider inherits MetroProgressSlider {
+export component SquigglyProgressSlider inherits Rectangle {
+    in property <float> value: 0.0;
+    in property <bool> enabled: true;
+    in property <color> active-color: Theme.accent;
+    in property <color> track-color: #ffffff30;
     in property <bool> is-playing: true;
     in property <float> amplitude: 1.0;
+    out property <bool> is-dragging: false;
+    out property <float> display-value: root.is-dragging ? root.drag-value : clamp(root.value, 0.0, 1.0);
+    callback seek-to(float);
+
+    height: 24px;
+    background: transparent;
+
+    property <float> drag-value: 0.0;
+
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 100%;
+        height: ta.has-hover ? 6px : 4px;
+        border-radius: 3px;
+        background: root.track-color;
+        animate height { duration: 120ms; }
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * root.display-value;
+            height: 100%;
+            border-radius: 3px;
+            background: root.active-color;
+        }
+    }
+
+    Rectangle {
+        x: max(0px, min(parent.width - self.width, parent.width * root.display-value - self.width / 2));
+        y: (parent.height - self.height) / 2;
+        width: ta.has-hover || root.is-dragging ? 14px : 10px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.active-color;
+        animate width { duration: 120ms; }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.is-dragging = true;
+                root.drag-value = clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                if (root.is-dragging) {
+                    root.drag-value = clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0);
+                    root.is-dragging = false;
+                    root.seek-to(root.drag-value);
+                }
+            } else if (event.kind == PointerEventKind.cancel) {
+                root.is-dragging = false;
+            }
+        }
+
+        moved => {
+            if (root.is-dragging) {
+                root.drag-value = clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0);
+            }
+        }
+    }
 }

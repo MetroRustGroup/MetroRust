@@ -1,4 +1,7 @@
 import { Theme } from "../../theme/theme.slint";
+import { MetroProgressSlider } from "metro_progress.slint";
+import { SquigglyProgressSlider } from "squiggly_progress.slint";
+import { WavyProgressSlider } from "wavy_progress.slint";
 
 export component SeekBar inherits Rectangle {
     in property <float> progress: 0.0;
@@ -80,5 +83,109 @@ export component SeekBar inherits Rectangle {
         animate opacity { duration: 120ms; }
         animate width { duration: 100ms; }
         animate height { duration: 100ms; }
+    }
+}
+
+// Style dispatcher mirroring PlaybackProgressSlider.kt:
+// style: 0 = Default, 1 = Metro, 2 = Squiggly, 3 = Wavy
+export component PlaybackProgressSlider inherits Rectangle {
+    in property <int> style: 1;
+    in property <float> value: 0.0;
+    in property <float> buffered-fraction: 0.0;
+    in property <bool> enabled: true;
+    in property <bool> is-playing: false;
+    in property <bool> show-thumb: true;
+    in property <color> active-color: #ffffff;
+    in property <color> track-color: #ffffff38;
+
+    // MetroProgress bindings
+    in property <image> metro-train-image;
+    in property <bool> has-metro-train-image: false;
+    in property <float> metro-train-aspect-ratio: 3.5;
+    in property <bool> metro-transition-active: false;
+    in property <float> metro-transition-head: 0.0;
+    in property <float> metro-transition-alpha: 1.0;
+
+    out property <bool> is-dragging: root.style == 1
+        ? metro.is-dragging
+        : (root.style == 2
+            ? squiggly.is-dragging
+            : (root.style == 3 ? wavy.is-dragging : stock.scrubbing));
+
+    out property <float> display-value: root.style == 1
+        ? metro.display-value
+        : (root.style == 2
+            ? squiggly.display-value
+            : (root.style == 3 ? wavy.display-value : stock.display-progress));
+
+    out property <float> track-width-px: root.style == 1
+        ? metro.track-width-px
+        : (self.width / 1px);
+
+    callback drag-started(float);
+    callback drag-moved(float);
+    callback drag-cancelled();
+    callback track-width-changed(float);
+    callback seek-requested(float);
+
+    height: root.style == 1 ? 48px : (root.style == 0 ? 18px : 24px);
+    background: transparent;
+
+    metro := MetroProgressSlider {
+        visible: root.style == 1;
+        width: 100%;
+        height: root.style == 1 ? 48px : 0px;
+        value: root.value;
+        buffered-value: root.buffered-fraction;
+        enabled: root.enabled;
+        active-color: root.active-color;
+        train-image: root.metro-train-image;
+        has-train-image: root.has-metro-train-image;
+        train-aspect-ratio: root.metro-train-aspect-ratio;
+        transition-active: root.metro-transition-active;
+        transition-head: root.metro-transition-head;
+        transition-alpha: root.metro-transition-alpha;
+        drag-started(r) => { root.drag-started(r); }
+        drag-moved(r) => { root.drag-moved(r); }
+        drag-cancelled => { root.drag-cancelled(); }
+        track-width-changed(w) => { root.track-width-changed(w); }
+        seek-to(ratio) => { root.seek-requested(ratio); }
+    }
+
+    squiggly := SquigglyProgressSlider {
+        visible: root.style == 2;
+        width: 100%;
+        height: root.style == 2 ? 24px : 0px;
+        value: root.value;
+        enabled: root.enabled;
+        is-playing: root.is-playing;
+        active-color: root.active-color;
+        track-color: root.track-color;
+        seek-to(ratio) => { root.seek-requested(ratio); }
+    }
+
+    wavy := WavyProgressSlider {
+        visible: root.style == 3;
+        width: 100%;
+        height: root.style == 3 ? 24px : 0px;
+        value: root.value;
+        enabled: root.enabled;
+        animate-wave: root.is-playing;
+        active-color: root.active-color;
+        track-color: root.track-color;
+        seek-to(ratio) => { root.seek-requested(ratio); }
+    }
+
+    stock := SeekBar {
+        visible: root.style == 0;
+        width: 100%;
+        height: root.style == 0 ? 18px : 0px;
+        progress: root.value;
+        interactive: root.enabled;
+        track-color: root.track-color;
+        fill-color: root.active-color;
+        thumb-color: root.active-color;
+        always-show-thumb: root.show-thumb;
+        seek-requested(ratio) => { root.seek-requested(ratio); }
     }
 }
