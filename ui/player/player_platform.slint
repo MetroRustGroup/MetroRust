@@ -1,0 +1,14 @@
+// Platform capability and artwork crossfade state mirroring PlayerPlatform.kt.
+
+export struct PlayerArtworkCrossfade {
+    next-artwork-url: string,
+    is-mix: bool,
+    progress: float,
+}
+
+export global PlayerPlatformConfig {
+    in-out property <bool> supports-video-playback: true;
+    in-out property <bool> supports-cast: true;
+    in-out property <bool> is-desktop: true;
+    in-out property <PlayerArtworkCrossfade> artwork-crossfade;
+}

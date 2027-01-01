@@ -1,0 +1,32 @@
+// Guided AI translation quick-setup panel mirroring AiTranslationSetup.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component AiTranslationSetupCard inherits Rectangle {
+    in property <string> language-label: "English";
+    callback configure-clicked();
+
+    border-radius: 16px;
+    background: Theme.accent-container;
+    border-width: 1px;
+    border-color: Theme.accent;
+    height: 76px;
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { text: "Set up lyrics translation"; color: Theme.text-primary; font-size: 14px; font-weight: 700; }
+            Text { text: "Translate lyrics into " + root.language-label; color: Theme.accent; font-size: 12px; }
+        }
+        Rectangle {
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: Theme.accent;
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.configure-clicked(); } }
+            HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: "Configure"; color: Theme.on-accent; font-size: 12px; font-weight: 700; vertical-alignment: center; } }
+        }
+    }
+}

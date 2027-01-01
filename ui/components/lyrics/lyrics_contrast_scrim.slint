@@ -1,0 +1,24 @@
+// Top/bottom gradient scrim keeping active lyrics legible mirroring LyricsContrastScrim.kt.
+
+export component LyricsContrastScrim inherits Rectangle {
+    in property <color> scrim-color: #0b0b10cc;
+    in property <length> edge-height: 40px;
+
+    background: transparent;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: root.edge-height;
+        background: @linear-gradient(180deg, root.scrim-color 0%, transparent 100%);
+    }
+
+    Rectangle {
+        x: 0px;
+        y: parent.height - self.height;
+        width: 100%;
+        height: root.edge-height;
+        background: @linear-gradient(0deg, root.scrim-color 0%, transparent 100%);
+    }
+}

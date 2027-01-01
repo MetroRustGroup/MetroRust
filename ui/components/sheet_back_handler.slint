@@ -1,0 +1,13 @@
+// Modal sheet escape/back dismissal wrapper mirroring SheetBackHandler.kt.
+
+export component SheetBackHandler inherits FocusScope {
+    callback back-requested();
+    key-pressed(ev) => {
+        if (ev.text == Key.Escape) {
+            root.back-requested();
+            return accept;
+        }
+        return reject;
+    }
+    @children
+}

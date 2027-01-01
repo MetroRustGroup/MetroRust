@@ -1,0 +1,7 @@
+// OpenRouter OAuth PKCE state controller mirroring OpenRouterAuthController.kt.
+
+export global OpenRouterAuthController {
+    in-out property <bool> signed-in: false;
+    in-out property <bool> authorizing: false;
+    in-out property <string> account-label: "";
+}

@@ -1,0 +1,96 @@
+// Lyrics sync timing offset (-3000ms..+3000ms in 50ms steps) editor mirroring LyricsOffsetEditor.kt.
+import { Slider } from "std-widgets.slint";
+import { Theme } from "../../theme/theme.slint";
+
+export component LyricsOffsetEditor inherits Rectangle {
+    in-out property <int> offset-ms: 0;
+    in property <color> content-color: Theme.text-primary;
+    callback offset-changed(int);
+    callback done();
+
+    height: 112px;
+    border-radius: 18px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: "Lyrics sync offset"; color: root.content-color; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+            Text {
+                text: (root.offset-ms > 0 ? "+" : "") + root.offset-ms + " ms";
+                color: Theme.accent;
+                font-size: 13px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Rectangle {
+                height: 30px;
+                border-radius: 15px;
+                background: m-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                m-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.offset-ms = max(-3000, root.offset-ms - 50);
+                        root.offset-changed(root.offset-ms);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text { text: "-50ms"; color: Theme.text-primary; font-size: 12px; vertical-alignment: center; }
+                }
+            }
+
+            Slider {
+                horizontal-stretch: 1;
+                minimum: -3000;
+                maximum: 3000;
+                value: root.offset-ms;
+                changed(v) => {
+                    root.offset-ms = round(v / 50) * 50;
+                    root.offset-changed(root.offset-ms);
+                }
+            }
+
+            Rectangle {
+                height: 30px;
+                border-radius: 15px;
+                background: p-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                p-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.offset-ms = min(3000, root.offset-ms + 50);
+                        root.offset-changed(root.offset-ms);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text { text: "+50ms"; color: Theme.text-primary; font-size: 12px; vertical-alignment: center; }
+                }
+            }
+
+            Rectangle {
+                height: 30px;
+                border-radius: 15px;
+                background: d-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+                d-ta := TouchArea { mouse-cursor: pointer; clicked => { root.done(); } }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text { text: "Done"; color: Theme.on-accent; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}

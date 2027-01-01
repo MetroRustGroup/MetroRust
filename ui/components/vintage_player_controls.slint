@@ -1,0 +1,53 @@
+// Classic vintage transport buttons mirroring VintagePlayerControls.kt.
+import { Theme } from "../theme/theme.slint";
+import { SkipPreviousIcon, SkipNextIcon, PlayIcon, PauseIcon } from "../icons/metrolist_icons.slint";
+
+export component VintagePlayerControls inherits Rectangle {
+    in property <bool> is-playing: false;
+    in property <bool> has-previous: true;
+    in property <bool> has-next: true;
+    in property <color> side-color: Theme.text-primary;
+    in property <length> button-size: 72px;
+
+    callback skip-previous();
+    callback toggle-play();
+    callback skip-next();
+
+    height: root.button-size;
+    background: transparent;
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 18px;
+
+        Rectangle {
+            width: root.button-size;
+            height: root.button-size;
+            border-radius: self.width / 2;
+            background: p-ta.has-hover && root.has-previous ? #ffffff18 : transparent;
+            opacity: root.has-previous ? 1.0 : 0.35;
+            p-ta := TouchArea { enabled: root.has-previous; mouse-cursor: pointer; clicked => { root.skip-previous(); } }
+            SkipPreviousIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 36px; tint: root.side-color; }
+        }
+
+        Rectangle {
+            width: root.button-size;
+            height: root.button-size;
+            border-radius: self.width / 2;
+            background: pp-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+            pp-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-play(); } }
+            if root.is-playing : PauseIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 36px; tint: Theme.on-accent; }
+            if !root.is-playing : PlayIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 36px; tint: Theme.on-accent; }
+        }
+
+        Rectangle {
+            width: root.button-size;
+            height: root.button-size;
+            border-radius: self.width / 2;
+            background: n-ta.has-hover && root.has-next ? #ffffff18 : transparent;
+            opacity: root.has-next ? 1.0 : 0.35;
+            n-ta := TouchArea { enabled: root.has-next; mouse-cursor: pointer; clicked => { root.skip-next(); } }
+            SkipNextIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 36px; tint: root.side-color; }
+        }
+    }
+}

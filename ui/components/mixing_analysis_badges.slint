@@ -1,0 +1,26 @@
+// Track BPM / transition readiness indicator badge mirroring MixingAnalysisBadges.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component MixingAnalysisBadge inherits Rectangle {
+    in property <int> bpm: 0;
+    in property <bool> ready: false;
+
+    visible: root.bpm > 0 || root.ready;
+    height: 20px;
+    border-radius: 10px;
+    background: root.ready ? Theme.accent-container : Theme.surface-high;
+    border-width: 1px;
+    border-color: root.ready ? Theme.accent : Theme.border;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.bpm > 0 ? root.bpm + " BPM" : "Mix ready";
+            color: root.ready ? Theme.accent : Theme.text-secondary;
+            font-size: 10px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}

@@ -1,0 +1,16 @@
+// Declarative back-navigation key/escape interceptor mirroring NavigationBackHandler.kt.
+
+export component NavigationBackHandler inherits FocusScope {
+    in property <bool> back-enabled: true;
+    callback back();
+
+    key-pressed(ev) => {
+        if (root.back-enabled && ev.text == Key.Escape) {
+            root.back();
+            return accept;
+        }
+        return reject;
+    }
+
+    @children
+}

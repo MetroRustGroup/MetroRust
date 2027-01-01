@@ -1,0 +1,75 @@
+// Podcast detail screen (show header, episodes & progress indicators) mirroring PodcastContent.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { CollectionHeader } from "../components/collection_header.slint";
+import { MediaHeaderActions } from "../components/media_header_actions.slint";
+import { EpisodePlayedIndicator } from "../components/episode_played_indicator.slint";
+
+export struct PodcastEpisodeUiItem {
+    id: string,
+    title: string,
+    subtitle: string,
+    duration-text: string,
+    progress: float,
+    played: bool,
+}
+
+export component PodcastContent inherits Rectangle {
+    in property <string> podcast-id: "";
+    in property <string> title: "";
+    in property <string> author-text: "";
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <bool> is-saved: false;
+    in property <[PodcastEpisodeUiItem]> episodes: [];
+
+    callback back-clicked();
+    callback play-all();
+    callback shuffle-all();
+    callback toggle-save();
+    callback play-episode(string);
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            alignment: start;
+
+            CollectionHeader {
+                title: root.title;
+                subtitle: root.author-text;
+                meta-line: root.episodes.length + " episodes";
+                cover: root.cover;
+                has-cover: root.has-cover;
+                back-clicked => { root.back-clicked(); }
+
+                MediaHeaderActions {
+                    is-saved: root.is-saved;
+                    play-clicked => { root.play-all(); }
+                    shuffle-clicked => { root.shuffle-all(); }
+                    toggle-save => { root.toggle-save(); }
+                }
+            }
+
+            for ep in root.episodes : Rectangle {
+                height: 76px;
+                border-radius: 12px;
+                background: ep-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                border-width: 1px;
+                border-color: Theme.border;
+                ep-ta := TouchArea { mouse-cursor: pointer; clicked => { root.play-episode(ep.id); } }
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 4px;
+                    Text { text: ep.title; color: Theme.text-primary; font-size: 14px; font-weight: 600; overflow: elide; }
+                    Text { text: ep.subtitle + (ep.duration-text != "" ? " · " + ep.duration-text : ""); color: Theme.text-secondary; font-size: 12px; overflow: elide; }
+                    EpisodePlayedIndicator { progress: ep.progress; is-played: ep.played; }
+                }
+            }
+        }
+    }
+}

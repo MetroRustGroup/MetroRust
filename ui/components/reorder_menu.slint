@@ -1,0 +1,14 @@
+// Drag/keyboard item move-up / move-down reorder menu mirroring ReorderMenu.kt.
+import { GroupedMenuContainer, GroupedMenuItemRow } from "../menu/grouped_menu_item_shapes.slint";
+
+export component ReorderMenu inherits GroupedMenuContainer {
+    in property <bool> can-move-up: true;
+    in property <bool> can-move-down: true;
+    callback move-up();
+    callback move-down();
+    callback move-to-top();
+
+    GroupedMenuItemRow { label: "Move up"; enabled: root.can-move-up; is-first: true; clicked => { root.move-up(); } }
+    GroupedMenuItemRow { label: "Move down"; enabled: root.can-move-down; clicked => { root.move-down(); } }
+    GroupedMenuItemRow { label: "Move to top"; enabled: root.can-move-up; is-last: true; clicked => { root.move-to-top(); } }
+}

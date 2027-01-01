@@ -1,0 +1,31 @@
+// Privacy & telemetry controls mirroring PrivacySettingsRegistration.kt.
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export component PrivacySettingsSection inherits VerticalLayout {
+    in-out property <bool> pause-listen-history: false;
+    in-out property <bool> pause-search-history: false;
+    in-out property <bool> disable-screenshot: false;
+    in-out property <bool> offline-mode: false;
+
+    spacing: 4px;
+    GroupedListItem {
+        title: "Pause listen history";
+        is-first: true;
+        ExpressiveSwitch { checked <=> root.pause-listen-history; }
+    }
+    GroupedListItem {
+        title: "Pause search history";
+        ExpressiveSwitch { checked <=> root.pause-search-history; }
+    }
+    GroupedListItem {
+        title: "Offline mode";
+        subtitle: "Block all network traffic and play only downloaded music";
+        ExpressiveSwitch { checked <=> root.offline-mode; }
+    }
+    GroupedListItem {
+        title: "Disable screenshots";
+        is-last: true;
+        ExpressiveSwitch { checked <=> root.disable-screenshot; }
+    }
+}

@@ -1,0 +1,14 @@
+// Horizontal artwork swipe policy mirroring PlayerArtworkSwipePolicy.kt.
+
+export global PlayerArtworkSwipePolicy {
+    in-out property <bool> swipe-enabled: true;
+    out property <length> trigger-threshold: 72px;
+
+    pure public function should-skip-next(delta-x: length) -> bool {
+        return self.swipe-enabled && delta-x <= -self.trigger-threshold;
+    }
+
+    pure public function should-skip-previous(delta-x: length) -> bool {
+        return self.swipe-enabled && delta-x >= self.trigger-threshold;
+    }
+}

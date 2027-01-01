@@ -1,0 +1,22 @@
+// Horizontal swipe-back gesture container mirroring SwipeBackLayout.kt.
+
+export component SwipeBackLayout inherits Rectangle {
+    in property <bool> enabled: true;
+    callback back-triggered();
+
+    background: transparent;
+    property <length> start-x: 0px;
+
+    TouchArea {
+        enabled: root.enabled;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                root.start-x = self.mouse-x;
+            } else if (ev.kind == PointerEventKind.up && root.start-x < 32px && (self.mouse-x - root.start-x) > 84px) {
+                root.back-triggered();
+            }
+        }
+    }
+
+    @children
+}

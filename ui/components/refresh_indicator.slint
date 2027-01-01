@@ -1,0 +1,18 @@
+// Pull-to-refresh / manual refresh banner indicator mirroring RefreshIndicator.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component RefreshIndicatorBanner inherits Rectangle {
+    in property <bool> refreshing: false;
+    visible: root.refreshing;
+    height: 28px;
+    border-radius: 14px;
+    background: Theme.accent-container;
+    border-width: 1px;
+    border-color: Theme.accent;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text { text: "Refreshing..."; color: Theme.accent; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+    }
+}

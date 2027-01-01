@@ -1,0 +1,32 @@
+// Built-in auto-playlist context menu mirroring BuiltinPlaylistMenu.kt.
+import { GroupedMenuContainer, GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+
+export component BuiltinPlaylistMenu inherits GroupedMenuContainer {
+    in property <string> playlist-title: "Liked";
+    in property <bool> is-pinned: false;
+
+    callback play();
+    callback shuffle();
+    callback add-to-queue();
+    callback toggle-pin();
+
+    GroupedMenuItemRow {
+        label: "Play";
+        is-first: true;
+        clicked => { root.play(); }
+    }
+    GroupedMenuItemRow {
+        label: "Shuffle";
+        clicked => { root.shuffle(); }
+    }
+    GroupedMenuItemRow {
+        label: "Add to queue";
+        clicked => { root.add-to-queue(); }
+    }
+    GroupedMenuItemRow {
+        label: root.is-pinned ? "Unpin from Speed Dial" : "Pin to Speed Dial";
+        checked: root.is-pinned;
+        is-last: true;
+        clicked => { root.toggle-pin(); }
+    }
+}

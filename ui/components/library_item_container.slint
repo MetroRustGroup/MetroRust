@@ -1,0 +1,71 @@
+// Library item row & grid container mirroring LibraryItemContainer.kt.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+import { LibraryCoverTile } from "library_covers.slint";
+import { MoreVertIcon } from "../icons/metrolist_icons.slint";
+
+export component LibraryItemContainer inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <bool> is-artist: false;
+    in property <bool> is-selected: false;
+
+    callback clicked();
+    callback menu-clicked();
+
+    height: 64px;
+    border-radius: Shapes.thumbnail;
+    background: root.is-selected ? Theme.accent-container : (ta.has-hover ? Theme.surface-high : transparent);
+    animate background { duration: 120ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                root.menu-clicked();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            LibraryCoverTile {
+                cover: root.cover;
+                has-cover: root.has-cover;
+                circular: root.is-artist;
+                tile-size: 48px;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: root.is-selected ? Theme.accent : Theme.text-primary; font-size: 13.5px; font-weight: 600; overflow: elide; }
+            if root.subtitle != "" : Text { text: root.subtitle; color: Theme.text-secondary; font-size: 12px; overflow: elide; }
+        }
+
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: m-ta.has-hover ? Theme.surface-hover : transparent;
+            m-ta := TouchArea { mouse-cursor: pointer; clicked => { root.menu-clicked(); } }
+            MoreVertIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: Theme.text-secondary;
+            }
+        }
+    }
+}

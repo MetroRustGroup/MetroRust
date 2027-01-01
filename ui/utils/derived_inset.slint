@@ -1,0 +1,20 @@
+// Derived safe-area / inset tokens mirroring DerivedInset.kt.
+
+export global DerivedInset {
+    in-out property <length> top: 0px;
+    in-out property <length> bottom: 0px;
+    in-out property <length> left: 0px;
+    in-out property <length> right: 0px;
+}
+
+export component DerivedInsetBox inherits Rectangle {
+    background: transparent;
+
+    VerticalLayout {
+        padding-top: DerivedInset.top;
+        padding-bottom: DerivedInset.bottom;
+        padding-left: DerivedInset.left;
+        padding-right: DerivedInset.right;
+        @children
+    }
+}

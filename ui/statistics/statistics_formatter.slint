@@ -1,0 +1,14 @@
+// Listening time & play count formatters mirroring StatisticsFormatter.kt.
+
+export global StatisticsFormatter {
+    pure public function format-minutes(total-mins: int) -> string {
+        if (total-mins < 60) {
+            return total-mins + "m";
+        }
+        return floor(total-mins / 60) + "h " + mod(total-mins, 60) + "m";
+    }
+
+    pure public function format-plays(plays: int) -> string {
+        return plays + (plays == 1 ? " play" : " plays");
+    }
+}

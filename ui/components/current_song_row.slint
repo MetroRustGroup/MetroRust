@@ -1,0 +1,48 @@
+// Compact current queue row highlight mirroring CurrentSongRow.kt.
+import { Theme } from "../theme/theme.slint";
+import { TrackItem } from "../types.slint";
+
+export component CurrentSongRow inherits Rectangle {
+    in property <TrackItem> track;
+    in property <bool> is-current: false;
+    in property <bool> is-playing: false;
+    callback clicked();
+
+    height: 60px;
+    border-radius: 12px;
+    background: root.is-current ? Theme.accent-container : (ta.has-hover ? Theme.surface-high : transparent);
+
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Rectangle {
+            width: 44px;
+            height: 44px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            background: Theme.surface-high;
+            clip: true;
+            if root.track.has-cover : Image { source: root.track.cover; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+            if !root.track.has-cover : Text { text: "♪"; color: Theme.text-muted; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.track.title; color: root.is-current ? Theme.accent : Theme.text-primary; font-size: 13.5px; font-weight: root.is-current ? 700 : 600; overflow: elide; }
+            Text { text: root.track.artist; color: Theme.text-secondary; font-size: 11.5px; overflow: elide; }
+        }
+
+        if root.is-current : Text {
+            text: root.is-playing ? "▶" : "❚❚";
+            color: Theme.accent;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+}

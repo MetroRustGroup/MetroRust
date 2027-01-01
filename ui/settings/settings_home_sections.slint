@@ -1,0 +1,25 @@
+// Settings home screen section visibility list mirroring SettingsHomeSections.kt.
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export struct SettingsHomeSectionToggle {
+    id: string,
+    title: string,
+    visible-on-home: bool,
+}
+
+export component SettingsHomeSectionsList inherits VerticalLayout {
+    in property <[SettingsHomeSectionToggle]> sections: [];
+    callback toggle-section(string);
+
+    spacing: 4px;
+    for sec[idx] in root.sections : GroupedListItem {
+        title: sec.title;
+        is-first: idx == 0;
+        is-last: idx == root.sections.length - 1;
+        ExpressiveSwitch {
+            checked: sec.visible-on-home;
+            toggled => { root.toggle-section(sec.id); }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+// Crossfading atmospheric player background mirroring PlayerBackgroundTransition.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component PlayerBackgroundTransition inherits Rectangle {
+    in property <color> top-color: Theme.player-bg;
+    in property <color> bottom-color: Theme.bg;
+    in property <duration> transition-duration: 450ms;
+
+    property <color> anim-top: root.top-color;
+    property <color> anim-bottom: root.bottom-color;
+    animate anim-top { duration: root.transition-duration; easing: ease-out; }
+    animate anim-bottom { duration: root.transition-duration; easing: ease-out; }
+
+    background: @linear-gradient(180deg, root.anim-top 0%, root.anim-bottom 100%);
+}

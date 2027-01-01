@@ -1,0 +1,37 @@
+// Responsive display density scaling mirroring AppearanceDensity.kt.
+
+export global AppearanceDensity {
+    in-out property <float> user-density-scale: 1.0;
+    in-out property <bool> enable-landscape-scaling: true;
+    out property <float> compact-baseline-dp: 360.0;
+    out property <float> min-small-screen-scale: 0.78;
+
+    pure public function landscape-scale(smallest-dim: length) -> float {
+        if (!self.enable-landscape-scaling) {
+            return 1.0;
+        }
+        if (smallest-dim >= 840px) {
+            return 1.15;
+        }
+        if (smallest-dim >= 720px) {
+            return 1.10;
+        }
+        if (smallest-dim >= 600px) {
+            return 1.05;
+        }
+        return 1.0;
+    }
+
+    pure public function small-screen-scale(available-width: length) -> float {
+        if (available-width <= 0px) {
+            return 1.0;
+        }
+        return max(self.min-small-screen-scale, min(1.0, (available-width / 1px) / self.compact-baseline-dp));
+    }
+
+    pure public function effective-scale(smallest-dim: length, available-width: length) -> float {
+        return self.landscape-scale(smallest-dim)
+            * self.small-screen-scale(available-width)
+            * (self.user-density-scale > 0.0 ? self.user-density-scale : 1.0);
+    }
+}

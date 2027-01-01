@@ -1,0 +1,41 @@
+// Playlist action buttons (Play, Shuffle, Sync, Add songs, Share) mirroring PlaylistHeaderActions.kt.
+import { MediaHeaderActions } from "media_header_actions.slint";
+import { Theme } from "../theme/theme.slint";
+
+export component PlaylistHeaderActions inherits Rectangle {
+    in property <bool> is-saved: false;
+    in property <bool> editable: false;
+
+    callback play-clicked();
+    callback shuffle-clicked();
+    callback toggle-save();
+    callback add-songs-clicked();
+
+    height: 40px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        MediaHeaderActions {
+            is-saved: root.is-saved;
+            play-clicked => { root.play-clicked(); }
+            shuffle-clicked => { root.shuffle-clicked(); }
+            toggle-save => { root.toggle-save(); }
+        }
+
+        if root.editable : Rectangle {
+            height: 36px;
+            border-radius: 18px;
+            background: a-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+            border-width: 1px;
+            border-color: Theme.border;
+            a-ta := TouchArea { mouse-cursor: pointer; clicked => { root.add-songs-clicked(); } }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                Text { text: "+ Add songs"; color: Theme.text-primary; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+    }
+}

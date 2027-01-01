@@ -1,0 +1,21 @@
+// Pointer-capable vs touch adaptive interaction helper mirroring AdaptiveInteraction.kt.
+
+export struct AdaptiveLayoutMetrics {
+    width-dp: int,
+    height-dp: int,
+    has-pointer: bool,
+    two-pane-available: bool,
+}
+
+export global AdaptiveInteraction {
+    in-out property <bool> has-pointer-input: true;
+
+    pure public function with-pointer(metrics: AdaptiveLayoutMetrics, has-pointer: bool) -> AdaptiveLayoutMetrics {
+        return {
+            width-dp: metrics.width-dp,
+            height-dp: metrics.height-dp,
+            has-pointer: has-pointer,
+            two-pane-available: metrics.two-pane-available,
+        };
+    }
+}

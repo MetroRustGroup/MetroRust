@@ -1,0 +1,15 @@
+// Dynamic shader-style artwork backdrop mirroring ArtworkBackgroundShader.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component ArtworkBackgroundShader inherits Rectangle {
+    in property <color> dominant-color: Theme.accent;
+    in property <color> secondary-color: Theme.accent-container;
+    in property <bool> is-dark: true;
+
+    background: @linear-gradient(
+        145deg,
+        root.dominant-color.with-alpha(0.32) 0%,
+        root.secondary-color.with-alpha(0.45) 45%,
+        (root.is-dark ? #0b0b0f : Theme.bg) 100%
+    );
+}

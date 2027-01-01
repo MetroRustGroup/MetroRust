@@ -1,0 +1,11 @@
+// Shape utility helpers mirroring ShapeUtils.kt.
+
+export global ShapeUtils {
+    pure public function pill-radius(height: length) -> length {
+        return max(0px, height / 2);
+    }
+
+    pure public function safe-corner(radius: length, max-dim: length) -> length {
+        return clamp(radius, 0px, max(0px, max-dim / 2));
+    }
+}

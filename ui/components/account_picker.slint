@@ -1,0 +1,67 @@
+// Multi-account switcher list mirroring AccountPicker.kt.
+import { Theme } from "../theme/theme.slint";
+import { CheckIcon } from "../icons/metrolist_icons.slint";
+
+export struct AccountEntry {
+    id: string,
+    name: string,
+    handle: string,
+    email: string,
+    selected: bool,
+}
+
+export component AccountPicker inherits Rectangle {
+    in property <[AccountEntry]> accounts: [];
+    callback account-selected(string);
+    callback add-account();
+
+    background: Theme.surface-high;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+
+        Text { text: "Switch account"; color: Theme.text-primary; font-size: 14px; font-weight: 700; }
+
+        for acc in root.accounts : Rectangle {
+            height: 48px;
+            border-radius: 12px;
+            background: acc.selected ? Theme.accent-container : (ta.has-hover ? Theme.surface-hover : transparent);
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.account-selected(acc.id); } }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text { text: acc.name; color: acc.selected ? Theme.accent : Theme.text-primary; font-size: 13px; font-weight: 600; overflow: elide; }
+                    if acc.handle != "" || acc.email != "" : Text {
+                        text: acc.handle != "" ? acc.handle : acc.email;
+                        color: Theme.text-secondary;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+                if acc.selected : VerticalLayout {
+                    alignment: center;
+                    CheckIcon { size: 16px; tint: Theme.accent; }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 36px;
+            border-radius: 10px;
+            background: add-ta.has-hover ? Theme.surface-hover : transparent;
+            add-ta := TouchArea { mouse-cursor: pointer; clicked => { root.add-account(); } }
+            HorizontalLayout {
+                padding-left: 10px;
+                Text { text: "+ Add account"; color: Theme.accent; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+    }
+}

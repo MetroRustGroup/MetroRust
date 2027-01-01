@@ -1,0 +1,8 @@
+// Surface container colors for settings rows mirroring SettingsRowColors.kt.
+import { Theme } from "../theme/theme.slint";
+
+export global SettingsRowColors {
+    pure public function container(pressed: bool) -> color {
+        return pressed ? Theme.surface-hover : Theme.surface-high;
+    }
+}

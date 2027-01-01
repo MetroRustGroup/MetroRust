@@ -1,0 +1,17 @@
+// Morph-safe corner radius helpers mirroring MorphSafeRoundedCornerShape.kt.
+
+export global MorphSafeShape {
+    pure public function clamp-radius(r: length) -> length {
+        return max(0px, r);
+    }
+
+    pure public function lerp-radius(from-r: length, to-r: length, fraction: float) -> length {
+        return max(0px, from-r + (to-r - from-r) * fraction);
+    }
+}
+
+export component MorphSafeBox inherits Rectangle {
+    in property <length> corner-radius: 16px;
+    border-radius: max(0px, root.corner-radius);
+    background: transparent;
+}

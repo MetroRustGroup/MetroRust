@@ -1,0 +1,30 @@
+// TV queue keyboard/D-pad grab and reorder state mirroring TvQueueMovement.kt.
+
+export struct TvQueueMovementState {
+    enabled: bool,
+    grabbed-index: int,
+}
+
+export global TvQueueMovement {
+    in-out property <TvQueueMovementState> state: {
+        enabled: false,
+        grabbed-index: -1,
+    };
+
+    public function grab(index: int) {
+        self.state = { enabled: true, grabbed-index: index };
+    }
+
+    public function place() {
+        self.state = { enabled: false, grabbed-index: -1 };
+    }
+
+    pure public function target-index(count: int, direction: int) -> int {
+        if (!self.state.enabled || self.state.grabbed-index < 0 || (direction != -1 && direction != 1)) {
+            return -1;
+        }
+        return (self.state.grabbed-index + direction >= 0 && self.state.grabbed-index + direction < count)
+            ? (self.state.grabbed-index + direction)
+            : -1;
+    }
+}

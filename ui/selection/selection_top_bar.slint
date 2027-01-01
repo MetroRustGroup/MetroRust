@@ -1,0 +1,107 @@
+// Multi-select top app bar mirroring SelectionTopBar.kt.
+import { Theme } from "../theme/theme.slint";
+import { CloseIcon, CheckIcon, MoreVertIcon } from "../icons/metrolist_icons.slint";
+
+export component SelectionTopBar inherits Rectangle {
+    in property <int> count: 0;
+    in property <bool> all-selected: false;
+
+    callback close-clicked();
+    callback select-all-clicked();
+    callback more-clicked();
+
+    height: 56px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 18px;
+            background: close-ta.has-hover ? Theme.surface-hover : transparent;
+
+            close-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.close-clicked(); }
+            }
+            CloseIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 20px;
+                tint: Theme.text-primary;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.count + " selected";
+            color: Theme.text-primary;
+            font-size: 16px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            height: 34px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 17px;
+            background: root.all-selected && root.count > 0
+                ? Theme.accent-container
+                : (all-ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+            border-width: 1px;
+            border-color: root.all-selected && root.count > 0 ? Theme.accent : Theme.border;
+
+            all-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.select-all-clicked(); }
+            }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 6px;
+
+                if root.all-selected && root.count > 0 : VerticalLayout {
+                    alignment: center;
+                    CheckIcon {
+                        size: 15px;
+                        tint: Theme.accent;
+                    }
+                }
+                Text {
+                    text: root.all-selected && root.count > 0 ? "Deselect all" : "Select all";
+                    color: root.all-selected && root.count > 0 ? Theme.accent : Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 18px;
+            background: more-ta.has-hover ? Theme.surface-hover : transparent;
+
+            more-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.more-clicked(); }
+            }
+            MoreVertIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 20px;
+                tint: Theme.text-primary;
+            }
+        }
+    }
+}

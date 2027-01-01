@@ -1,0 +1,10 @@
+// Clipped redraw bounds container mirroring RedrawBounds.kt.
+
+export component RedrawBoundsBox inherits Rectangle {
+    in property <length> corner-radius: 0px;
+    border-radius: root.corner-radius;
+    clip: true;
+    background: transparent;
+
+    @children
+}

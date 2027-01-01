@@ -1,0 +1,13 @@
+// Playlist/album summary count + duration label mirroring TotalDurationText.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component TotalDurationText inherits Text {
+    in property <int> track-count: 0;
+    in property <string> duration-text: "";
+
+    text: root.duration-text != ""
+        ? (root.track-count + (root.track-count == 1 ? " song" : " songs") + " · " + root.duration-text)
+        : (root.track-count + (root.track-count == 1 ? " song" : " songs"));
+    color: Theme.text-secondary;
+    font-size: 12.5px;
+}

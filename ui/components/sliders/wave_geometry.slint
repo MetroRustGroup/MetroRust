@@ -1,0 +1,10 @@
+// Waveform geometry math helpers mirroring WaveGeometry.kt.
+
+export global WaveGeometry {
+    out property <float> default-wavelength: 28.0;
+    out property <float> default-amplitude: 3.0;
+
+    pure public function amplitude(playing: bool, base: length) -> length {
+        return playing ? base : 0px;
+    }
+}

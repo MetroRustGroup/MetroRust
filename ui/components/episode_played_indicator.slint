@@ -1,0 +1,48 @@
+// Podcast episode playback progress & played checkmark mirroring EpisodePlayedIndicator.kt.
+import { Theme } from "../theme/theme.slint";
+import { CheckIcon } from "../icons/metrolist_icons.slint";
+
+export component EpisodePlayedIndicator inherits Rectangle {
+    in property <float> progress: 0.0;
+    in property <bool> is-played: false;
+    in property <string> remaining-text: "";
+
+    height: 20px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        if root.is-played : HorizontalLayout {
+            spacing: 4px;
+            VerticalLayout { alignment: center; CheckIcon { size: 13px; tint: Theme.accent; } }
+            Text { text: "Played"; color: Theme.accent; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+        }
+
+        if !root.is-played && root.progress > 0.0 : HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 64px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.surface-hover;
+                    Rectangle {
+                        width: parent.width * clamp(root.progress, 0.0, 1.0);
+                        height: 100%;
+                        border-radius: 2px;
+                        background: Theme.accent;
+                    }
+                }
+            }
+            if root.remaining-text != "" : Text {
+                text: root.remaining-text;
+                color: Theme.text-secondary;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

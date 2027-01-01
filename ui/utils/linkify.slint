@@ -1,0 +1,42 @@
+// Clickable linkified text component mirroring Linkify.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component LinkifiedText inherits Rectangle {
+    in property <string> text: "";
+    in property <string> link-label: "";
+    in property <string> link-url: "";
+    in property <length> font-size: 13px;
+    in property <color> text-color: Theme.text-secondary;
+    callback open-url(string);
+
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        if root.text != "" : Text {
+            text: root.text;
+            color: root.text-color;
+            font-size: root.font-size;
+            wrap: word-wrap;
+        }
+
+        if root.link-url != "" : Rectangle {
+            height: 22px;
+            background: transparent;
+
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-url(root.link-url); }
+            }
+
+            Text {
+                text: root.link-label != "" ? root.link-label : root.link-url;
+                color: ta.has-hover ? Theme.accent.brighter(12%) : Theme.accent;
+                font-size: root.font-size;
+                font-weight: 500;
+                overflow: elide;
+            }
+        }
+    }
+}

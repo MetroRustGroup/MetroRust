@@ -1,0 +1,68 @@
+// Add-to-playlist / pick song sheet mirroring AddSongSheetContent.kt.
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { TrackItem } from "../types.slint";
+import { AddSongSourceItem } from "add_song_sources.slint";
+
+export component AddSongSheetContent inherits Rectangle {
+    in property <string> sheet-title: "Add songs";
+    in-out property <string> filter-query: "";
+    in property <[AddSongSourceItem]> sources: [];
+    in property <[TrackItem]> songs: [];
+
+    callback source-selected(string);
+    callback add-song(string);
+
+    background: Theme.surface;
+    border-radius: 20px;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        Text { text: root.sheet-title; color: Theme.text-primary; font-size: 17px; font-weight: 700; }
+        LineEdit { text <=> root.filter-query; placeholder-text: "Filter songs..."; }
+
+        if root.sources.length > 0 : HorizontalLayout {
+            spacing: 8px;
+            for src in root.sources : Rectangle {
+                height: 32px;
+                border-radius: 16px;
+                background: s-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                border-width: 1px;
+                border-color: Theme.border;
+                s-ta := TouchArea { mouse-cursor: pointer; clicked => { root.source-selected(src.id); } }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text { text: src.title; color: Theme.text-primary; font-size: 12px; vertical-alignment: center; }
+                }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 4px;
+                for t in root.songs : Rectangle {
+                    height: 52px;
+                    border-radius: 10px;
+                    background: r-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                    r-ta := TouchArea { mouse-cursor: pointer; clicked => { root.add-song(t.video-id); } }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text { text: t.title; color: Theme.text-primary; font-size: 13px; font-weight: 600; overflow: elide; }
+                            Text { text: t.artist; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
+                        }
+                        Text { text: "+"; color: Theme.accent; font-size: 18px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}

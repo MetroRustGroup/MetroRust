@@ -1,0 +1,21 @@
+// Lyrics context menu (edit, offset, refetch, search, provider) mirroring LyricsMenu.kt.
+import { GroupedMenuContainer, GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+
+export component LyricsMenu inherits GroupedMenuContainer {
+    in property <bool> has-synced-lyrics: false;
+    in property <bool> has-any-lyrics: false;
+
+    callback edit-lyrics();
+    callback adjust-offset();
+    callback refetch-lyrics();
+    callback search-lyrics();
+    callback select-provider();
+    callback share-lyrics();
+
+    GroupedMenuItemRow { label: "Edit lyrics"; is-first: true; clicked => { root.edit-lyrics(); } }
+    GroupedMenuItemRow { label: "Sync offset"; enabled: root.has-synced-lyrics; clicked => { root.adjust-offset(); } }
+    GroupedMenuItemRow { label: "Refetch lyrics"; clicked => { root.refetch-lyrics(); } }
+    GroupedMenuItemRow { label: "Search lyrics"; clicked => { root.search-lyrics(); } }
+    GroupedMenuItemRow { label: "Lyrics provider"; is-last: !root.has-any-lyrics; clicked => { root.select-provider(); } }
+    if root.has-any-lyrics : GroupedMenuItemRow { label: "Share lyrics"; is-last: true; clicked => { root.share-lyrics(); } }
+}

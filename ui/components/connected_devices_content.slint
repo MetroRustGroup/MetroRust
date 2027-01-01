@@ -1,0 +1,55 @@
+// Device Connect active peer list mirroring ConnectedDevicesContent.kt.
+import { Theme } from "../theme/theme.slint";
+
+export struct ConnectedPeerDevice {
+    id: string,
+    name: string,
+    role-text: string,
+    is-host: bool,
+}
+
+export component ConnectedDevicesContent inherits Rectangle {
+    in property <[ConnectedPeerDevice]> peers: [];
+    callback disconnect-peer(string);
+
+    background: Theme.surface-high;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+
+        Text { text: "Connected devices"; color: Theme.text-primary; font-size: 15px; font-weight: 700; }
+
+        if root.peers.length == 0 : Text {
+            text: "No remote devices connected";
+            color: Theme.text-secondary;
+            font-size: 12.5px;
+        }
+
+        for peer in root.peers : HorizontalLayout {
+            height: 44px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text { text: peer.name; color: Theme.text-primary; font-size: 13px; font-weight: 600; overflow: elide; }
+                Text { text: peer.role-text; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
+            }
+            Rectangle {
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 14px;
+                background: d-ta.has-hover ? Theme.error.with-alpha(0.2) : Theme.surface;
+                d-ta := TouchArea { mouse-cursor: pointer; clicked => { root.disconnect-peer(peer.id); } }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text { text: "Disconnect"; color: Theme.error; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}

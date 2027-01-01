@@ -1,0 +1,107 @@
+// Playback speed, pitch & varispeed preset controls mirroring TempoPitchControls.kt.
+import { Slider, CheckBox } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+
+export component TempoPitchControlsDialog inherits Rectangle {
+    in property <bool> open: false;
+    in-out property <float> speed: 1.0;
+    in-out property <float> pitch: 1.0;
+    in-out property <bool> varispeed: false;
+
+    callback speed-changed(float);
+    callback pitch-changed(float);
+    callback reset();
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000080;
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: 390px;
+        height: 310px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 24px;
+        background: Theme.surface-high;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            Text { text: "Tempo & pitch"; color: Theme.text-primary; font-size: 18px; font-weight: 700; }
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Playback speed"; color: Theme.text-secondary; font-size: 13px; }
+                Text { text: round(root.speed * 100) / 100.0 + "x"; color: Theme.accent; font-size: 13px; font-weight: 700; }
+            }
+            Slider {
+                minimum: 0.25;
+                maximum: 2.0;
+                value: root.speed;
+                changed(v) => {
+                    root.speed = round(v * 20) / 20.0;
+                    root.speed-changed(root.speed);
+                    if (root.varispeed) {
+                        root.pitch = root.speed;
+                        root.pitch-changed(root.pitch);
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Pitch"; color: Theme.text-secondary; font-size: 13px; }
+                Text { text: round(root.pitch * 100) / 100.0 + "x"; color: Theme.accent; font-size: 13px; font-weight: 700; }
+            }
+            Slider {
+                minimum: 0.5;
+                maximum: 2.0;
+                value: root.pitch;
+                enabled: !root.varispeed;
+                changed(v) => {
+                    root.pitch = round(v * 20) / 20.0;
+                    root.pitch-changed(root.pitch);
+                }
+            }
+
+            CheckBox {
+                text: "Link pitch to speed (Varispeed)";
+                checked <=> root.varispeed;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Rectangle {
+                    height: 34px;
+                    border-radius: 17px;
+                    background: r-ta.has-hover ? Theme.surface-hover : transparent;
+                    r-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.speed = 1.0;
+                            root.pitch = 1.0;
+                            root.reset();
+                        }
+                    }
+                    HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: "Reset"; color: Theme.text-secondary; font-size: 13px; vertical-alignment: center; } }
+                }
+                Rectangle {
+                    height: 34px;
+                    border-radius: 17px;
+                    background: Theme.accent;
+                    d-ta := TouchArea { mouse-cursor: pointer; clicked => { root.dismiss(); } }
+                    HorizontalLayout { padding-left: 16px; padding-right: 16px; Text { text: "Done"; color: Theme.on-accent; font-size: 13px; font-weight: 700; vertical-alignment: center; } }
+                }
+            }
+        }
+    }
+}

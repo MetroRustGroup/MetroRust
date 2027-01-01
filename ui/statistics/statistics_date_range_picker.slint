@@ -1,0 +1,55 @@
+// Interactive date range selector bar mirroring StatisticsDateRangePicker.kt.
+import { Theme } from "../theme/theme.slint";
+import { StatisticsDateRange } from "statistics_date_range.slint";
+import { ChevronLeftIcon, ChevronRightIcon } from "../icons/metrolist_icons.slint";
+
+export component StatisticsDateRangePicker inherits Rectangle {
+    in property <StatisticsDateRange> range;
+    in property <bool> can-go-forward: false;
+    callback previous-period();
+    callback next-period();
+
+    height: 40px;
+    border-radius: 20px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 15px;
+            background: prev-ta.has-hover ? Theme.surface-hover : transparent;
+            prev-ta := TouchArea { mouse-cursor: pointer; clicked => { root.previous-period(); } }
+            ChevronLeftIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 16px; tint: Theme.text-primary; }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.range.start-date-text + " – " + root.range.end-date-text;
+            color: Theme.text-primary;
+            font-size: 13px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 15px;
+            background: next-ta.has-hover && root.can-go-forward ? Theme.surface-hover : transparent;
+            opacity: root.can-go-forward ? 1.0 : 0.35;
+            next-ta := TouchArea { enabled: root.can-go-forward; mouse-cursor: pointer; clicked => { root.next-period(); } }
+            ChevronRightIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 16px; tint: Theme.text-primary; }
+        }
+    }
+}

@@ -1,0 +1,12 @@
+// Selected lyric lines state mirroring LyricsSelectionState.kt.
+
+export global LyricsSelectionState {
+    in-out property <bool> active: false;
+    in-out property <int> selected-count: 0;
+    out property <int> max-share-lines: 6;
+
+    public function clear() {
+        self.active = false;
+        self.selected-count = 0;
+    }
+}

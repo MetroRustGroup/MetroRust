@@ -1,0 +1,9 @@
+// Statistics calendar/epoch date range data model mirroring StatisticsDateRange.kt.
+
+export struct StatisticsDateRange {
+    start-date-text: string,
+    end-date-text: string,
+    start-epoch-ms: int,
+    end-epoch-ms: int,
+    period-mode: int, // 0=Week, 1=Month, 2=Year, 3=Custom
+}

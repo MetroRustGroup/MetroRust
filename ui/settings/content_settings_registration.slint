@@ -1,0 +1,26 @@
+// Content settings group (app language, content language/country, hide explicit, proxy) mirroring ContentSettingsRegistration.kt.
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export component ContentSettingsSection inherits VerticalLayout {
+    in property <string> content-language: "System default";
+    in property <string> content-country: "System default";
+    in-out property <bool> hide-explicit: false;
+    in-out property <bool> hide-video-songs: false;
+
+    callback pick-language();
+    callback pick-country();
+
+    spacing: 4px;
+    GroupedListItem { title: "Content language"; subtitle: root.content-language; is-first: true; clicked => { root.pick-language(); } }
+    GroupedListItem { title: "Content country"; subtitle: root.content-country; clicked => { root.pick-country(); } }
+    GroupedListItem {
+        title: "Hide explicit songs";
+        ExpressiveSwitch { checked <=> root.hide-explicit; }
+    }
+    GroupedListItem {
+        title: "Prefer audio-only versions";
+        is-last: true;
+        ExpressiveSwitch { checked <=> root.hide-video-songs; }
+    }
+}

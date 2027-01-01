@@ -1,0 +1,25 @@
+// Library item square & circular cover tiles mirroring LibraryCovers.kt.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+
+export component LibraryCoverTile inherits Rectangle {
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <bool> circular: false;
+    in property <length> tile-size: 56px;
+
+    width: root.tile-size;
+    height: root.tile-size;
+    border-radius: root.circular ? root.tile-size / 2 : Shapes.thumbnail;
+    background: Theme.surface-high;
+    clip: true;
+
+    if root.has-cover : Image { source: root.cover; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+    if !root.has-cover : Text {
+        text: root.circular ? "●" : "♪";
+        color: Theme.text-muted;
+        font-size: root.tile-size * 0.4;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

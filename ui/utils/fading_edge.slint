@@ -1,0 +1,30 @@
+// Fading edge gradient scrim mirroring FadingEdge.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component FadingEdgeContainer inherits Rectangle {
+    in property <color> edge-color: Theme.bg;
+    in property <length> fade-size: 24px;
+    in property <bool> fade-top: true;
+    in property <bool> fade-bottom: true;
+
+    background: transparent;
+    clip: true;
+
+    @children
+
+    if root.fade-top : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: root.fade-size;
+        background: @linear-gradient(180deg, root.edge-color 0%, transparent 100%);
+    }
+
+    if root.fade-bottom : Rectangle {
+        x: 0px;
+        y: parent.height - self.height;
+        width: 100%;
+        height: root.fade-size;
+        background: @linear-gradient(0deg, root.edge-color 0%, transparent 100%);
+    }
+}

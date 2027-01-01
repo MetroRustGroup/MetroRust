@@ -1,0 +1,52 @@
+// Lyrics line entry & romanized/translated subline renderer mirroring Lines.kt.
+import { Theme } from "../../theme/theme.slint";
+
+export component LyricLineRow inherits Rectangle {
+    in property <string> text: "";
+    in property <string> romanized: "";
+    in property <string> translated: "";
+    in property <bool> is-active: false;
+    in property <bool> is-selected: false;
+    in property <bool> selectable: false;
+    in property <color> active-color: #ffffff;
+    in property <color> inactive-color: #ffffff80;
+    callback clicked();
+
+    background: root.is-selected ? Theme.accent-container.with-alpha(0.65) : (ta.has-hover ? #ffffff10 : transparent);
+    border-radius: 12px;
+    animate background { duration: 130ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 4px;
+
+        Text {
+            text: root.text;
+            color: root.is-active ? root.active-color : root.inactive-color;
+            font-size: root.is-active ? 22px : 18px;
+            font-weight: root.is-active ? 800 : 600;
+            wrap: word-wrap;
+        }
+        if root.romanized != "" : Text {
+            text: root.romanized;
+            color: root.active-color.with-alpha(0.75);
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        if root.translated != "" : Text {
+            text: root.translated;
+            color: Theme.accent;
+            font-size: 13.5px;
+            font-weight: 500;
+            wrap: word-wrap;
+        }
+    }
+}

@@ -1,0 +1,18 @@
+// Typed settings page/group/item registry schema mirroring SettingsRegistrySchema.kt.
+
+export struct SettingsChoice {
+    id: string,
+    label: string,
+    subtitle: string,
+}
+
+export struct SettingsItemSchema {
+    key: string,
+    title: string,
+    subtitle: string,
+    control-kind: string, // "switch", "choice", "slider", "action", "subpage"
+    enabled: bool,
+    bool-value: bool,
+    string-value: string,
+    float-value: float,
+}

@@ -1,0 +1,46 @@
+// Clickable artist link row mirroring ArtistLinks.kt.
+import { Theme } from "../theme/theme.slint";
+
+export struct ArtistLinkItem {
+    id: string,
+    name: string,
+}
+
+export component ArtistLinksRow inherits Rectangle {
+    in property <[ArtistLinkItem]> artists: [];
+    in property <color> text-color: Theme.text-secondary;
+    callback artist-clicked(string);
+
+    height: 22px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 2px;
+        alignment: start;
+
+        for artist[idx] in root.artists : HorizontalLayout {
+            spacing: 2px;
+            Rectangle {
+                background: transparent;
+                ta := TouchArea {
+                    enabled: artist.id != "";
+                    mouse-cursor: artist.id != "" ? pointer : default;
+                    clicked => { root.artist-clicked(artist.id); }
+                }
+                Text {
+                    text: artist.name;
+                    color: ta.has-hover && artist.id != "" ? Theme.accent : root.text-color;
+                    font-size: 13px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+            if idx < root.artists.length - 1 : Text {
+                text: ", ";
+                color: root.text-color;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

@@ -1,0 +1,74 @@
+// App diagnostics data & copy action mirroring AppDiagnostics.kt.
+import { Theme } from "../theme/theme.slint";
+
+export struct DiagnosticDeviceInfo {
+    platform: string,
+    version: string,
+    device: string,
+    crashes: int,
+}
+
+export component AppDiagnosticsCard inherits Rectangle {
+    in property <bool> signed-in: false;
+    in property <DiagnosticDeviceInfo> device-info;
+    in property <bool> copied: false;
+    callback copy-diagnostics();
+
+    border-radius: 16px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+    height: 64px;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+        alignment: space-between;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: "Copy diagnostics";
+                color: Theme.text-primary;
+                font-size: 14px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.device-info.platform + " " + root.device-info.version
+                    + (root.signed-in ? " · Signed in" : " · Signed out");
+                color: Theme.text-secondary;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: ta.has-hover ? Theme.accent : Theme.accent-container;
+            animate background { duration: 140ms; }
+
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.copy-diagnostics(); }
+            }
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                Text {
+                    text: root.copied ? "Copied" : "Copy";
+                    color: ta.has-hover ? Theme.on-accent : Theme.accent;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

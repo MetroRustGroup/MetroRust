@@ -1,0 +1,28 @@
+// Artwork blur container mirroring ArtworkBlur.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component ArtworkBlurSurface inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> has-artwork: false;
+    in property <length> blur-radius: 28px;
+    in property <color> backdrop-color: Theme.player-bg;
+    in property <float> scrim-opacity: 0.45;
+
+    background: root.backdrop-color;
+    clip: true;
+
+    if root.has-artwork : Image {
+        source: root.artwork;
+        width: 100%;
+        height: 100%;
+        image-fit: ImageFit.cover;
+        opacity: 0.85;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: root.backdrop-color;
+        opacity: root.scrim-opacity;
+    }
+}

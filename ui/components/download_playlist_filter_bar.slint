@@ -1,0 +1,39 @@
+// Downloaded playlists filter bar mirroring DownloadPlaylistFilterBar.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component DownloadPlaylistFilterBar inherits Rectangle {
+    in-out property <int> selected-filter: 0; // 0=All, 1=Albums, 2=Playlists, 3=Songs
+    callback filter-selected(int);
+
+    height: 36px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 8px;
+        for label[idx] in ["All", "Songs", "Albums", "Playlists"] : Rectangle {
+            height: 30px;
+            border-radius: 15px;
+            background: root.selected-filter == idx ? Theme.accent-container : Theme.surface-high;
+            border-width: 1px;
+            border-color: root.selected-filter == idx ? Theme.accent : Theme.border;
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.selected-filter = idx;
+                    root.filter-selected(idx);
+                }
+            }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Text {
+                    text: label;
+                    color: root.selected-filter == idx ? Theme.accent : Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,32 @@
+// Offline Home view showing downloaded/local music banner & fallback mirroring OfflineHome.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component OfflineHomeBanner inherits Rectangle {
+    in property <string> message: "You are offline. Showing local & downloaded tracks.";
+    callback disable-offline-mode();
+
+    height: 52px;
+    border-radius: 14px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 12px;
+        Text { horizontal-stretch: 1; text: root.message; color: Theme.text-secondary; font-size: 13px; vertical-alignment: center; overflow: elide; }
+        Rectangle {
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 15px;
+            background: Theme.accent-container;
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.disable-offline-mode(); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Text { text: "Go online"; color: Theme.accent; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+    }
+}

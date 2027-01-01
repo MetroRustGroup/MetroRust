@@ -1,0 +1,22 @@
+// Typed Screen route representation mirroring Screen.kt.
+
+export struct ScreenDestination {
+    route-kind: string, // "home", "library", "search", "history", "statistics", "wrapped", "album", "artist", "playlist", "podcast", "browse", "settings", "settings_page"
+    arg-id: string,
+    title: string,
+}
+
+export global ScreenRoutes {
+    out property <string> home: "home";
+    out property <string> library: "library";
+    out property <string> search: "search";
+    out property <string> history: "history";
+    out property <string> statistics: "statistics";
+    out property <string> wrapped: "wrapped";
+    out property <string> album: "album";
+    out property <string> artist: "artist";
+    out property <string> playlist: "playlist";
+    out property <string> podcast: "podcast";
+    out property <string> browse: "browse";
+    out property <string> settings: "settings";
+}

@@ -1,0 +1,48 @@
+// Undo-hints snackbar prompting settings shortcut mirroring ContentUndoHintsSnackbar.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component ContentUndoHintsSnackbar inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> title: "Undo removed item";
+    in property <string> settings-path: "";
+    callback open-settings();
+    callback dismiss();
+
+    visible: root.open;
+    height: 52px;
+    border-radius: 14px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000080;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { text: root.title; color: Theme.text-primary; font-size: 13px; font-weight: 600; overflow: elide; }
+            if root.settings-path != "" : Text { text: root.settings-path; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
+        }
+
+        Rectangle {
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 15px;
+            background: ta.has-hover ? Theme.accent : Theme.accent-container;
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-settings(); root.dismiss(); }
+            }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Text { text: "Open settings"; color: ta.has-hover ? Theme.on-accent : Theme.accent; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+    }
+}

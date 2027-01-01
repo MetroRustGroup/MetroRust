@@ -1,0 +1,38 @@
+// Clipboard helper state and copy pill mirroring Clipboard.kt.
+import { Theme } from "../theme/theme.slint";
+
+export global ClipboardState {
+    in-out property <string> last-copied-text: "";
+    in-out property <bool> has-copied-feedback: false;
+}
+
+export component CopyToClipboardChip inherits Rectangle {
+    in property <string> label: "Copy";
+    in property <string> copied-label: "Copied";
+    in property <bool> copied: false;
+    callback copy-clicked();
+
+    height: 30px;
+    border-radius: 15px;
+    background: root.copied ? Theme.accent : (ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+    border-width: 1px;
+    border-color: root.copied ? Theme.accent : Theme.border;
+    animate background { duration: 150ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.copy-clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.copied ? root.copied-label : root.label;
+            color: root.copied ? Theme.on-accent : Theme.text-primary;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}

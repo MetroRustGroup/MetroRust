@@ -1,0 +1,7 @@
+// Song list sort preference state mirroring SongOrder.kt.
+
+export global SongOrderState {
+    // 0=CreateDate, 1=Name, 2=Artist, 3=PlayTime
+    in-out property <int> sort-type: 0;
+    in-out property <bool> ascending: false;
+}

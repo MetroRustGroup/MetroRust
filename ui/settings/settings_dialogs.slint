@@ -1,0 +1,102 @@
+// Standard settings slider, text input, and confirmation dialogs mirroring SettingsDialogs.kt.
+import { LineEdit, Slider } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+
+export component SettingsTextDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> dialog-title: "";
+    in property <string> placeholder: "";
+    in-out property <string> text: "";
+    callback confirm(string);
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000080;
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: 380px;
+        height: 200px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 24px;
+        background: Theme.surface-high;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text { text: root.dialog-title; color: Theme.text-primary; font-size: 18px; font-weight: 700; }
+            LineEdit { text <=> root.text; placeholder-text: root.placeholder; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: c-ta.has-hover ? Theme.surface-hover : transparent;
+                    c-ta := TouchArea { mouse-cursor: pointer; clicked => { root.dismiss(); } }
+                    HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: "Cancel"; color: Theme.text-secondary; font-size: 13px; vertical-alignment: center; } }
+                }
+                Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.accent;
+                    ok-ta := TouchArea { mouse-cursor: pointer; clicked => { root.confirm(root.text); root.dismiss(); } }
+                    HorizontalLayout { padding-left: 16px; padding-right: 16px; Text { text: "Save"; color: Theme.on-accent; font-size: 13px; font-weight: 700; vertical-alignment: center; } }
+                }
+            }
+        }
+    }
+}
+
+export component SettingsSliderDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> dialog-title: "";
+    in property <float> minimum: 0.0;
+    in property <float> maximum: 100.0;
+    in-out property <float> value: 50.0;
+    callback confirm(float);
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000080;
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: 380px;
+        height: 200px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 24px;
+        background: Theme.surface-high;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea {}
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text { text: root.dialog-title; color: Theme.text-primary; font-size: 18px; font-weight: 700; }
+            Slider { minimum: root.minimum; maximum: root.maximum; value: root.value; changed(v) => { root.value = v; } }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                alignment: end;
+                Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.accent;
+                    ok-ta := TouchArea { mouse-cursor: pointer; clicked => { root.confirm(root.value); root.dismiss(); } }
+                    HorizontalLayout { padding-left: 16px; padding-right: 16px; Text { text: "Apply"; color: Theme.on-accent; font-size: 13px; font-weight: 700; vertical-alignment: center; } }
+                }
+            }
+        }
+    }
+}

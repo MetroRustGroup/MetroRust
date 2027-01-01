@@ -1,0 +1,11 @@
+// Home shelf header navigation action resolver mirroring HomeShelfNavigation.kt.
+
+export global HomeShelfNavigation {
+    // 0 = None, 1 = PlayAll, 2 = MoreBrowse
+    pure public function header-action(has-section-page: bool, has-browse-id: bool) -> int {
+        if (has-section-page || has-browse-id) {
+            return 2;
+        }
+        return 0;
+    }
+}

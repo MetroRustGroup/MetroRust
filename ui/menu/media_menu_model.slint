@@ -1,0 +1,15 @@
+// Media menu global state model mirroring MediaMenuModel.kt.
+import { MediaMenuActionData, MediaMenuHeaderData } from "media_menu_data.slint";
+
+export global MediaMenuModel {
+    in-out property <bool> open: false;
+    in-out property <MediaMenuHeaderData> header;
+    in-out property <[MediaMenuActionData]> primary-actions: [];
+    in-out property <[MediaMenuActionData]> secondary-actions: [];
+    in-out property <length> anchor-x: 0px;
+    in-out property <length> anchor-y: 0px;
+
+    public function dismiss() {
+        self.open = false;
+    }
+}

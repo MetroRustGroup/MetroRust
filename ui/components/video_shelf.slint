@@ -1,0 +1,59 @@
+// Related music videos horizontal shelf mirroring VideoShelf.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+
+export struct VideoShelfItem {
+    id: string,
+    title: string,
+    artist: string,
+    duration: string,
+    has-cover: bool,
+    cover: image,
+}
+
+export component VideoShelf inherits Rectangle {
+    in property <string> title: "Videos";
+    in property <[VideoShelfItem]> items: [];
+    callback item-clicked(string);
+
+    height: 176px;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 10px;
+        Text { text: root.title; color: Theme.text-primary; font-size: 17px; font-weight: 700; }
+
+        ScrollView {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 12px;
+                for v in root.items : Rectangle {
+                    width: 210px;
+                    border-radius: Shapes.thumbnail;
+                    background: Theme.surface-high;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+
+                    v-ta := TouchArea { mouse-cursor: pointer; clicked => { root.item-clicked(v.id); } }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        Rectangle {
+                            height: 104px;
+                            background: Theme.surface;
+                            if v.has-cover : Image { source: v.cover; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+                        }
+                        VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text { text: v.title; color: Theme.text-primary; font-size: 12.5px; font-weight: 600; overflow: elide; }
+                            Text { text: v.artist; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

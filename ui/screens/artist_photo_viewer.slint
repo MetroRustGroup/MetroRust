@@ -1,0 +1,38 @@
+// Fullscreen artist photo lightbox viewer mirroring ArtistPhotoViewer.kt.
+import { Theme } from "../theme/theme.slint";
+import { CloseIcon } from "../icons/metrolist_icons.slint";
+
+export component ArtistPhotoViewer inherits Rectangle {
+    in property <bool> open: false;
+    in property <image> photo;
+    in property <bool> has-photo: false;
+    in property <string> artist-name: "";
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #000000d8;
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    if root.has-photo : Image {
+        source: root.photo;
+        width: min(720px, parent.width - 48px);
+        height: min(560px, parent.height - 80px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        image-fit: ImageFit.contain;
+    }
+
+    Rectangle {
+        x: parent.width - self.width - 20px;
+        y: 20px;
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+        background: Theme.surface-high;
+        ta := TouchArea { mouse-cursor: pointer; clicked => { root.dismiss(); } }
+        CloseIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 20px; tint: Theme.text-primary; }
+    }
+}

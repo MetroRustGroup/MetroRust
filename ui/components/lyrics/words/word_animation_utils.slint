@@ -1,0 +1,11 @@
+// Word animation interpolation helpers mirroring WordAnimationUtils.kt.
+
+export global WordAnimationUtils {
+    pure public function active-scale(progress: float, is-active: bool) -> float {
+        return is-active ? (1.0 + 0.06 * sin(clamp(progress, 0.0, 1.0) * 180deg)) : 1.0;
+    }
+
+    pure public function highlight-opacity(progress: float, is-active: bool) -> float {
+        return is-active ? (0.45 + 0.55 * clamp(progress, 0.0, 1.0)) : 0.45;
+    }
+}

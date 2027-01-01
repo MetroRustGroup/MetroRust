@@ -1,0 +1,33 @@
+// AI song exclusion toggle filter mirroring AiSongFilter.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component AiSongFilterPill inherits Rectangle {
+    in-out property <bool> exclude-ai-songs: false;
+    callback toggled(bool);
+
+    height: 30px;
+    border-radius: 15px;
+    background: root.exclude-ai-songs ? Theme.accent-container : (ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+    border-width: 1px;
+    border-color: root.exclude-ai-songs ? Theme.accent : Theme.border;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.exclude-ai-songs = !root.exclude-ai-songs;
+            root.toggled(root.exclude-ai-songs);
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.exclude-ai-songs ? "AI music hidden" : "Filter AI music";
+            color: root.exclude-ai-songs ? Theme.accent : Theme.text-secondary;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}

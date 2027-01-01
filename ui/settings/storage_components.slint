@@ -1,0 +1,18 @@
+// Cache & download storage usage summary & clear controls mirroring StorageComponents.kt.
+import { Theme } from "../theme/theme.slint";
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+
+export component StorageSettingsContent inherits VerticalLayout {
+    in property <string> downloads-size-text: "0 B";
+    in property <string> audio-cache-text: "0 B";
+    in property <string> artwork-cache-text: "0 B";
+
+    callback clear-audio-cache();
+    callback clear-artwork-cache();
+    callback remove-all-downloads();
+
+    spacing: 4px;
+    GroupedListItem { title: "Downloaded tracks"; subtitle: root.downloads-size-text; is-first: true; clicked => { root.remove-all-downloads(); } }
+    GroupedListItem { title: "Song cache"; subtitle: root.audio-cache-text; clicked => { root.clear-audio-cache(); } }
+    GroupedListItem { title: "Artwork cache"; subtitle: root.artwork-cache-text; is-last: true; clicked => { root.clear-artwork-cache(); } }
+}

@@ -1,0 +1,7 @@
+// Apple Music style glow/lift word lyric renderer mirroring Apple.kt.
+import { SimpleWordLyric } from "simple.slint";
+
+export component AppleWordLyric inherits SimpleWordLyric {
+    y: root.is-active ? (-2px * root.progress) : 0px;
+    animate y { duration: 160ms; easing: ease-out; }
+}

@@ -1,0 +1,30 @@
+// Adjacent track swipe preview strip mirroring SwipeSongPreview.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component SwipeSongPreview inherits Rectangle {
+    in property <string> prev-title: "";
+    in property <string> next-title: "";
+    in property <float> offset-fraction: 0.0;
+
+    height: 36px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 12px;
+        if root.offset-fraction > 0.08 && root.prev-title != "" : Text {
+            text: "‹ " + root.prev-title;
+            color: Theme.text-secondary;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.offset-fraction < -0.08 && root.next-title != "" : Text {
+            text: root.next-title + " ›";
+            color: Theme.text-secondary;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}

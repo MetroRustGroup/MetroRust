@@ -1,0 +1,11 @@
+// App launcher icon metadata model mirroring AppIcon.kt.
+
+export struct AppIconOption {
+    id: string,
+    title: string,
+    selected: bool,
+}
+
+export global AppIconState {
+    in-out property <string> selected-id: "default";
+}

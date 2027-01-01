@@ -1,0 +1,27 @@
+// Popup source coordinate reset wrapper mirroring NavigationPopupContainer.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component NavigationPopupContainer inherits Rectangle {
+    in property <bool> open: false;
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000060;
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: min(420px, parent.width - 32px);
+        height: min(500px, parent.height - 48px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 22px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea {}
+        @children
+    }
+}

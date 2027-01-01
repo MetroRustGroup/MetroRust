@@ -1,0 +1,25 @@
+// Subscribe button celebration confetti burst state mirroring SubscribeConfetti.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component SubscribeConfettiBurst inherits Rectangle {
+    in property <bool> active: false;
+    visible: root.active;
+    width: 64px;
+    height: 40px;
+    background: transparent;
+
+    for dot in [
+        { dx: 8px, dy: 6px, col: Theme.accent },
+        { dx: 52px, dy: 8px, col: #f2b8b5 },
+        { dx: 28px, dy: 2px, col: #a5d6a7 },
+        { dx: 16px, dy: 28px, col: #ffe082 },
+        { dx: 46px, dy: 26px, col: Theme.accent },
+    ] : Rectangle {
+        x: dot.dx;
+        y: dot.dy;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: dot.col;
+    }
+}

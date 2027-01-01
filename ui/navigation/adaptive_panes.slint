@@ -1,0 +1,21 @@
+// Single/dual-pane adaptive layout container mirroring AdaptivePanes.kt.
+
+export global AdaptivePaneDefaults {
+    out property <length> two-pane-min-width: 840px;
+    out property <length> primary-pane-max-width: 460px;
+
+    pure public function has-room-for-two-panes(total-width: length) -> bool {
+        return total-width >= self.two-pane-min-width;
+    }
+}
+
+export component AdaptivePanes inherits Rectangle {
+    in property <bool> force-single-pane: false;
+    out property <bool> two-pane-active: !root.force-single-pane && AdaptivePaneDefaults.has-room-for-two-panes(self.width);
+
+    background: transparent;
+    HorizontalLayout {
+        spacing: 16px;
+        @children
+    }
+}

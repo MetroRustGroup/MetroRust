@@ -1,0 +1,33 @@
+// InnerTube client stream capability chips mirroring ClientCapabilityChips.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component ClientCapabilityChips inherits Rectangle {
+    in property <string> client-name: "ANDROID_VR";
+    in property <bool> supports-opus: true;
+    in property <bool> supports-sabr: false;
+    in property <bool> requires-po-token: false;
+
+    height: 28px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 6px;
+        for badge in [
+            { text: root.client-name, active: true },
+            { text: root.supports-opus ? "Opus" : "AAC", active: true },
+            { text: root.supports-sabr ? "SABR" : "HTTP", active: root.supports-sabr },
+            { text: root.requires-po-token ? "PoToken" : "No Token", active: !root.requires-po-token },
+        ] : Rectangle {
+            height: 24px;
+            border-radius: 12px;
+            background: badge.active ? Theme.accent-container : Theme.surface-high;
+            border-width: 1px;
+            border-color: badge.active ? Theme.accent : Theme.border;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text { text: badge.text; color: badge.active ? Theme.accent : Theme.text-secondary; font-size: 10.5px; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+    }
+}

@@ -1,0 +1,39 @@
+// Floating compact subtitle cue overlay mirroring SubtitleCue.kt.
+import { Theme } from "../../theme/theme.slint";
+
+export component SubtitleCueOverlay inherits Rectangle {
+    in property <string> text: "";
+    in property <string> translated: "";
+    in property <bool> visible-cue: true;
+
+    visible: root.visible-cue && root.text != "";
+    border-radius: 14px;
+    background: #0b0b10cc;
+    border-width: 1px;
+    border-color: #ffffff20;
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 2px;
+
+        Text {
+            text: root.text;
+            color: #ffffff;
+            font-size: 15px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        if root.translated != "" : Text {
+            text: root.translated;
+            color: Theme.accent;
+            font-size: 13px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

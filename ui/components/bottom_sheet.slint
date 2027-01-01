@@ -1,0 +1,22 @@
+// Expandable bottom-sheet geometry & anchor container mirroring BottomSheet.kt.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+
+export component BottomSheetPanel inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> collapsed-height: 64px;
+    in property <length> expanded-height: 520px;
+    in-out property <bool> expanded: false;
+    callback dismiss();
+
+    height: root.open ? (root.expanded ? root.expanded-height : root.collapsed-height) : 0px;
+    border-top-left-radius: Shapes.bottom-sheet-top;
+    border-top-right-radius: Shapes.bottom-sheet-top;
+    background: Theme.surface;
+    border-width: root.open ? 1px : 0px;
+    border-color: Theme.border;
+    clip: true;
+    animate height { duration: 240ms; easing: ease-out; }
+
+    @children
+}

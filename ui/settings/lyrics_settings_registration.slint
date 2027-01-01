@@ -1,0 +1,32 @@
+// Lyrics settings group mirroring LyricsSettingsRegistration.kt.
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export component LyricsSettingsSection inherits VerticalLayout {
+    in-out property <bool> enable-lrclib: true;
+    in-out property <bool> enable-better-lyrics: true;
+    in-out property <bool> romanize-lyrics: false;
+    in-out property <bool> click-to-seek: true;
+
+    spacing: 4px;
+    GroupedListItem {
+        title: "Enable LRCLIB";
+        subtitle: "Fetch community synced LRC lyrics";
+        is-first: true;
+        ExpressiveSwitch { checked <=> root.enable-lrclib; }
+    }
+    GroupedListItem {
+        title: "Enable BetterLyrics";
+        subtitle: "Word-synced syllable timing when available";
+        ExpressiveSwitch { checked <=> root.enable-better-lyrics; }
+    }
+    GroupedListItem {
+        title: "Romanize lyrics";
+        ExpressiveSwitch { checked <=> root.romanize-lyrics; }
+    }
+    GroupedListItem {
+        title: "Tap line to seek";
+        is-last: true;
+        ExpressiveSwitch { checked <=> root.click-to-seek; }
+    }
+}

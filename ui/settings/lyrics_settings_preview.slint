@@ -1,0 +1,37 @@
+// Live lyrics font, alignment & animation style preview mirroring LyricsSettingsPreview.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component LyricsSettingsPreview inherits Rectangle {
+    in property <string> current-line: "And the rhythm slows down";
+    in property <string> next-line: "As the lights fade away";
+    in property <int> text-position: 1; // 0=Left, 1=Center, 2=Right
+    in property <length> font-size: 20px;
+
+    height: 112px;
+    border-radius: 18px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 16px;
+        alignment: center;
+        spacing: 6px;
+        Text {
+            text: root.current-line;
+            color: Theme.text-primary;
+            font-size: root.font-size;
+            font-weight: 800;
+            horizontal-alignment: root.text-position == 0 ? left : (root.text-position == 2 ? right : center);
+            overflow: elide;
+        }
+        Text {
+            text: root.next-line;
+            color: Theme.text-muted;
+            font-size: root.font-size * 0.85;
+            font-weight: 600;
+            horizontal-alignment: root.text-position == 0 ? left : (root.text-position == 2 ? right : center);
+            overflow: elide;
+        }
+    }
+}

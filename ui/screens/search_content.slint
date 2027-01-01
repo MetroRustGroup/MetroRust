@@ -1,0 +1,111 @@
+// Search bar, scope toggle (Online/Library), suggestions & filter chips mirroring SearchContent.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { TrackItem } from "../types.slint";
+import { TrackRow } from "../components/home_components.slint";
+import { InlineSearchField } from "../components/inline_search_field.slint";
+
+export component SearchContent inherits Rectangle {
+    in-out property <string> query: "";
+    in-out property <int> selected-scope: 0; // 0=Online, 1=Library
+    in-out property <int> selected-filter: 0; // 0=All, 1=Songs, 2=Videos, 3=Albums, 4=Artists, 5=Playlists, 6=Podcasts
+    in property <[string]> suggestions: [];
+    in property <[TrackItem]> results: [];
+    in property <string> current-video-id: "";
+
+    callback query-edited(string);
+    callback submitted(string);
+    callback scope-changed(int);
+    callback filter-changed(int);
+    callback suggestion-clicked(string);
+    callback play-result(int);
+    callback queue-result(int);
+
+    background: transparent;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            InlineSearchField {
+                horizontal-stretch: 1;
+                query <=> root.query;
+                placeholder: "Search songs, albums, artists, podcasts...";
+                query-edited(q) => { root.query-edited(q); }
+                submitted(q) => { root.submitted(q); }
+            }
+            for sc[idx] in ["Online", "Library"] : Rectangle {
+                height: 40px;
+                border-radius: 20px;
+                background: root.selected-scope == idx ? Theme.accent-container : Theme.surface-high;
+                border-width: 1px;
+                border-color: root.selected-scope == idx ? Theme.accent : Theme.border;
+                sc-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.selected-scope = idx;
+                        root.scope-changed(idx);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    Text { text: sc; color: root.selected-scope == idx ? Theme.accent : Theme.text-primary; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            for fl[idx] in ["All", "Songs", "Videos", "Albums", "Artists", "Playlists", "Podcasts"] : Rectangle {
+                height: 30px;
+                border-radius: 15px;
+                background: root.selected-filter == idx ? Theme.accent-container : Theme.surface-high;
+                border-width: 1px;
+                border-color: root.selected-filter == idx ? Theme.accent : Theme.border;
+                fl-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.selected-filter = idx;
+                        root.filter-changed(idx);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text { text: fl; color: root.selected-filter == idx ? Theme.accent : Theme.text-secondary; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                }
+            }
+        }
+
+        if root.suggestions.length > 0 && root.results.length == 0 : VerticalLayout {
+            spacing: 4px;
+            for sug in root.suggestions : Rectangle {
+                height: 36px;
+                border-radius: 10px;
+                background: sg-ta.has-hover ? Theme.surface-high : transparent;
+                sg-ta := TouchArea { mouse-cursor: pointer; clicked => { root.suggestion-clicked(sug); } }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    Text { text: sug; color: Theme.text-primary; font-size: 13px; vertical-alignment: center; }
+                }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 4px;
+                for track[idx] in root.results : TrackRow {
+                    item: track;
+                    index: idx;
+                    is-active: track.video-id == root.current-video-id;
+                    row-clicked => { root.play-result(idx); }
+                    action-clicked => { root.queue-result(idx); }
+                }
+            }
+        }
+    }
+}

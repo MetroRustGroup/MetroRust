@@ -1,0 +1,63 @@
+// Unified YTItem card grid & list renderers for Songs, Albums, Artists, Playlists & Podcasts.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+
+export struct YtCardData {
+    id: string,
+    title: string,
+    subtitle: string,
+    kind: string,
+    has-cover: bool,
+    cover: image,
+    is-explicit: bool,
+}
+
+export component YtItemGridCard inherits Rectangle {
+    in property <YtCardData> item;
+    in property <length> card-width: 156px;
+    callback clicked(string, string);
+    callback menu-requested(string);
+
+    width: root.card-width;
+    height: root.card-width + 48px;
+    border-radius: Shapes.thumbnail;
+    background: ta.has-hover ? Theme.surface-high : transparent;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(root.item.kind, root.item.id); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                root.menu-requested(root.item.id);
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 6px;
+        Rectangle {
+            height: root.card-width - 12px;
+            border-radius: root.item.kind == "artist" ? (root.card-width - 12px) / 2 : Shapes.thumbnail;
+            background: Theme.surface-high;
+            clip: true;
+            if root.item.has-cover : Image { source: root.item.cover; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+            if !root.item.has-cover : Text { text: "♪"; color: Theme.text-muted; font-size: 32px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        Text {
+            text: root.item.title;
+            color: Theme.text-primary;
+            font-size: 13px;
+            font-weight: 600;
+            horizontal-alignment: root.item.kind == "artist" ? center : left;
+            overflow: elide;
+        }
+        if root.item.subtitle != "" : Text {
+            text: root.item.subtitle;
+            color: Theme.text-secondary;
+            font-size: 11px;
+            horizontal-alignment: root.item.kind == "artist" ? center : left;
+            overflow: elide;
+        }
+    }
+}

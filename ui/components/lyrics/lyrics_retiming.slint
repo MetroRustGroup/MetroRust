@@ -1,0 +1,55 @@
+// Interactive LRC line retiming helper mirroring LyricsRetiming.kt.
+import { Theme } from "../../theme/theme.slint";
+
+export component LyricsRetimingControls inherits Rectangle {
+    in property <int> current-line-index: 0;
+    in property <int> total-lines: 0;
+    callback stamp-line();
+    callback undo-stamp();
+
+    height: 44px;
+    border-radius: 22px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 10px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: "Line " + (root.current-line-index + 1) + " / " + max(1, root.total-lines);
+            color: Theme.text-secondary;
+            font-size: 12.5px;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 14px;
+            background: u-ta.has-hover ? Theme.surface-hover : Theme.surface;
+            u-ta := TouchArea { mouse-cursor: pointer; clicked => { root.undo-stamp(); } }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text { text: "Undo"; color: Theme.text-primary; font-size: 12px; vertical-alignment: center; }
+            }
+        }
+
+        Rectangle {
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 14px;
+            background: st-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+            st-ta := TouchArea { mouse-cursor: pointer; clicked => { root.stamp-line(); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Text { text: "Tap to sync"; color: Theme.on-accent; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+            }
+        }
+    }
+}

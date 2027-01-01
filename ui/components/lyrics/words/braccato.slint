@@ -1,0 +1,7 @@
+// Braccato bounce word lyric renderer mirroring Braccato.kt.
+import { SimpleWordLyric } from "simple.slint";
+
+export component BraccatoWordLyric inherits SimpleWordLyric {
+    font-size: root.is-active ? 21px : 19px;
+    animate font-size { duration: 140ms; easing: ease-out; }
+}

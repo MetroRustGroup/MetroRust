@@ -1,0 +1,31 @@
+// Multi-select song row checkbox & quick toggle mirroring SongSelectionControls.kt.
+import { Theme } from "../theme/theme.slint";
+import { CheckIcon } from "../icons/metrolist_icons.slint";
+
+export component SongSelectionCheckbox inherits Rectangle {
+    in-out property <bool> selected: false;
+    callback toggled(bool);
+
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: root.selected ? Theme.accent : (ta.has-hover ? Theme.surface-hover : transparent);
+    border-width: 1.5px;
+    border-color: root.selected ? Theme.accent : Theme.text-secondary;
+    animate background { duration: 120ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.selected = !root.selected;
+            root.toggled(root.selected);
+        }
+    }
+
+    if root.selected : CheckIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: 14px;
+        tint: Theme.on-accent;
+    }
+}

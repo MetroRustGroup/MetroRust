@@ -1,0 +1,11 @@
+// Home feed shelf structure & style definitions mirroring HomeShelfBuilder.kt.
+
+export struct HomeShelfModel {
+    id: string,
+    title: string,
+    subtitle: string,
+    browse-id: string,
+    params: string,
+    style: int, // 0=Carousel, 1=QuickPicks, 2=SpeedDial
+    item-count: int,
+}

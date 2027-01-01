@@ -1,0 +1,34 @@
+// Automix / transition Mix mode toggle pill mirroring MixToggle.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component MixTogglePill inherits Rectangle {
+    in-out property <bool> mix-enabled: false;
+    in property <bool> analyzing: false;
+    callback toggled(bool);
+
+    height: 30px;
+    border-radius: 15px;
+    background: root.mix-enabled ? Theme.accent-container : (ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+    border-width: 1px;
+    border-color: root.mix-enabled ? Theme.accent : Theme.border;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.mix-enabled = !root.mix-enabled;
+            root.toggled(root.mix-enabled);
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.analyzing ? "Mixing..." : (root.mix-enabled ? "Mix: On" : "Mix");
+            color: root.mix-enabled ? Theme.accent : Theme.text-primary;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}

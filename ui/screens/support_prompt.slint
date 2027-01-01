@@ -1,0 +1,40 @@
+// Optional non-intrusive community support prompt mirroring SupportPrompt.kt.
+import { Theme } from "../theme/theme.slint";
+import { BuyMeACoffeeBrandIcon } from "../icons/metrolist_icons_brand.slint";
+
+export component SupportPromptBanner inherits Rectangle {
+    in property <bool> open: false;
+    callback support-clicked();
+    callback dismiss();
+
+    visible: root.open;
+    border-radius: 16px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+    height: 64px;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        VerticalLayout { alignment: center; BuyMeACoffeeBrandIcon { size: 22px; } }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { text: "Enjoying MetroRust?"; color: Theme.text-primary; font-size: 13.5px; font-weight: 700; }
+            Text { text: "Support development or star the project."; color: Theme.text-secondary; font-size: 11.5px; overflow: elide; }
+        }
+
+        Rectangle {
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: Theme.accent;
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.support-clicked(); } }
+            HorizontalLayout { padding-left: 12px; padding-right: 12px; Text { text: "Support"; color: Theme.on-accent; font-size: 12px; font-weight: 700; vertical-alignment: center; } }
+        }
+    }
+}

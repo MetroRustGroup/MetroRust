@@ -1,0 +1,14 @@
+// Expandable player sheet host container mirroring PlayerSheetContainer.kt.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+
+export component PlayerSheetContainer inherits Rectangle {
+    in property <bool> expanded: false;
+    background: root.expanded ? Theme.player-bg : Theme.surface;
+    border-top-left-radius: root.expanded ? 0px : Shapes.card;
+    border-top-right-radius: root.expanded ? 0px : Shapes.card;
+    clip: true;
+    animate background { duration: 200ms; }
+
+    @children
+}

@@ -1,0 +1,45 @@
+// Lyrics translation feedback snackbar mirroring LyricsTranslationSnackbar.kt.
+import { Theme } from "../../theme/theme.slint";
+
+export component LyricsTranslationSnackbar inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> message: "";
+    in property <bool> is-error: false;
+    callback retry();
+    callback dismiss();
+
+    visible: root.open;
+    height: 46px;
+    border-radius: 14px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: root.is-error ? Theme.error : Theme.border;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.message;
+            color: root.is-error ? Theme.error : Theme.text-primary;
+            font-size: 12.5px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.is-error : Rectangle {
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 14px;
+            background: ta.has-hover ? Theme.accent : Theme.accent-container;
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.retry(); root.dismiss(); } }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text { text: "Retry"; color: ta.has-hover ? Theme.on-accent : Theme.accent; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+    }
+}

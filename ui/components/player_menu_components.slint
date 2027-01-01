@@ -1,0 +1,28 @@
+// Expanded player overflow menu options mirroring PlayerMenuComponents.kt.
+import { GroupedMenuContainer, GroupedMenuItemRow } from "../menu/grouped_menu_item_shapes.slint";
+
+export component PlayerOverflowMenuContent inherits GroupedMenuContainer {
+    in property <bool> has-album: false;
+    in property <bool> is-downloaded: false;
+    in property <bool> sleep-timer-active: false;
+
+    callback start-radio();
+    callback add-to-playlist();
+    callback download();
+    callback go-to-artist();
+    callback go-to-album();
+    callback equaliser();
+    callback sleep-timer();
+    callback tempo-pitch();
+    callback details();
+
+    GroupedMenuItemRow { label: "Start radio"; is-first: true; clicked => { root.start-radio(); } }
+    GroupedMenuItemRow { label: "Add to playlist"; clicked => { root.add-to-playlist(); } }
+    GroupedMenuItemRow { label: root.is-downloaded ? "Downloaded" : "Download"; checked: root.is-downloaded; clicked => { root.download(); } }
+    GroupedMenuItemRow { label: "View artist"; clicked => { root.go-to-artist(); } }
+    if root.has-album : GroupedMenuItemRow { label: "View album"; clicked => { root.go-to-album(); } }
+    GroupedMenuItemRow { label: "Equalizer"; clicked => { root.equaliser(); } }
+    GroupedMenuItemRow { label: "Tempo & pitch"; clicked => { root.tempo-pitch(); } }
+    GroupedMenuItemRow { label: root.sleep-timer-active ? "Sleep timer (Active)" : "Sleep timer"; checked: root.sleep-timer-active; clicked => { root.sleep-timer(); } }
+    GroupedMenuItemRow { label: "Song details"; is-last: true; clicked => { root.details(); } }
+}

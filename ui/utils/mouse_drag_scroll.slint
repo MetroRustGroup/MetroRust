@@ -1,0 +1,38 @@
+// Mouse drag scroll surface mirroring MouseDragScroll.kt.
+
+export component MouseDragScrollArea inherits Rectangle {
+    in property <bool> drag-enabled: true;
+    in property <bool> horizontal: true;
+    in-out property <length> drag-offset-x: 0px;
+    in-out property <length> drag-offset-y: 0px;
+    callback scrolled(length, length);
+
+    background: transparent;
+    property <length> press-x: 0px;
+    property <length> press-y: 0px;
+
+    TouchArea {
+        enabled: root.drag-enabled;
+        mouse-cursor: self.pressed ? grabbing : default;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                root.press-x = self.mouse-x;
+                root.press-y = self.mouse-y;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                if (root.horizontal) {
+                    root.drag-offset-x += (self.mouse-x - root.press-x);
+                } else {
+                    root.drag-offset-y += (self.mouse-y - root.press-y);
+                }
+                root.scrolled(self.mouse-x - root.press-x, self.mouse-y - root.press-y);
+                root.press-x = self.mouse-x;
+                root.press-y = self.mouse-y;
+            }
+        }
+    }
+
+    @children
+}

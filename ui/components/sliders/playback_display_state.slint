@@ -1,0 +1,18 @@
+// Playback slider display interpolation mirroring PlaybackDisplayState.kt.
+
+export struct PlaybackSliderDisplayState {
+    position-ms: int,
+    duration-ms: int,
+    buffered-fraction: float,
+    is-playing: bool,
+    can-seek: bool,
+}
+
+export global PlaybackDisplayPolicy {
+    pure public function progress-fraction(pos-ms: int, dur-ms: int) -> float {
+        if (dur-ms <= 0) {
+            return 0.0;
+        }
+        return clamp((pos-ms * 1.0) / dur-ms, 0.0, 1.0);
+    }
+}

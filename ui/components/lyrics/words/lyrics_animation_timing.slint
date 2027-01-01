@@ -1,0 +1,10 @@
+// Word-level lyrics timing helpers mirroring LyricsAnimationTiming.kt.
+
+export global LyricsAnimationTiming {
+    pure public function word-progress(position-ms: int, start-ms: int, end-ms: int) -> float {
+        if (end-ms <= start-ms) {
+            return position-ms >= start-ms ? 1.0 : 0.0;
+        }
+        return clamp((position-ms - start-ms) * 1.0 / (end-ms - start-ms), 0.0, 1.0);
+    }
+}

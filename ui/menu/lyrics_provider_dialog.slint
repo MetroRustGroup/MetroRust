@@ -1,0 +1,87 @@
+// Lyrics provider picker dialog mirroring LyricsProviderDialog.kt.
+import { Theme } from "../theme/theme.slint";
+import { CheckIcon } from "../icons/metrolist_icons.slint";
+
+export struct LyricsProviderChoice {
+    id: string,
+    name: string,
+}
+
+export component LyricsProviderDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> selected-provider: "BetterLyrics";
+    in property <[LyricsProviderChoice]> providers: [
+        { id: "YouTube", name: "YouTube Music" },
+        { id: "BetterLyrics", name: "BetterLyrics" },
+        { id: "SimpMusic", name: "SimpMusic Lyrics" },
+        { id: "Paxsenix", name: "Paxsenix" },
+        { id: "LrcLib", name: "LRCLIB" },
+        { id: "KuGou", name: "KuGou" },
+    ];
+
+    callback provider-selected(string);
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000080;
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: 340px;
+        height: 360px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 24px;
+        background: Theme.surface-high;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000aa;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+
+            Text { text: "Lyrics provider"; color: Theme.text-primary; font-size: 18px; font-weight: 700; }
+
+            for item in root.providers : Rectangle {
+                height: 40px;
+                border-radius: 12px;
+                background: item.id == root.selected-provider
+                    ? Theme.accent-container
+                    : (row-ta.has-hover ? Theme.surface-hover : transparent);
+
+                row-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.provider-selected(item.id);
+                        root.dismiss();
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: item.name;
+                        color: item.id == root.selected-provider ? Theme.accent : Theme.text-primary;
+                        font-size: 13.5px;
+                        font-weight: item.id == root.selected-provider ? 700 : 500;
+                        vertical-alignment: center;
+                    }
+                    if item.id == root.selected-provider : VerticalLayout {
+                        alignment: center;
+                        CheckIcon { size: 16px; tint: Theme.accent; }
+                    }
+                }
+            }
+        }
+    }
+}

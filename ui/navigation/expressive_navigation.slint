@@ -1,0 +1,10 @@
+// Expressive page source transition container mirroring ExpressiveNavigation.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component ExpressiveNavigationPage inherits Rectangle {
+    in property <string> source-album-id: "";
+    background: Theme.bg;
+    clip: true;
+
+    @children
+}

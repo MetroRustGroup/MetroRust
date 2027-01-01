@@ -1,0 +1,48 @@
+// Scroll-collapsing top app bar mirroring CollapsingTopAppBar.kt.
+import { Theme } from "../theme/theme.slint";
+import { ArrowBackIcon } from "../icons/metrolist_icons.slint";
+
+export component CollapsingTopAppBar inherits Rectangle {
+    in property <string> title: "";
+    in property <bool> collapsed: false;
+    in property <bool> show-back: true;
+    callback back-clicked();
+
+    height: root.collapsed ? 56px : 72px;
+    background: root.collapsed ? Theme.surface : transparent;
+    animate height { duration: 180ms; easing: ease-out; }
+    animate background { duration: 180ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 16px;
+        spacing: 12px;
+
+        if root.show-back : Rectangle {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 18px;
+            background: b-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+            b-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back-clicked(); } }
+            ArrowBackIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: Theme.text-primary;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: root.collapsed ? 17px : 24px;
+            font-weight: 800;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        @children
+    }
+}

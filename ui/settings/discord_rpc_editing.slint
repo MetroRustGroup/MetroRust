@@ -1,0 +1,73 @@
+// Discord Rich Presence template preview & editor dialog mirroring DiscordRpcEditing.kt.
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+
+export component DiscordPresencePreviewCard inherits Rectangle {
+    in property <string> account-name: "";
+    in property <string> details-line: "{title}";
+    in property <string> state-line: "{artist}";
+    in property <string> button-label: "Listen on YouTube Music";
+    callback edit-templates();
+
+    border-radius: 16px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: "Discord Rich Presence"; color: Theme.text-primary; font-size: 14px; font-weight: 700; }
+            if root.account-name != "" : Text { text: root.account-name; color: Theme.accent; font-size: 12px; }
+        }
+        Text { text: root.details-line; color: Theme.text-primary; font-size: 13px; font-weight: 600; }
+        Text { text: root.state-line; color: Theme.text-secondary; font-size: 12px; }
+        if root.button-label != "" : Text { text: "[ " + root.button-label + " ]"; color: Theme.accent; font-size: 11.5px; }
+    }
+}
+
+export component DiscordTemplateEditorDialog inherits Rectangle {
+    in property <bool> open: false;
+    in-out property <string> details-template: "";
+    in-out property <string> state-template: "";
+    callback save(string, string);
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000080;
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: 400px;
+        height: 250px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 24px;
+        background: Theme.surface-high;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea {}
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text { text: "Edit Discord RPC templates"; color: Theme.text-primary; font-size: 17px; font-weight: 700; }
+            LineEdit { text <=> root.details-template; placeholder-text: "Line 1 ({title})"; }
+            LineEdit { text <=> root.state-template; placeholder-text: "Line 2 ({artist})"; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                alignment: end;
+                Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.accent;
+                    s-ta := TouchArea { mouse-cursor: pointer; clicked => { root.save(root.details-template, root.state-template); root.dismiss(); } }
+                    HorizontalLayout { padding-left: 16px; padding-right: 16px; Text { text: "Save"; color: Theme.on-accent; font-size: 13px; font-weight: 700; vertical-alignment: center; } }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+// Modal sheet state & window flags mirroring ModalSheetState.kt and ModalSheetWindowState.kt.
+
+export global ModalSheetState {
+    in-out property <bool> open: false;
+    in-out property <int> sheet-kind: 0;
+
+    public function show(kind: int) {
+        self.sheet-kind = kind;
+        self.open = true;
+    }
+
+    public function hide() {
+        self.open = false;
+    }
+}

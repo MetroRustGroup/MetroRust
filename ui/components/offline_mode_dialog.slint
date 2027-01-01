@@ -1,0 +1,9 @@
+// Offline mode blocked-action warning dialog mirroring OfflineModeDialog.kt.
+import { DefaultDialog } from "alert_dialogs.slint";
+
+export component OfflineModeDialog inherits DefaultDialog {
+    dialog-title: "Offline mode enabled";
+    message: "This action requires an internet connection while offline mode is active.";
+    confirm-label: "Disable offline mode";
+    cancel-label: "Stay offline";
+}

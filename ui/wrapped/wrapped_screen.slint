@@ -1,0 +1,97 @@
+// Story-style multi-chapter Year Wrapped experience mirroring WrappedScreen.kt.
+import { Theme } from "../theme/theme.slint";
+import { WrappedBackdrop, WrappedVisuals } from "wrapped_visuals.slint";
+import { CloseIcon } from "../icons/metrolist_icons.slint";
+
+export component WrappedScreen inherits Rectangle {
+    in property <string> year-label: "2026";
+    in-out property <int> chapter: 0;
+    in property <int> chapter-count: 5;
+    in property <string> headline: "Your top artist";
+    in property <string> primary-value: "";
+    in property <string> secondary-value: "";
+
+    callback prev-chapter();
+    callback next-chapter();
+    callback share-card();
+    callback close();
+
+    width: 100%;
+    height: 100%;
+    clip: true;
+
+    WrappedBackdrop {
+        width: 100%;
+        height: 100%;
+        chapter: root.chapter;
+    }
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 18px;
+
+        // Story chapter indicator bar
+        HorizontalLayout {
+            spacing: 6px;
+            for idx in [0, 1, 2, 3, 4] : Rectangle {
+                horizontal-stretch: 1;
+                height: 4px;
+                border-radius: 2px;
+                background: idx <= root.chapter ? WrappedVisuals.chapter-accent(root.chapter) : #ffffff30;
+            }
+        }
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: root.year-label + " Wrapped"; color: #ffffffc0; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: #ffffff20;
+                c-ta := TouchArea { mouse-cursor: pointer; clicked => { root.close(); } }
+                CloseIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+            }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 10px;
+            Text { text: root.headline; color: #ffffffb0; font-size: 18px; font-weight: 600; horizontal-alignment: center; }
+            Text { text: root.primary-value; color: #ffffff; font-size: 36px; font-weight: 800; horizontal-alignment: center; wrap: word-wrap; }
+            if root.secondary-value != "" : Text { text: root.secondary-value; color: WrappedVisuals.chapter-accent(root.chapter); font-size: 15px; font-weight: 600; horizontal-alignment: center; }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: center;
+            Rectangle {
+                height: 40px;
+                border-radius: 20px;
+                background: #ffffff20;
+                p-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.chapter = max(0, root.chapter - 1);
+                        root.prev-chapter();
+                    }
+                }
+                HorizontalLayout { padding-left: 18px; padding-right: 18px; Text { text: "Previous"; color: #ffffff; font-size: 13px; font-weight: 600; vertical-alignment: center; } }
+            }
+            Rectangle {
+                height: 40px;
+                border-radius: 20px;
+                background: WrappedVisuals.chapter-accent(root.chapter);
+                n-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.chapter = min(root.chapter-count - 1, root.chapter + 1);
+                        root.next-chapter();
+                    }
+                }
+                HorizontalLayout { padding-left: 20px; padding-right: 20px; Text { text: root.chapter >= root.chapter-count - 1 ? "Done" : "Next"; color: #101014; font-size: 13px; font-weight: 700; vertical-alignment: center; } }
+            }
+        }
+    }
+}

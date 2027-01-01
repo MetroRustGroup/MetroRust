@@ -1,0 +1,8 @@
+// Album save-to-account menu action mirroring AlbumSaveToAccountAction.kt.
+import { GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+
+export component AlbumSaveToAccountAction inherits GroupedMenuItemRow {
+    in property <bool> bookmarked: false;
+    label: root.bookmarked ? "Remove from library" : "Save album to account";
+    checked: root.bookmarked;
+}

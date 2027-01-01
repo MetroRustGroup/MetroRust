@@ -1,0 +1,38 @@
+// Adaptive context media menu host switching desktop dropdown / bottom sheet mirroring ContextMediaMenu.kt.
+import { MediaMenuActionData, MediaMenuHeaderData } from "media_menu_data.slint";
+import { DesktopDropdownMenu } from "desktop_dropdown_menu.slint";
+import { SheetMediaMenu } from "sheet_media_menu.slint";
+
+export component ContextMediaMenu inherits Rectangle {
+    in property <bool> open: false;
+    in property <bool> use-dropdown: true;
+    in property <MediaMenuHeaderData> header;
+    in property <[MediaMenuActionData]> actions: [];
+    in property <length> anchor-x: 0px;
+    in property <length> anchor-y: 0px;
+
+    callback action-triggered(string);
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+
+    if root.use-dropdown : DesktopDropdownMenu {
+        open: root.open;
+        header: root.header;
+        actions: root.actions;
+        anchor-x: root.anchor-x;
+        anchor-y: root.anchor-y;
+        action-triggered(id) => { root.action-triggered(id); }
+        dismiss => { root.dismiss(); }
+    }
+
+    if !root.use-dropdown : SheetMediaMenu {
+        open: root.open;
+        header: root.header;
+        actions: root.actions;
+        action-triggered(id) => { root.action-triggered(id); }
+        dismiss => { root.dismiss(); }
+    }
+}

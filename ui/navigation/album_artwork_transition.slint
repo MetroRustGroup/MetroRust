@@ -1,0 +1,16 @@
+// Shared element metadata for album artwork transitions mirroring AlbumArtworkTransition.kt.
+
+export struct AlbumArtworkSourceState {
+    album-id: string,
+    active: bool,
+    origin-x: length,
+    origin-y: length,
+}
+
+export global AlbumArtworkTransition {
+    in-out property <AlbumArtworkSourceState> current;
+
+    public function trigger(id: string, ox: length, oy: length) {
+        self.current = { album-id: id, active: true, origin-x: ox, origin-y: oy };
+    }
+}

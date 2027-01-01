@@ -1,0 +1,70 @@
+// Lyrics share card styling model mirroring LyricsImage.kt.
+import { Theme } from "../../theme/theme.slint";
+
+export struct LyricsShareCardStyle {
+    background-color: color,
+    text-color: color,
+    secondary-color: color,
+    accent-color: color,
+    show-artwork: bool,
+}
+
+export component LyricsShareCardPreview inherits Rectangle {
+    in property <string> lyrics-text: "";
+    in property <string> song-title: "";
+    in property <string> artist-text: "";
+    in property <image> artwork;
+    in property <bool> has-artwork: false;
+    in property <LyricsShareCardStyle> card-style: {
+        background-color: Theme.surface-high,
+        text-color: Theme.text-primary,
+        secondary-color: Theme.text-secondary,
+        accent-color: Theme.accent,
+        show-artwork: true,
+    };
+
+    border-radius: 20px;
+    background: root.card-style.background-color;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            if root.card-style.show-artwork : Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 8px;
+                background: Theme.surface;
+                clip: true;
+                if root.has-artwork : Image { source: root.artwork; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text { text: root.song-title; color: root.card-style.text-color; font-size: 14px; font-weight: 700; overflow: elide; }
+                Text { text: root.artist-text; color: root.card-style.secondary-color; font-size: 12px; overflow: elide; }
+            }
+        }
+
+        Text {
+            vertical-stretch: 1;
+            text: root.lyrics-text;
+            color: root.card-style.text-color;
+            font-size: 18px;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: "MetroRust";
+            color: root.card-style.accent-color;
+            font-size: 11px;
+            font-weight: 700;
+        }
+    }
+}

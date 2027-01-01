@@ -1,0 +1,17 @@
+// Album / artist / playlist container menu anchor helpers mirroring ContainerMenus.kt.
+import { GroupedMenuContainer, GroupedMenuItemRow } from "../menu/grouped_menu_item_shapes.slint";
+
+export component ContainerMenuActions inherits GroupedMenuContainer {
+    in property <bool> is-saved: false;
+    callback play();
+    callback shuffle();
+    callback add-to-queue();
+    callback toggle-save();
+    callback share();
+
+    GroupedMenuItemRow { label: "Play"; is-first: true; clicked => { root.play(); } }
+    GroupedMenuItemRow { label: "Shuffle"; clicked => { root.shuffle(); } }
+    GroupedMenuItemRow { label: "Add to queue"; clicked => { root.add-to-queue(); } }
+    GroupedMenuItemRow { label: root.is-saved ? "Remove from library" : "Save to library"; checked: root.is-saved; clicked => { root.toggle-save(); } }
+    GroupedMenuItemRow { label: "Share"; is-last: true; clicked => { root.share(); } }
+}

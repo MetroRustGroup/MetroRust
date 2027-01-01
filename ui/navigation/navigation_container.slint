@@ -1,0 +1,10 @@
+// Animated navigation host container mirroring NavigationContainer.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component NavigationContainer inherits Rectangle {
+    in property <string> current-route: "home";
+    background: Theme.bg;
+    clip: true;
+
+    @children
+}

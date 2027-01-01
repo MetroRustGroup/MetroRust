@@ -1,0 +1,21 @@
+// Activity bar & heatmap normalization helpers mirroring StatisticsChartData.kt.
+
+export struct HourlyStatBucket {
+    hour: int,
+    plays: int,
+}
+
+export struct HeatmapDayCell {
+    date-label: string,
+    plays: int,
+    level: int, // 0..4
+}
+
+export global StatisticsChartData {
+    pure public function bar-fraction(count: int, max-count: int) -> float {
+        if (max-count <= 0) {
+            return 0.0;
+        }
+        return clamp((count * 1.0) / max-count, 0.0, 1.0);
+    }
+}

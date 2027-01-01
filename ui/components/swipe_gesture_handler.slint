@@ -1,0 +1,26 @@
+// Generic horizontal/vertical swipe threshold detector mirroring SwipeGestureHandler.kt.
+
+export component SwipeGestureHandler inherits Rectangle {
+    in property <length> threshold: 64px;
+    callback swiped-left();
+    callback swiped-right();
+
+    background: transparent;
+    property <length> down-x: 0px;
+
+    TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                root.down-x = self.mouse-x;
+            } else if (ev.kind == PointerEventKind.up) {
+                if (self.mouse-x - root.down-x >= root.threshold) {
+                    root.swiped-right();
+                } else if (self.mouse-x - root.down-x <= -root.threshold) {
+                    root.swiped-left();
+                }
+            }
+        }
+    }
+
+    @children
+}

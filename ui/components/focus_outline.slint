@@ -1,0 +1,14 @@
+// High-visibility focus ring container mirroring FocusOutline.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component FocusOutlineContainer inherits Rectangle {
+    in property <bool> focused: false;
+    in property <length> corner-radius: 12px;
+
+    border-radius: root.corner-radius;
+    border-width: root.focused ? 2px : 0px;
+    border-color: Theme.accent;
+    background: transparent;
+
+    @children
+}

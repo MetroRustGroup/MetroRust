@@ -1,0 +1,19 @@
+// Playlist save/sync confirmation feedback toast mirroring PlaylistSaveFeedback.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component PlaylistSaveFeedbackBanner inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> message: "Saved to playlist";
+    visible: root.open;
+    height: 40px;
+    border-radius: 20px;
+    background: Theme.accent-container;
+    border-width: 1px;
+    border-color: Theme.accent;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text { text: root.message; color: Theme.accent; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+    }
+}

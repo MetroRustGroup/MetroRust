@@ -1,0 +1,29 @@
+// Asynchronous image container with loading placeholder mirroring AsyncImage.kt.
+import { Theme } from "../../theme/theme.slint";
+
+export component AsyncImageView inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-source: false;
+    in property <bool> loading: false;
+    in property <length> corner-radius: 12px;
+    in property <string> fallback-symbol: "♪";
+
+    border-radius: root.corner-radius;
+    background: Theme.surface-high;
+    clip: true;
+
+    if root.has-source : Image {
+        source: root.source;
+        width: 100%;
+        height: 100%;
+        image-fit: ImageFit.cover;
+    }
+
+    if !root.has-source : Text {
+        text: root.loading ? "…" : root.fallback-symbol;
+        color: Theme.text-muted;
+        font-size: min(root.width, root.height) * 0.35;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

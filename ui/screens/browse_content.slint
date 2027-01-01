@@ -1,0 +1,50 @@
+// Generic Browse / Explore / Mood & Genre sections screen mirroring BrowseContent.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { YtCardData, YtItemGridCard } from "../components/yt_item_cards.slint";
+import { ArrowBackIcon } from "../icons/metrolist_icons.slint";
+
+export component BrowseContent inherits Rectangle {
+    in property <string> page-title: "Explore";
+    in property <[YtCardData]> items: [];
+    in property <bool> loading: false;
+
+    callback back-clicked();
+    callback item-clicked(string, string);
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.surface-high;
+                    b-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back-clicked(); } }
+                    ArrowBackIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: Theme.text-primary; }
+                }
+                Text { text: root.page-title; color: Theme.text-primary; font-size: 22px; font-weight: 800; vertical-alignment: center; }
+            }
+
+            if root.loading : Text { text: "Loading..."; color: Theme.text-secondary; font-size: 13px; }
+
+            HorizontalLayout {
+                spacing: 12px;
+                for item in root.items : YtItemGridCard {
+                    item: item;
+                    clicked(k, id) => { root.item-clicked(k, id); }
+                }
+            }
+        }
+    }
+}

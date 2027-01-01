@@ -1,0 +1,10 @@
+// Image shimmer loading placeholder mirroring ImageLoadingPlaceholder.kt.
+import { Theme } from "../../theme/theme.slint";
+
+export component ImageLoadingPlaceholder inherits Rectangle {
+    in property <length> corner-radius: 12px;
+    in property <bool> is-circle: false;
+
+    border-radius: root.is-circle ? min(self.width, self.height) / 2 : root.corner-radius;
+    background: @linear-gradient(110deg, Theme.surface-high 0%, Theme.surface-hover 50%, Theme.surface-high 100%);
+}

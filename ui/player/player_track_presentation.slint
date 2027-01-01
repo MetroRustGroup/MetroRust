@@ -1,0 +1,66 @@
+// Player track artwork & metadata presentation mirroring PlayerTrackPresentation.kt.
+import { TrackItem } from "../types.slint";
+import { Theme } from "../theme/theme.slint";
+import { PlayerArtistLine } from "player_artist_line.slint";
+
+export struct PlayerTrackPresentationState {
+    track: TrackItem,
+    is-artwork-loading: bool,
+    is-explicit: bool,
+}
+
+export component PlayerTrackPresentation inherits Rectangle {
+    in property <PlayerTrackPresentationState> presentation;
+    in property <bool> compact: false;
+    callback artist-clicked();
+
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+
+        Rectangle {
+            width: root.compact ? 48px : 64px;
+            height: root.compact ? 48px : 64px;
+            border-radius: root.compact ? 8px : 12px;
+            background: Theme.surface-high;
+            clip: true;
+
+            if root.presentation.track.has-cover : Image {
+                source: root.presentation.track.cover;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+            }
+            if !root.presentation.track.has-cover : Text {
+                text: "♪";
+                color: Theme.text-muted;
+                font-size: 20px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.presentation.track.title;
+                color: Theme.text-primary;
+                font-size: root.compact ? 14px : 18px;
+                font-weight: 700;
+                overflow: elide;
+            }
+
+            PlayerArtistLine {
+                artist-text: root.presentation.track.artist;
+                is-explicit: root.presentation.is-explicit;
+                font-size: root.compact ? 12px : 14px;
+                artist-clicked => { root.artist-clicked(); }
+            }
+        }
+    }
+}

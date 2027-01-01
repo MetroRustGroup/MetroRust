@@ -1,0 +1,19 @@
+// Horizontal carousel scroll container mirroring CarouselScroll.kt.
+import { ScrollView } from "std-widgets.slint";
+
+export component CarouselScrollView inherits Rectangle {
+    in property <length> spacing: 12px;
+    in-out property <length> viewport-offset-x: 0px;
+
+    background: transparent;
+
+    scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+
+        HorizontalLayout {
+            spacing: root.spacing;
+            @children
+        }
+    }
+}

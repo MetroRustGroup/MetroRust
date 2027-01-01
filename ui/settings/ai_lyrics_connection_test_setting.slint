@@ -1,0 +1,21 @@
+// AI lyrics translation connection test control mirroring AiLyricsConnectionTestSetting.kt.
+import { Theme } from "../theme/theme.slint";
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+
+export component AiLyricsConnectionTestSetting inherits GroupedListItem {
+    in property <string> provider: "OpenRouter";
+    in property <bool> testing: false;
+    in property <string> result-text: "";
+
+    title: "Test " + root.provider + " connection";
+    subtitle: root.result-text != "" ? root.result-text : "Verify model credentials and latency";
+    enabled: !root.testing;
+
+    Text {
+        text: root.testing ? "Testing..." : "Test";
+        color: Theme.accent;
+        font-size: 12.5px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+}

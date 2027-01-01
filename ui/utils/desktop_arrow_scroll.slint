@@ -1,0 +1,64 @@
+// Desktop arrow scroll container mirroring DesktopArrowScroll.kt.
+import { Theme } from "../theme/theme.slint";
+import { ChevronLeftIcon, ChevronRightIcon } from "../icons/metrolist_icons.slint";
+
+export component DesktopArrowScrollControls inherits Rectangle {
+    in property <bool> can-scroll-left: false;
+    in property <bool> can-scroll-right: false;
+    callback scroll-left();
+    callback scroll-right();
+
+    height: 36px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: end;
+
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: lta.has-hover && root.can-scroll-left ? Theme.surface-hover : Theme.surface-high;
+            opacity: root.can-scroll-left ? 1.0 : 0.4;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            lta := TouchArea {
+                enabled: root.can-scroll-left;
+                mouse-cursor: pointer;
+                clicked => { root.scroll-left(); }
+            }
+
+            ChevronLeftIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: Theme.text-primary;
+            }
+        }
+
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: rta.has-hover && root.can-scroll-right ? Theme.surface-hover : Theme.surface-high;
+            opacity: root.can-scroll-right ? 1.0 : 0.4;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            rta := TouchArea {
+                enabled: root.can-scroll-right;
+                mouse-cursor: pointer;
+                clicked => { root.scroll-right(); }
+            }
+
+            ChevronRightIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                tint: Theme.text-primary;
+            }
+        }
+    }
+}

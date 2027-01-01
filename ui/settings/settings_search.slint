@@ -1,0 +1,28 @@
+// Settings live search field and result list mirroring SettingsSearch.kt.
+import { InlineSearchField } from "../components/inline_search_field.slint";
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+
+export struct SettingsSearchHit {
+    page-id: string,
+    page-title: string,
+    item-title: string,
+    item-subtitle: string,
+}
+
+export component SettingsSearchBar inherits InlineSearchField {
+    placeholder: "Search settings...";
+}
+
+export component SettingsSearchResults inherits VerticalLayout {
+    in property <[SettingsSearchHit]> hits: [];
+    callback hit-clicked(string);
+
+    spacing: 4px;
+    for h[idx] in root.hits : GroupedListItem {
+        title: h.item-title;
+        subtitle: h.page-title + (h.item-subtitle != "" ? " · " + h.item-subtitle : "");
+        is-first: idx == 0;
+        is-last: idx == root.hits.length - 1;
+        clicked => { root.hit-clicked(h.page-id); }
+    }
+}

@@ -1,0 +1,25 @@
+// Device Connect LAN handoff settings group mirroring DeviceConnectSettings.kt.
+import { Theme } from "../theme/theme.slint";
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export component DeviceConnectSettingsSection inherits VerticalLayout {
+    in-out property <bool> enabled: false;
+    in property <string> device-name: "MetroRust Desktop";
+    in property <int> connected-peers: 0;
+    callback edit-device-name();
+
+    spacing: 4px;
+    GroupedListItem {
+        title: "Device Connect";
+        subtitle: root.connected-peers + " peers connected on local network";
+        is-first: true;
+        ExpressiveSwitch { checked <=> root.enabled; }
+    }
+    GroupedListItem {
+        title: "Device name";
+        subtitle: root.device-name;
+        is-last: true;
+        clicked => { root.edit-device-name(); }
+    }
+}

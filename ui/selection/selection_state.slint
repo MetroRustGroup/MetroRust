@@ -1,0 +1,16 @@
+// Multi-select state tracking mirroring SelectionState.kt.
+
+export global SelectionState {
+    in-out property <bool> active: false;
+    in-out property <int> selected-count: 0;
+    in-out property <int> total-count: 0;
+    in-out property <int> anchor-index: -1;
+
+    out property <bool> all-selected: self.total-count > 0 && self.selected-count >= self.total-count;
+
+    public function clear() {
+        self.selected-count = 0;
+        self.anchor-index = -1;
+        self.active = false;
+    }
+}

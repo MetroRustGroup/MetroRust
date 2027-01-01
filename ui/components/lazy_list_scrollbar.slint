@@ -1,0 +1,19 @@
+// Slim desktop scrollbar indicator mirroring LazyListScrollbar.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component LazyListScrollbar inherits Rectangle {
+    in property <float> thumb-fraction: 0.25;
+    in property <float> scroll-fraction: 0.0;
+
+    width: 6px;
+    background: transparent;
+
+    Rectangle {
+        width: 4px;
+        x: 1px;
+        height: max(24px, parent.height * clamp(root.thumb-fraction, 0.05, 1.0));
+        y: (parent.height - self.height) * clamp(root.scroll-fraction, 0.0, 1.0);
+        border-radius: 2px;
+        background: Theme.text-muted.with-alpha(0.5);
+    }
+}

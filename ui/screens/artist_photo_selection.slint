@@ -1,0 +1,10 @@
+// Artist photo gallery index selection helpers mirroring ArtistPhotoSelection.kt.
+
+export global ArtistPhotoSelection {
+    in-out property <int> selected-index: 0;
+    in-out property <int> total-photos: 0;
+
+    public function clamp-index(idx: int) -> int {
+        return clamp(idx, 0, max(0, self.total-photos - 1));
+    }
+}

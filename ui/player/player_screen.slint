@@ -1,0 +1,103 @@
+// Responsive PlayerScreen host mirroring PlayerScreen.kt.
+import { TrackItem, LyricLine } from "../types.slint";
+import { FullscreenPlayer } from "fullscreen_player.slint";
+import { PlayerLayoutPolicy } from "player_layout_mode.slint";
+
+export component PlayerScreen inherits Rectangle {
+    in property <string> current-video-id: "";
+    in property <string> now-playing: "Nothing playing";
+    in property <string> artist-text: "";
+    in property <string> status-text: "";
+    in property <string> elapsed-text: "0:00";
+    in property <string> total-text: "0:00";
+    in property <float> progress: 0.0;
+    in property <int> duration-secs: 0;
+    in property <bool> can-seek: false;
+    in property <image> artwork;
+    in property <image> blurred-artwork;
+    in property <bool> has-cover: false;
+    in property <bool> is-liked: false;
+    in property <bool> is-paused: true;
+    in property <bool> shuffle-enabled: false;
+    in property <int> repeat-mode: 0;
+    in-out property <float> volume: 100;
+    in property <[LyricLine]> lyrics-lines: [];
+    in property <bool> lyrics-loading: false;
+    in property <bool> lyrics-synced: false;
+    in property <string> lyrics-source: "";
+    in property <string> lyrics-error: "";
+    in property <int> active-lyric-index: -1;
+    in property <bool> lrclib-fallback: true;
+    in property <[TrackItem]> queue-items: [];
+    in property <int> queue-count: 0;
+    in property <bool> queue-undo-available: false;
+    in-out property <int> drawer-mode: 0;
+
+    out property <bool> landscape-mode: PlayerLayoutPolicy.is-landscape(self.width, self.height, false);
+
+    callback close-requested();
+    callback toggle-like();
+    callback prev-track();
+    callback toggle-pause();
+    callback next-track();
+    callback seek-to(float);
+    callback seek-to-ms(int);
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback volume-changed(float);
+    callback toggle-lrclib-fallback();
+    callback play-queue-item(int);
+    callback remove-queue-item(int);
+    callback clear-queue();
+    callback undo-queue-removal();
+
+    width: 100%;
+    height: 100%;
+
+    FullscreenPlayer {
+        current-video-id: root.current-video-id;
+        now-playing: root.now-playing;
+        artist-text: root.artist-text;
+        status-text: root.status-text;
+        elapsed-text: root.elapsed-text;
+        total-text: root.total-text;
+        progress: root.progress;
+        duration-secs: root.duration-secs;
+        can-seek: root.can-seek;
+        artwork: root.artwork;
+        blurred-artwork: root.blurred-artwork;
+        has-cover: root.has-cover;
+        is-liked: root.is-liked;
+        is-paused: root.is-paused;
+        shuffle-enabled: root.shuffle-enabled;
+        repeat-mode: root.repeat-mode;
+        volume <=> root.volume;
+        lyrics-lines: root.lyrics-lines;
+        lyrics-loading: root.lyrics-loading;
+        lyrics-synced: root.lyrics-synced;
+        lyrics-source: root.lyrics-source;
+        lyrics-error: root.lyrics-error;
+        active-lyric-index: root.active-lyric-index;
+        lrclib-fallback: root.lrclib-fallback;
+        queue-items: root.queue-items;
+        queue-count: root.queue-count;
+        queue-undo-available: root.queue-undo-available;
+        drawer-mode <=> root.drawer-mode;
+
+        close-requested => { root.close-requested(); }
+        toggle-like => { root.toggle-like(); }
+        prev-track => { root.prev-track(); }
+        toggle-pause => { root.toggle-pause(); }
+        next-track => { root.next-track(); }
+        seek-to(v) => { root.seek-to(v); }
+        seek-to-ms(ms) => { root.seek-to-ms(ms); }
+        toggle-shuffle => { root.toggle-shuffle(); }
+        cycle-repeat => { root.cycle-repeat(); }
+        volume-changed(v) => { root.volume-changed(v); }
+        toggle-lrclib-fallback => { root.toggle-lrclib-fallback(); }
+        play-queue-item(i) => { root.play-queue-item(i); }
+        remove-queue-item(i) => { root.remove-queue-item(i); }
+        clear-queue => { root.clear-queue(); }
+        undo-queue-removal => { root.undo-queue-removal(); }
+    }
+}

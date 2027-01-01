@@ -1,0 +1,9 @@
+// Single-line track title label with overflow elision mirroring TrackMarquee.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component TrackMarqueeText inherits Text {
+    color: Theme.text-primary;
+    font-size: 16px;
+    font-weight: 700;
+    overflow: elide;
+}

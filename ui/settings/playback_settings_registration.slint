@@ -1,0 +1,35 @@
+// Playback & audio settings group (quality, normalization, crossfade, SponsorBlock, skip silence) mirroring PlaybackSettingsRegistration.kt.
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export component PlaybackSettingsSection inherits VerticalLayout {
+    in property <string> audio-quality-label: "Auto";
+    in-out property <bool> audio-normalization: true;
+    in-out property <bool> skip-silence: false;
+    in-out property <bool> sponsorblock-enabled: true;
+    in-out property <bool> persistent-queue: true;
+
+    callback pick-audio-quality();
+
+    spacing: 4px;
+    GroupedListItem { title: "Audio quality"; subtitle: root.audio-quality-label; is-first: true; clicked => { root.pick-audio-quality(); } }
+    GroupedListItem {
+        title: "Audio normalization";
+        subtitle: "Keep consistent perceived loudness";
+        ExpressiveSwitch { checked <=> root.audio-normalization; }
+    }
+    GroupedListItem {
+        title: "Skip silence";
+        ExpressiveSwitch { checked <=> root.skip-silence; }
+    }
+    GroupedListItem {
+        title: "SponsorBlock";
+        subtitle: "Skip non-music segments in music videos";
+        ExpressiveSwitch { checked <=> root.sponsorblock-enabled; }
+    }
+    GroupedListItem {
+        title: "Persistent queue";
+        is-last: true;
+        ExpressiveSwitch { checked <=> root.persistent-queue; }
+    }
+}

@@ -1,0 +1,31 @@
+// Filter chip bar for album/playlist/library screens mirroring CollectionFilterBar.kt.
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+
+export component CollectionFilterBar inherits Rectangle {
+    in-out property <string> query: "";
+    in property <string> placeholder: "Filter items...";
+    in property <int> total-count: 0;
+    in property <int> visible-count: 0;
+
+    callback query-changed(string);
+
+    height: 44px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 10px;
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> root.query;
+            placeholder-text: root.placeholder;
+            edited(v) => { root.query-changed(v); }
+        }
+        if root.total-count > 0 : Text {
+            text: root.visible-count + " / " + root.total-count;
+            color: Theme.text-muted;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+}

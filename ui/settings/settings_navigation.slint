@@ -1,0 +1,11 @@
+// Settings page stack state & navigation helpers mirroring SettingsNavigation.kt.
+
+export global SettingsNavigationState {
+    in-out property <string> current-page-id: "root";
+    in-out property <bool> can-go-back: false;
+
+    public function open-page(page-id: string) {
+        self.current-page-id = page-id;
+        self.can-go-back = page-id != "root";
+    }
+}

@@ -1,0 +1,18 @@
+// Mouse wheel scroll accumulator mirroring MouseWheelScroll.kt.
+
+export component MouseWheelScrollArea inherits Rectangle {
+    in-out property <length> accumulated-delta-y: 0px;
+    callback wheel-scrolled(length, length);
+
+    background: transparent;
+
+    TouchArea {
+        scroll-event(ev) => {
+            root.accumulated-delta-y += ev.delta-y;
+            root.wheel-scrolled(ev.delta-x, ev.delta-y);
+            return accept;
+        }
+    }
+
+    @children
+}

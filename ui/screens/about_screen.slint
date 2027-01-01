@@ -1,0 +1,95 @@
+// About application credits, contributors & links screen mirroring AboutScreen.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { ArrowBackIcon } from "../icons/metrolist_icons.slint";
+import { GithubBrandIcon, TelegramBrandIcon, BuyMeACoffeeBrandIcon } from "../icons/metrolist_icons_brand.slint";
+import { AboutContentData, ContributorInfo } from "about_content.slint";
+
+export component AboutScreen inherits Rectangle {
+    in property <string> version-text: "0.1.0";
+    in property <[ContributorInfo]> contributors: [
+        { name: "Metrolist & MetroRust Contributors", role: "Design & Engineering", handle: "@metrolist" },
+    ];
+
+    callback back-clicked();
+    callback open-url(string);
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.surface-high;
+                    b-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back-clicked(); } }
+                    ArrowBackIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: Theme.text-primary; }
+                }
+                Text { text: "About " + AboutContentData.app-name; color: Theme.text-primary; font-size: 22px; font-weight: 800; vertical-alignment: center; }
+            }
+
+            Rectangle {
+                border-radius: 18px;
+                background: Theme.surface-high;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+                    Text { text: AboutContentData.app-name + " v" + root.version-text; color: Theme.text-primary; font-size: 16px; font-weight: 700; }
+                    Text { text: "Licensed under " + AboutContentData.license-name; color: Theme.text-secondary; font-size: 12.5px; }
+                    HorizontalLayout {
+                        padding-top: 6px;
+                        spacing: 10px;
+                        Rectangle {
+                            height: 34px;
+                            border-radius: 17px;
+                            background: Theme.surface;
+                            g-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-url(AboutContentData.repository-url); } }
+                            HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 6px; VerticalLayout { alignment: center; GithubBrandIcon { size: 16px; tint: Theme.text-primary; } } Text { text: "GitHub"; color: Theme.text-primary; font-size: 12px; vertical-alignment: center; } }
+                        }
+                        Rectangle {
+                            height: 34px;
+                            border-radius: 17px;
+                            background: Theme.surface;
+                            t-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-url("https://t.me"); } }
+                            HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 6px; VerticalLayout { alignment: center; TelegramBrandIcon { size: 16px; tint: Theme.text-primary; } } Text { text: "Telegram"; color: Theme.text-primary; font-size: 12px; vertical-alignment: center; } }
+                        }
+                        Rectangle {
+                            height: 34px;
+                            border-radius: 17px;
+                            background: Theme.surface;
+                            c-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-url("https://buymeacoffee.com"); } }
+                            HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 6px; VerticalLayout { alignment: center; BuyMeACoffeeBrandIcon { size: 16px; } } Text { text: "Support"; color: Theme.text-primary; font-size: 12px; vertical-alignment: center; } }
+                        }
+                    }
+                }
+            }
+
+            for c in root.contributors : Rectangle {
+                height: 54px;
+                border-radius: 14px;
+                background: Theme.surface-high;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    alignment: center;
+                    Text { text: c.name; color: Theme.text-primary; font-size: 13.5px; font-weight: 600; }
+                    Text { text: c.role + " · " + c.handle; color: Theme.text-secondary; font-size: 11.5px; }
+                }
+            }
+        }
+    }
+}

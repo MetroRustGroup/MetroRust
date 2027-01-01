@@ -1,0 +1,33 @@
+// Animated canvas layer renderer mirroring CanvasLayers.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component CanvasLayersView inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> has-artwork: false;
+    in property <bool> canvas-ready: false;
+    in property <bool> is-tall: false;
+    in property <float> overlay-opacity: 0.35;
+
+    background: Theme.player-bg;
+    clip: true;
+
+    if root.has-artwork : Image {
+        source: root.artwork;
+        width: 100%;
+        height: 100%;
+        image-fit: ImageFit.cover;
+        opacity: root.canvas-ready ? 1.0 : 0.72;
+        animate opacity { duration: 300ms; easing: ease-out; }
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(
+            180deg,
+            #00000070 0%,
+            rgba(0, 0, 0, root.overlay-opacity) 45%,
+            #000000cc 100%
+        );
+    }
+}

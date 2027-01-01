@@ -1,0 +1,90 @@
+// Unified cross-platform settings root & page host screen mirroring SharedSettingsScreen.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { MetrolistSettingsRegistry } from "metrolist_settings_registry.slint";
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { SettingsSearchBar } from "settings_search.slint";
+import { AppearanceSettingsSection } from "appearance_settings_registration.slint";
+import { ContentSettingsSection } from "content_settings_registration.slint";
+import { LyricsSettingsSection } from "lyrics_settings_registration.slint";
+import { PlaybackSettingsSection } from "playback_settings_registration.slint";
+import { PrivacySettingsSection } from "privacy_settings_registration.slint";
+import { StorageSettingsContent } from "storage_components.slint";
+import { ArrowBackIcon, ChevronRightIcon } from "../icons/metrolist_icons.slint";
+
+export component SharedSettingsScreen inherits Rectangle {
+    in-out property <string> current-page: "root"; // "root", "appearance", "content", "player_audio", "lyrics", "storage", "privacy"
+    in-out property <string> search-query: "";
+
+    callback close-settings();
+    callback open-integrations();
+    callback open-backup-restore();
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.surface-high;
+                    b-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (root.current-page != "root") {
+                                root.current-page = "root";
+                            } else {
+                                root.close-settings();
+                            }
+                        }
+                    }
+                    ArrowBackIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: Theme.text-primary; }
+                }
+                Text {
+                    text: root.current-page == "root" ? "Settings" : root.current-page;
+                    color: Theme.text-primary;
+                    font-size: 22px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.current-page == "root" : VerticalLayout {
+                spacing: 10px;
+                SettingsSearchBar { query <=> root.search-query; }
+                for pg[idx] in MetrolistSettingsRegistry.pages : GroupedListItem {
+                    title: pg.title;
+                    subtitle: pg.subtitle;
+                    is-first: idx == 0;
+                    is-last: idx == MetrolistSettingsRegistry.pages.length - 1;
+                    clicked => {
+                        if (pg.id == "integrations") {
+                            root.open-integrations();
+                        } else if (pg.id == "backup_restore") {
+                            root.open-backup-restore();
+                        } else {
+                            root.current-page = pg.id;
+                        }
+                    }
+                    VerticalLayout { alignment: center; ChevronRightIcon { size: 16px; tint: Theme.text-muted; } }
+                }
+            }
+
+            if root.current-page == "appearance" : AppearanceSettingsSection {}
+            if root.current-page == "content" : ContentSettingsSection {}
+            if root.current-page == "lyrics" : LyricsSettingsSection {}
+            if root.current-page == "player_audio" : PlaybackSettingsSection {}
+            if root.current-page == "privacy" : PrivacySettingsSection {}
+            if root.current-page == "storage" : StorageSettingsContent {}
+        }
+    }
+}

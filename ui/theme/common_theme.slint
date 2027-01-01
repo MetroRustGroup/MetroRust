@@ -1,0 +1,47 @@
+// Dynamic theme seed, pure-black OLED and palette resolver mirroring CommonTheme.kt.
+import { Theme } from "theme.slint";
+import { ColorSchemeMotion } from "color_scheme_motion.slint";
+
+export global CommonTheme {
+    out property <color> default-theme-color: #6750a4;
+    out property <color> artwork-fallback-seed: #4285f4;
+
+    in-out property <bool> dark-theme: true;
+    in-out property <bool> pure-black: false;
+    in-out property <bool> material-you-enabled: true;
+    in-out property <bool> song-artwork-colors-enabled: true;
+    in-out property <color> selected-theme-color: #6750a4;
+    in-out property <color> artwork-seed-color: #a8c7fa;
+
+    pure public function active-seed-color() -> color {
+        if (!self.material-you-enabled) {
+            return self.selected-theme-color;
+        }
+        if (self.song-artwork-colors-enabled) {
+            return self.artwork-seed-color;
+        }
+        return self.default-theme-color;
+    }
+
+    pure public function resolved-background() -> color {
+        if (!self.dark-theme) {
+            return #f1f8e9;
+        }
+        return self.pure-black ? #000000 : Theme.bg;
+    }
+
+    pure public function resolved-surface() -> color {
+        if (!self.dark-theme) {
+            return #ffffff;
+        }
+        return self.pure-black ? #000000 : Theme.surface;
+    }
+}
+
+export component ThemedSurface inherits Rectangle {
+    background: CommonTheme.resolved-surface();
+    animate background {
+        duration: ColorSchemeMotion.resolved-duration(ColorSchemeMotion.scheme-transition-duration);
+        easing: ease-out;
+    }
+}

@@ -1,0 +1,11 @@
+// Simple word-by-word highlight renderer mirroring Simple.kt.
+import { Theme } from "../../../theme/theme.slint";
+
+export component SimpleWordLyric inherits Text {
+    in property <bool> is-active: false;
+    in property <float> progress: 0.0;
+    color: root.is-active ? Theme.text-primary : Theme.text-secondary;
+    opacity: root.is-active ? 1.0 : 0.55;
+    font-size: 20px;
+    font-weight: root.is-active ? 700 : 500;
+}

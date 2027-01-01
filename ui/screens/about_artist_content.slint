@@ -1,0 +1,52 @@
+// Artist biography & photo gallery screen mirroring AboutArtistContent.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { ArrowBackIcon } from "../icons/metrolist_icons.slint";
+
+export component AboutArtistContent inherits Rectangle {
+    in property <string> artist-name: "";
+    in property <string> description: "";
+    in property <string> views-text: "";
+    in property <image> banner;
+    in property <bool> has-banner: false;
+
+    callback back-clicked();
+    callback open-photo-viewer();
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.surface-high;
+                    b-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back-clicked(); } }
+                    ArrowBackIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: Theme.text-primary; }
+                }
+                Text { text: "About " + root.artist-name; color: Theme.text-primary; font-size: 20px; font-weight: 800; vertical-alignment: center; }
+            }
+
+            if root.has-banner : Rectangle {
+                height: 220px;
+                border-radius: 18px;
+                background: Theme.surface-high;
+                clip: true;
+                TouchArea { mouse-cursor: pointer; clicked => { root.open-photo-viewer(); } }
+                Image { source: root.banner; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+            }
+
+            if root.views-text != "" : Text { text: root.views-text; color: Theme.accent; font-size: 13px; font-weight: 600; }
+            Text { text: root.description; color: Theme.text-secondary; font-size: 14px; wrap: word-wrap; }
+        }
+    }
+}

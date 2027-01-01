@@ -1,0 +1,130 @@
+// Artist page screen (banner, subscribe, top songs & release shelves) mirroring ArtistScreen.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { TrackItem } from "../types.slint";
+import { TrackRow } from "../components/home_components.slint";
+import { YtCardData, YtItemGridCard } from "../components/yt_item_cards.slint";
+import { ArrowBackIcon } from "../icons/metrolist_icons.slint";
+
+export component ArtistScreen inherits Rectangle {
+    in property <string> channel-id: "";
+    in property <string> artist-name: "";
+    in property <string> subscribers-text: "";
+    in property <string> monthly-listeners-text: "";
+    in property <string> description: "";
+    in property <image> banner;
+    in property <bool> has-banner: false;
+    in property <bool> is-subscribed: false;
+    in property <[TrackItem]> top-songs: [];
+    in property <[YtCardData]> albums: [];
+    in property <string> current-video-id: "";
+
+    callback back-clicked();
+    callback toggle-subscribe();
+    callback play-radio();
+    callback play-shuffle();
+    callback open-about();
+    callback play-song(int);
+    callback queue-song(int);
+    callback open-release(string, string);
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 16px;
+            alignment: start;
+
+            Rectangle {
+                height: 196px;
+                border-radius: 22px;
+                background: Theme.surface-high;
+                clip: true;
+
+                if root.has-banner : Image { source: root.banner; width: 100%; height: 100%; image-fit: ImageFit.cover; opacity: 0.78; }
+                Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    background: @linear-gradient(180deg, #00000030 0%, #0d0d12e0 100%);
+                }
+
+                Rectangle {
+                    x: 14px;
+                    y: 14px;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: #00000070;
+                    b-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back-clicked(); } }
+                    ArrowBackIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: #ffffff; }
+                }
+
+                VerticalLayout {
+                    padding: 18px;
+                    alignment: end;
+                    spacing: 6px;
+                    Text { text: root.artist-name; color: #ffffff; font-size: 28px; font-weight: 800; overflow: elide; }
+                    if root.monthly-listeners-text != "" || root.subscribers-text != "" : Text {
+                        text: root.monthly-listeners-text != "" ? root.monthly-listeners-text : root.subscribers-text;
+                        color: #e0e0e8;
+                        font-size: 12.5px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            height: 34px;
+                            border-radius: 17px;
+                            background: Theme.accent;
+                            r-ta := TouchArea { mouse-cursor: pointer; clicked => { root.play-radio(); } }
+                            HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: "Radio"; color: Theme.on-accent; font-size: 12.5px; font-weight: 700; vertical-alignment: center; } }
+                        }
+                        Rectangle {
+                            height: 34px;
+                            border-radius: 17px;
+                            background: root.is-subscribed ? Theme.accent-container : Theme.surface-high;
+                            border-width: 1px;
+                            border-color: root.is-subscribed ? Theme.accent : Theme.border;
+                            s-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-subscribe(); } }
+                            HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: root.is-subscribed ? "Subscribed" : "Subscribe"; color: root.is-subscribed ? Theme.accent : Theme.text-primary; font-size: 12.5px; font-weight: 600; vertical-alignment: center; } }
+                        }
+                        if root.description != "" : Rectangle {
+                            height: 34px;
+                            border-radius: 17px;
+                            background: Theme.surface-high;
+                            ab-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-about(); } }
+                            HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: "About"; color: Theme.text-primary; font-size: 12.5px; vertical-alignment: center; } }
+                        }
+                    }
+                }
+            }
+
+            if root.top-songs.length > 0 : VerticalLayout {
+                spacing: 8px;
+                Text { text: "Top songs"; color: Theme.text-primary; font-size: 17px; font-weight: 700; }
+                for track[idx] in root.top-songs : TrackRow {
+                    item: track;
+                    index: idx;
+                    is-active: track.video-id == root.current-video-id;
+                    row-clicked => { root.play-song(idx); }
+                    action-clicked => { root.queue-song(idx); }
+                }
+            }
+
+            if root.albums.length > 0 : VerticalLayout {
+                spacing: 10px;
+                Text { text: "Discography"; color: Theme.text-primary; font-size: 17px; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    for rel in root.albums : YtItemGridCard {
+                        item: rel;
+                        clicked(k, id) => { root.open-release(k, id); }
+                    }
+                }
+            }
+        }
+    }
+}

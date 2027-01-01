@@ -1,0 +1,16 @@
+// Multi-selected song menu mirroring SongSelectionMenu.kt.
+import { ExpressiveSelectionMenu } from "expressive_selection_menu.slint";
+
+export component SongSelectionMenu inherits ExpressiveSelectionMenu {
+    in property <bool> show-remove: false;
+
+    actions: [
+        { id: "play", label: "Play", subtitle: "", enabled: true, destructive: false, toggled: false },
+        { id: "shuffle", label: "Shuffle", subtitle: "", enabled: true, destructive: false, toggled: false },
+        { id: "play_next", label: "Play next", subtitle: "", enabled: true, destructive: false, toggled: false },
+        { id: "add_to_queue", label: "Add to queue", subtitle: "", enabled: true, destructive: false, toggled: false },
+        { id: "add_to_playlist", label: "Add to playlist", subtitle: "", enabled: true, destructive: false, toggled: false },
+        { id: "download", label: "Download", subtitle: "", enabled: true, destructive: false, toggled: false },
+        { id: "like_all", label: "Like all", subtitle: "", enabled: true, destructive: false, toggled: false },
+    ];
+}

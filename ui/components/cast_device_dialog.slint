@@ -1,0 +1,83 @@
+// Cast / UPnP / Sendspin device picker dialog mirroring CastDeviceDialog.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+
+export struct CastDeviceItem {
+    id: string,
+    name: string,
+    protocol: string,
+    connected: bool,
+}
+
+export component CastDeviceDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <[CastDeviceItem]> devices: [];
+    in property <bool> scanning: false;
+
+    callback select-device(string);
+    callback disconnect-device();
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000080;
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: 380px;
+        height: 380px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 24px;
+        background: Theme.surface-high;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000aa;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Cast to device"; color: Theme.text-primary; font-size: 18px; font-weight: 700; }
+                if root.scanning : Text { text: "Scanning..."; color: Theme.accent; font-size: 12px; vertical-alignment: center; }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 6px;
+                    for dev in root.devices : Rectangle {
+                        height: 52px;
+                        border-radius: 12px;
+                        background: dev.connected ? Theme.accent-container : (d-ta.has-hover ? Theme.surface-hover : Theme.surface);
+                        d-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (dev.connected) { root.disconnect-device(); } else { root.select-device(dev.id); }
+                                root.dismiss();
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text { text: dev.name; color: dev.connected ? Theme.accent : Theme.text-primary; font-size: 13.5px; font-weight: 600; }
+                                Text { text: dev.protocol; color: Theme.text-secondary; font-size: 11px; }
+                            }
+                            if dev.connected : Text { text: "Connected"; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

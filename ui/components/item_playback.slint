@@ -1,0 +1,7 @@
+// Click-to-play or toggle-pause item state helper mirroring ItemPlayback.kt.
+
+export global ItemPlaybackPolicy {
+    pure public function is-same-song(active-id: string, item-id: string) -> bool {
+        return active-id != "" && active-id == item-id;
+    }
+}

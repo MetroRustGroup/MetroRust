@@ -1,0 +1,25 @@
+// Specialized slider style, theme preview, canvas order & lyrics order controls mirroring SettingsFeatureControls.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component ThemeModePreviewCard inherits Rectangle {
+    in property <string> label: "Dark";
+    in property <bool> selected: false;
+    in property <color> preview-bg: #121216;
+    in property <color> preview-accent: Theme.accent;
+    callback clicked();
+
+    height: 82px;
+    border-radius: 16px;
+    background: root.preview-bg;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? root.preview-accent : Theme.border;
+
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    VerticalLayout {
+        padding: 12px;
+        alignment: space-between;
+        Rectangle { width: 28px; height: 8px; border-radius: 4px; background: root.preview-accent; }
+        Text { text: root.label; color: root.selected ? root.preview-accent : Theme.text-primary; font-size: 12.5px; font-weight: 700; }
+    }
+}

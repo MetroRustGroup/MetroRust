@@ -1,0 +1,102 @@
+// Floating multi-select action toolbar mirroring SelectionToolbar.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component SelectionToolbar inherits Rectangle {
+    in property <int> selected-count: 0;
+    in property <bool> show-remove: false;
+
+    callback play-next();
+    callback add-to-queue();
+    callback add-to-playlist();
+    callback download();
+    callback like-all();
+    callback remove();
+    callback close();
+
+    visible: root.selected-count > 0;
+    height: 52px;
+    border-radius: 26px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 18px;
+    drop-shadow-color: #00000080;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 8px;
+
+        Text {
+            text: root.selected-count + " selected";
+            color: Theme.accent;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        for act in [
+            { label: "Play next", id: 0 },
+            { label: "Add to queue", id: 1 },
+            { label: "Add to playlist", id: 2 },
+            { label: "Download", id: 3 },
+            { label: "Like", id: 4 },
+        ] : Rectangle {
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: btn-ta.has-hover ? Theme.surface-hover : Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            btn-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (act.id == 0) { root.play-next(); }
+                    else if (act.id == 1) { root.add-to-queue(); }
+                    else if (act.id == 2) { root.add-to-playlist(); }
+                    else if (act.id == 3) { root.download(); }
+                    else { root.like-all(); }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: act.label;
+                    color: Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if root.show-remove : Rectangle {
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: rem-ta.has-hover ? Theme.error.with-alpha(0.22) : Theme.surface;
+            border-width: 1px;
+            border-color: Theme.error;
+
+            rem-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.remove(); }
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: "Remove";
+                    color: Theme.error;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

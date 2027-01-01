@@ -1,0 +1,109 @@
+// Full LRC / plain lyrics editor screen mirroring LyricsEditorScreen.kt.
+import { TextEdit, LineEdit } from "std-widgets.slint";
+import { Theme } from "../../theme/theme.slint";
+import { CloseIcon } from "../../icons/metrolist_icons.slint";
+
+export component LyricsEditorScreen inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> song-title: "";
+    in-out property <string> raw-lyrics: "";
+    in property <bool> save-failed: false;
+    in property <int> current-position-ms: 0;
+
+    callback edited(string);
+    callback stamp-current-line();
+    callback import-from-file();
+    callback paste-from-clipboard();
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000088;
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: min(640px, parent.width - 32px);
+        height: min(600px, parent.height - 32px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 24px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: #000000aa;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: root.song-title != "" ? "Edit lyrics · " + root.song-title : "Edit lyrics";
+                    color: Theme.text-primary;
+                    font-size: 17px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: cl-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                    cl-ta := TouchArea { mouse-cursor: pointer; clicked => { root.dismiss(); } }
+                    CloseIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 18px;
+                        tint: Theme.text-primary;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                for btn in [
+                    { label: "Stamp timestamp", act: 0 },
+                    { label: "Paste", act: 1 },
+                    { label: "Import .lrc", act: 2 },
+                ] : Rectangle {
+                    height: 32px;
+                    border-radius: 16px;
+                    background: b-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    b-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (btn.act == 0) { root.stamp-current-line(); }
+                            else if (btn.act == 1) { root.paste-from-clipboard(); }
+                            else { root.import-from-file(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text { text: btn.label; color: Theme.text-primary; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+                    }
+                }
+                if root.save-failed : Text {
+                    text: "Autosave failed";
+                    color: Theme.error;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+
+            TextEdit {
+                vertical-stretch: 1;
+                text <=> root.raw-lyrics;
+                edited(v) => { root.edited(v); }
+            }
+        }
+    }
+}

@@ -1,0 +1,9 @@
+// Delete uploaded YouTube Music item menu action mirroring DeleteUploadAction.kt.
+import { GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+
+export component DeleteUploadAction inherits GroupedMenuItemRow {
+    in property <bool> deleting: false;
+    label: root.deleting ? "Deleting upload..." : "Delete uploaded track";
+    enabled: !root.deleting;
+    destructive: true;
+}

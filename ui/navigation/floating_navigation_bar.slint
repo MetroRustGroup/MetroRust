@@ -1,0 +1,53 @@
+// Compact floating bottom/dock navigation bar mirroring FloatingNavigationBar.kt.
+import { Theme } from "../theme/theme.slint";
+
+export struct FloatingNavDestination {
+    id: int,
+    label: string,
+}
+
+export component FloatingNavigationBar inherits Rectangle {
+    in-out property <int> active-id: 0;
+    in property <[FloatingNavDestination]> destinations: [
+        { id: 0, label: "Home" },
+        { id: 1, label: "Library" },
+        { id: 2, label: "History" },
+        { id: 4, label: "Search" },
+    ];
+    callback destination-selected(int);
+
+    height: 54px;
+    border-radius: 27px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 18px;
+    drop-shadow-color: #00000080;
+
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 4px;
+
+        for dest in root.destinations : Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 21px;
+            background: root.active-id == dest.id ? Theme.accent-container : (ta.has-hover ? Theme.surface-hover : transparent);
+            animate background { duration: 140ms; }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.active-id = dest.id;
+                    root.destination-selected(dest.id);
+                }
+            }
+            Text {
+                text: dest.label;
+                color: root.active-id == dest.id ? Theme.accent : Theme.text-secondary;
+                font-size: 12.5px;
+                font-weight: root.active-id == dest.id ? 700 : 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

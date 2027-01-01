@@ -1,0 +1,42 @@
+// Section title header with optional "More" action button mirroring HomeTitle.kt.
+import { Theme } from "../theme/theme.slint";
+import { ChevronRightIcon } from "../icons/metrolist_icons.slint";
+
+export component HomeSectionTitle inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <bool> has-more: false;
+    callback more-clicked();
+
+    height: 44px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: space-between;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            if root.subtitle != "" : Text { text: root.subtitle; color: Theme.text-muted; font-size: 11px; overflow: elide; }
+            Text { text: root.title; color: Theme.text-primary; font-size: 19px; font-weight: 800; overflow: elide; }
+        }
+
+        if root.has-more : Rectangle {
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 15px;
+            background: ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+            border-width: 1px;
+            border-color: Theme.border;
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.more-clicked(); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 4px;
+                Text { text: "More"; color: Theme.text-primary; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                VerticalLayout { alignment: center; ChevronRightIcon { size: 14px; tint: Theme.text-secondary; } }
+            }
+        }
+    }
+}

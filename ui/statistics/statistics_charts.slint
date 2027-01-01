@@ -1,0 +1,61 @@
+// Listening activity heatmap & hourly bar chart components mirroring StatisticsCharts.kt.
+import { Theme } from "../theme/theme.slint";
+import { HourlyStatBucket, HeatmapDayCell, StatisticsChartData } from "statistics_chart_data.slint";
+
+export component HourlyActivityChart inherits Rectangle {
+    in property <[HourlyStatBucket]> buckets: [];
+    in property <int> max-plays: 1;
+
+    height: 156px;
+    border-radius: 16px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Text { text: "Hourly listening activity"; color: Theme.text-primary; font-size: 14px; font-weight: 700; }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 4px;
+            for b in root.buckets : VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: end;
+                Rectangle {
+                    height: max(4px, 84px * StatisticsChartData.bar-fraction(b.plays, root.max-plays));
+                    border-radius: 4px;
+                    background: b.plays > 0 ? Theme.accent : Theme.surface;
+                }
+            }
+        }
+    }
+}
+
+export component ActivityHeatmapChart inherits Rectangle {
+    in property <[HeatmapDayCell]> cells: [];
+
+    height: 120px;
+    border-radius: 16px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Text { text: "Activity heatmap"; color: Theme.text-primary; font-size: 14px; font-weight: 700; }
+        HorizontalLayout {
+            spacing: 4px;
+            for c in root.cells : Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 3px;
+                background: c.level >= 4 ? Theme.accent
+                    : (c.level == 3 ? Theme.accent.with-alpha(0.75)
+                    : (c.level == 2 ? Theme.accent.with-alpha(0.5)
+                    : (c.level == 1 ? Theme.accent.with-alpha(0.25) : Theme.surface)));
+            }
+        }
+    }
+}

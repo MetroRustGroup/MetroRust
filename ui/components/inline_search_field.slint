@@ -1,0 +1,55 @@
+// Inline search input field mirroring InlineSearchField.kt.
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { SearchIcon, CloseIcon } from "../icons/metrolist_icons.slint";
+
+export component InlineSearchField inherits Rectangle {
+    in-out property <string> query: "";
+    in property <string> placeholder: "Search...";
+    callback query-edited(string);
+    callback submitted(string);
+    callback cleared();
+
+    height: 40px;
+    border-radius: 20px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 8px;
+
+        VerticalLayout { alignment: center; SearchIcon { size: 18px; tint: Theme.text-secondary; } }
+
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> root.query;
+            placeholder-text: root.placeholder;
+            edited(v) => { root.query-edited(v); }
+            accepted(v) => { root.submitted(v); }
+        }
+
+        if root.query != "" : Rectangle {
+            width: 28px;
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 14px;
+            background: cl-ta.has-hover ? Theme.surface-hover : transparent;
+            cl-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.query = "";
+                    root.cleared();
+                }
+            }
+            CloseIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 16px;
+                tint: Theme.text-secondary;
+            }
+        }
+    }
+}

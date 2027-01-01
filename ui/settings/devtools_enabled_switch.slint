@@ -1,0 +1,18 @@
+// Developer tools master toggle mirroring DevtoolsEnabledSwitch.kt.
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export component DevtoolsEnabledSwitch inherits GroupedListItem {
+    in-out property <bool> devtools-enabled: false;
+    callback toggled(bool);
+
+    title: "Developer tools";
+    subtitle: "Enable playback diagnostics and InnerTube logs";
+    is-first: true;
+    is-last: true;
+
+    ExpressiveSwitch {
+        checked <=> root.devtools-enabled;
+        toggled(v) => { root.toggled(v); }
+    }
+}

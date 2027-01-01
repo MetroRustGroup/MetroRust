@@ -1,0 +1,15 @@
+// Central settings page & category descriptor registry mirroring MetrolistSettingsRegistry.kt.
+import { SettingsSubpageEntry } from "settings_organization.slint";
+
+export global MetrolistSettingsRegistry {
+    out property <[SettingsSubpageEntry]> pages: [
+        { id: "appearance", title: "Appearance", subtitle: "Theme, density, dynamic color" },
+        { id: "content", title: "Content", subtitle: "Language, country, home sections" },
+        { id: "player_audio", title: "Player & audio", subtitle: "Normalization, crossfade, SponsorBlock" },
+        { id: "lyrics", title: "Lyrics", subtitle: "Providers, sync, translation" },
+        { id: "storage", title: "Storage", subtitle: "Audio & artwork cache limits" },
+        { id: "privacy", title: "Privacy", subtitle: "History, search telemetry, offline" },
+        { id: "integrations", title: "Integrations", subtitle: "Discord RPC, Last.fm, ListenBrainz, teal.fm" },
+        { id: "backup_restore", title: "Backup & restore", subtitle: "Export and import database" },
+    ];
+}

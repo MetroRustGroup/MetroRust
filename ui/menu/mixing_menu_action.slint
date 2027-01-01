@@ -1,0 +1,9 @@
+// Automix / transition mix menu action mirroring MixingMenuAction.kt.
+import { GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+
+export component MixingMenuAction inherits GroupedMenuItemRow {
+    in property <bool> mixing-enabled: false;
+    label: "Mix";
+    trailing-text: root.mixing-enabled ? "On" : "Off";
+    checked: root.mixing-enabled;
+}

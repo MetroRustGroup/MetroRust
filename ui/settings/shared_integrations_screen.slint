@@ -1,0 +1,78 @@
+// Scrobbling & Discord Rich Presence integrations screen mirroring SharedIntegrationsScreen.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+import { ArrowBackIcon } from "../icons/metrolist_icons.slint";
+import { DiscordBrandIcon, LastFmBrandIcon } from "../icons/metrolist_icons_brand.slint";
+
+export component SharedIntegrationsScreen inherits Rectangle {
+    in-out property <bool> discord-enabled: false;
+    in property <string> discord-account: "";
+    in-out property <bool> lastfm-enabled: false;
+    in property <string> lastfm-user: "";
+    in-out property <bool> listenbrainz-enabled: false;
+    in property <string> listenbrainz-user: "";
+    in-out property <bool> tealfm-enabled: false;
+    in property <string> tealfm-handle: "";
+
+    callback back-clicked();
+    callback connect-discord();
+    callback connect-lastfm();
+    callback connect-listenbrainz();
+    callback connect-tealfm();
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.surface-high;
+                    b-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back-clicked(); } }
+                    ArrowBackIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: Theme.text-primary; }
+                }
+                Text { text: "Integrations"; color: Theme.text-primary; font-size: 20px; font-weight: 800; vertical-alignment: center; }
+            }
+
+            GroupedListItem {
+                title: "Discord Rich Presence";
+                subtitle: root.discord-account != "" ? root.discord-account : "Not connected";
+                is-first: true;
+                clicked => { root.connect-discord(); }
+                DiscordBrandIcon { size: 18px; tint: Theme.text-secondary; y: 16px; }
+                ExpressiveSwitch { checked <=> root.discord-enabled; y: 10px; }
+            }
+            GroupedListItem {
+                title: "Last.fm";
+                subtitle: root.lastfm-user != "" ? root.lastfm-user : "Not connected";
+                clicked => { root.connect-lastfm(); }
+                LastFmBrandIcon { size: 18px; tint: Theme.text-secondary; y: 16px; }
+                ExpressiveSwitch { checked <=> root.lastfm-enabled; y: 10px; }
+            }
+            GroupedListItem {
+                title: "ListenBrainz";
+                subtitle: root.listenbrainz-user != "" ? root.listenbrainz-user : "Not connected";
+                clicked => { root.connect-listenbrainz(); }
+                ExpressiveSwitch { checked <=> root.listenbrainz-enabled; y: 10px; }
+            }
+            GroupedListItem {
+                title: "teal.fm (ATProto)";
+                subtitle: root.tealfm-handle != "" ? root.tealfm-handle : "Not connected";
+                is-last: true;
+                clicked => { root.connect-tealfm(); }
+                ExpressiveSwitch { checked <=> root.tealfm-enabled; y: 10px; }
+            }
+        }
+    }
+}

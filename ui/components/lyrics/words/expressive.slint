@@ -1,0 +1,8 @@
+// Expressive weighted word lyric renderer mirroring Expressive.kt.
+import { SimpleWordLyric } from "simple.slint";
+
+export component ExpressiveWordLyric inherits SimpleWordLyric {
+    font-weight: root.is-active ? 800 : 500;
+    font-size: root.is-active ? 22px : 19px;
+    animate font-size { duration: 180ms; easing: ease-out; }
+}

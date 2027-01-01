@@ -1,0 +1,7 @@
+// Playlist list row & grid cards mirroring PlaylistComponents.kt.
+import { LibraryItemContainer } from "library_item_container.slint";
+
+export component PlaylistListItem inherits LibraryItemContainer {
+    in property <int> song-count: 0;
+    in property <bool> is-remote: false;
+}

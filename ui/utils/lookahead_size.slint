@@ -1,0 +1,16 @@
+// Lookahead layout measurement container mirroring LookaheadSize.kt.
+
+export component LookaheadSizeBox inherits Rectangle {
+    in property <length> target-width: 100px;
+    in property <length> target-height: 100px;
+    in property <bool> animate-size: true;
+
+    width: root.target-width;
+    height: root.target-height;
+    background: transparent;
+
+    animate width { duration: root.animate-size ? 220ms : 0ms; easing: ease-out; }
+    animate height { duration: root.animate-size ? 220ms : 0ms; easing: ease-out; }
+
+    @children
+}

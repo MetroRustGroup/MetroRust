@@ -1,0 +1,11 @@
+// Preview metadata state cache helper mirroring CollectionPreviews.kt.
+
+export struct CollectionPreviewSummary {
+    id: string,
+    title: string,
+    subtitle: string,
+}
+
+export global CollectionPreviewsState {
+    in-out property <CollectionPreviewSummary> active-preview;
+}

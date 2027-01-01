@@ -1,0 +1,14 @@
+// Mini-player to full player artwork handoff state mirroring PlayerArtworkHandoff.kt.
+
+export global PlayerArtworkHandoff {
+    in-out property <string> expected-url: "";
+    in-out property <bool> has-artwork: false;
+    in-out property <image> artwork;
+
+    public function expect(url: string) {
+        if (self.expected-url != url) {
+            self.expected-url = url;
+            self.has-artwork = false;
+        }
+    }
+}

@@ -1,0 +1,47 @@
+// Playback extraction & client failure diagnostics log section mirroring PlaybackEventLogSection.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component PlaybackEventLogSection inherits Rectangle {
+    in property <[string]> event-lines: [];
+    callback copy-logs();
+    callback clear-logs();
+
+    border-radius: 16px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: "Playback event log"; color: Theme.text-primary; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    height: 26px;
+                    border-radius: 13px;
+                    background: Theme.surface;
+                    cp-ta := TouchArea { mouse-cursor: pointer; clicked => { root.copy-logs(); } }
+                    HorizontalLayout { padding-left: 10px; padding-right: 10px; Text { text: "Copy"; color: Theme.accent; font-size: 11px; vertical-alignment: center; } }
+                }
+                Rectangle {
+                    height: 26px;
+                    border-radius: 13px;
+                    background: Theme.surface;
+                    cl-ta := TouchArea { mouse-cursor: pointer; clicked => { root.clear-logs(); } }
+                    HorizontalLayout { padding-left: 10px; padding-right: 10px; Text { text: "Clear"; color: Theme.error; font-size: 11px; vertical-alignment: center; } }
+                }
+            }
+        }
+
+        for line in root.event-lines : Text {
+            text: line;
+            color: Theme.text-secondary;
+            font-size: 11px;
+            overflow: elide;
+        }
+    }
+}

@@ -1,0 +1,26 @@
+// Compact 3-bar active track equalizer indicator mirroring NowPlayingBars.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component NowPlayingBars inherits Rectangle {
+    in property <bool> playing: true;
+    in property <color> bar-color: Theme.accent;
+
+    width: 16px;
+    height: 16px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 2px;
+        alignment: center;
+
+        for bar-h in [0.55, 0.9, 0.68] : VerticalLayout {
+            alignment: end;
+            Rectangle {
+                width: 3px;
+                height: root.playing ? parent.height * bar-h : 4px;
+                border-radius: 1.5px;
+                background: root.bar-color;
+            }
+        }
+    }
+}

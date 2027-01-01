@@ -1,0 +1,118 @@
+// Anchored desktop context menu surface mirroring DesktopDropdownMenu.kt.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+import { MediaMenuActionData, MediaMenuHeaderData } from "media_menu_data.slint";
+import { GroupedMenuContainer, GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export component DesktopDropdownMenu inherits Rectangle {
+    in property <bool> open: false;
+    in property <MediaMenuHeaderData> header;
+    in property <[MediaMenuActionData]> actions: [];
+    in property <length> anchor-x: 0px;
+    in property <length> anchor-y: 0px;
+
+    callback action-triggered(string);
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: transparent;
+
+    TouchArea {
+        clicked => { root.dismiss(); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                root.dismiss();
+            }
+        }
+    }
+
+    Rectangle {
+        x: max(12px, min(root.width - 272px, root.anchor-x));
+        y: max(12px, min(root.height - self.height - 12px, root.anchor-y));
+        width: 264px;
+        height: min(440px, max(120px, root.actions.length * 46px + 84px));
+        border-radius: Shapes.menu-exterior;
+        background: #1a1a21f8;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000a0;
+        clip: true;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+
+            if root.header.title != "" : HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 4px;
+                spacing: 10px;
+
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: Shapes.small-thumbnail;
+                    background: Theme.surface-high;
+                    clip: true;
+                    if root.header.has-artwork : Image {
+                        source: root.header.artwork;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: ImageFit.cover;
+                    }
+                    if !root.header.has-artwork : Text {
+                        text: "♪";
+                        color: Theme.text-muted;
+                        font-size: 16px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: root.header.title;
+                        color: Theme.text-primary;
+                        font-size: 13px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    if root.header.subtitle != "" : Text {
+                        text: root.header.subtitle;
+                        color: Theme.text-secondary;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                GroupedMenuContainer {
+                    for item[idx] in root.actions : GroupedMenuItemRow {
+                        label: item.label;
+                        trailing-text: item.subtitle;
+                        enabled: item.enabled;
+                        destructive: item.destructive;
+                        checked: item.toggled;
+                        is-first: idx == 0;
+                        is-last: idx == root.actions.length - 1;
+                        clicked => {
+                            root.action-triggered(item.id);
+                            root.dismiss();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

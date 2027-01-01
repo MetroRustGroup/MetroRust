@@ -1,0 +1,26 @@
+// Shareable statistics summary card graphic mirroring StatisticsImage.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component StatisticsSummaryCard inherits Rectangle {
+    in property <string> period-label: "This week";
+    in property <int> total-plays: 0;
+    in property <string> total-time-text: "0m";
+    in property <string> top-artist: "";
+    in property <string> top-song: "";
+
+    border-radius: 22px;
+    background: @linear-gradient(145deg, Theme.accent-container 0%, Theme.surface-high 100%);
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+
+        Text { text: "MetroRust Stats · " + root.period-label; color: Theme.accent; font-size: 13px; font-weight: 700; }
+        Text { text: root.total-plays + " plays · " + root.total-time-text; color: Theme.text-primary; font-size: 24px; font-weight: 800; }
+
+        if root.top-artist != "" : Text { text: "Top Artist: " + root.top-artist; color: Theme.text-secondary; font-size: 13.5px; overflow: elide; }
+        if root.top-song != "" : Text { text: "Top Song: " + root.top-song; color: Theme.text-secondary; font-size: 13.5px; overflow: elide; }
+    }
+}

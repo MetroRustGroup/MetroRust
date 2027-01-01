@@ -1,0 +1,24 @@
+// Swipe-to-queue / swipe-to-remove background reveal mirroring SwipeActionBackground.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component SwipeActionBackground inherits Rectangle {
+    in property <string> label: "Play next";
+    in property <color> action-color: Theme.accent;
+    in property <bool> aligned-right: false;
+
+    border-radius: 12px;
+    background: root.action-color.with-alpha(0.22);
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: root.aligned-right ? end : start;
+        Text {
+            text: root.label;
+            color: root.action-color;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}

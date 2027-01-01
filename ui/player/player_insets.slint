@@ -1,0 +1,17 @@
+// Player system-bar and cutout inset state mirroring PlayerInsets.kt.
+
+export global PlayerInsets {
+    in-out property <bool> ignores-system-bars: false;
+    in-out property <length> top: 0px;
+    in-out property <length> bottom: 0px;
+    in-out property <length> left: 0px;
+    in-out property <length> right: 0px;
+
+    pure public function effective-top() -> length {
+        return self.ignores-system-bars ? 0px : self.top;
+    }
+
+    pure public function effective-bottom() -> length {
+        return self.ignores-system-bars ? 0px : self.bottom;
+    }
+}

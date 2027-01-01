@@ -1,0 +1,77 @@
+// Online playlist detail screen mirroring PlaylistContent.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+import { TrackItem } from "../types.slint";
+import { TrackRow } from "../components/home_components.slint";
+import { CollectionHeader } from "../components/collection_header.slint";
+import { PlaylistHeaderActions } from "../components/playlist_header_actions.slint";
+import { CollectionFilterBar } from "../components/collection_filter_bar.slint";
+
+export component PlaylistContent inherits Rectangle {
+    in property <string> playlist-id: "";
+    in property <string> title: "";
+    in property <string> author-text: "";
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <bool> is-saved: false;
+    in property <bool> editable: false;
+    in-out property <string> filter-query: "";
+    in property <[TrackItem]> songs: [];
+    in property <string> current-video-id: "";
+
+    callback back-clicked();
+    callback play-all();
+    callback shuffle-all();
+    callback toggle-save();
+    callback add-songs-clicked();
+    callback filter-changed(string);
+    callback play-song(int);
+    callback queue-song(int);
+
+    background: transparent;
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            alignment: start;
+
+            CollectionHeader {
+                title: root.title;
+                subtitle: root.author-text;
+                meta-line: root.songs.length + " songs";
+                cover: root.cover;
+                has-cover: root.has-cover;
+                back-clicked => { root.back-clicked(); }
+
+                PlaylistHeaderActions {
+                    is-saved: root.is-saved;
+                    editable: root.editable;
+                    play-clicked => { root.play-all(); }
+                    shuffle-clicked => { root.shuffle-all(); }
+                    toggle-save => { root.toggle-save(); }
+                    add-songs-clicked => { root.add-songs-clicked(); }
+                }
+            }
+
+            CollectionFilterBar {
+                query <=> root.filter-query;
+                total-count: root.songs.length;
+                visible-count: root.songs.length;
+                query-changed(q) => { root.filter-changed(q); }
+            }
+
+            for track[idx] in root.songs : TrackRow {
+                item: track;
+                index: idx;
+                show-index: true;
+                is-active: track.video-id == root.current-video-id;
+                row-clicked => { root.play-song(idx); }
+                action-clicked => { root.queue-song(idx); }
+            }
+        }
+    }
+}

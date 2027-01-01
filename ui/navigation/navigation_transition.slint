@@ -1,0 +1,11 @@
+// Route slide/fade transition wrapper mirroring NavigationTransition.kt.
+
+export component NavigationTransitionBox inherits Rectangle {
+    in property <float> progress: 1.0;
+    in property <bool> is-pop: false;
+
+    background: transparent;
+    opacity: clamp(root.progress, 0.0, 1.0);
+
+    @children
+}

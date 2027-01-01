@@ -1,0 +1,16 @@
+// Base Material Symbols path wrapper matching Metrolist's 960x960 (-960 Y-origin) vector grid.
+
+export component MaterialSymbolIcon inherits Path {
+    in property <color> tint: #ffffff;
+    in property <length> size: 24px;
+    in property <string> path-data;
+
+    width: root.size;
+    height: root.size;
+    viewbox-x: 0;
+    viewbox-y: -960;
+    viewbox-width: 960;
+    viewbox-height: 960;
+    fill: root.tint;
+    commands: root.path-data;
+}

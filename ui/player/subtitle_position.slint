@@ -1,0 +1,14 @@
+// Subtitle / overlay lyrics offset clamping mirroring SubtitlePosition.kt.
+
+export global SubtitlePosition {
+    in-out property <length> offset-x: 0px;
+    in-out property <length> offset-y: 0px;
+
+    pure public function clamp-x(x: length, viewport-w: length, subtitle-w: length) -> length {
+        return clamp(x, -max(0px, viewport-w - subtitle-w) / 2, max(0px, viewport-w - subtitle-w) / 2);
+    }
+
+    pure public function clamp-y(y: length, viewport-h: length, subtitle-h: length) -> length {
+        return clamp(y, -max(0px, viewport-h - subtitle-h), 0px);
+    }
+}

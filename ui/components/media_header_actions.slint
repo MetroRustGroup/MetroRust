@@ -1,0 +1,67 @@
+// Play / Shuffle / Save / More header button strip mirroring MediaHeaderActions.kt.
+import { Theme } from "../theme/theme.slint";
+import { PlayIcon, ShuffleIcon } from "../icons/metrolist_icons.slint";
+
+export component MediaHeaderActions inherits Rectangle {
+    in property <bool> is-saved: false;
+    callback play-clicked();
+    callback shuffle-clicked();
+    callback toggle-save();
+
+    height: 40px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            height: 36px;
+            border-radius: 18px;
+            background: p-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+            p-ta := TouchArea { mouse-cursor: pointer; clicked => { root.play-clicked(); } }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 18px;
+                spacing: 6px;
+                VerticalLayout { alignment: center; PlayIcon { size: 16px; tint: Theme.on-accent; } }
+                Text { text: "Play"; color: Theme.on-accent; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+            }
+        }
+
+        Rectangle {
+            height: 36px;
+            border-radius: 18px;
+            background: s-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+            border-width: 1px;
+            border-color: Theme.border;
+            s-ta := TouchArea { mouse-cursor: pointer; clicked => { root.shuffle-clicked(); } }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 16px;
+                spacing: 6px;
+                VerticalLayout { alignment: center; ShuffleIcon { size: 16px; tint: Theme.text-primary; } }
+                Text { text: "Shuffle"; color: Theme.text-primary; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+
+        Rectangle {
+            height: 36px;
+            border-radius: 18px;
+            background: root.is-saved ? Theme.accent-container : Theme.surface-high;
+            border-width: 1px;
+            border-color: root.is-saved ? Theme.accent : Theme.border;
+            sv-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-save(); } }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                Text {
+                    text: root.is-saved ? "Saved" : "Save";
+                    color: root.is-saved ? Theme.accent : Theme.text-primary;
+                    font-size: 13px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,78 @@
+// Choose-playlist sheet & create-new entry mirroring PlaylistChooser.kt.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme/theme.slint";
+
+export struct PlaylistChoiceItem {
+    id: string,
+    title: string,
+    song-count: int,
+    contains-song: bool,
+}
+
+export component PlaylistChooserDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <[PlaylistChoiceItem]> playlists: [];
+    callback create-new();
+    callback select-playlist(string);
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000080;
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: 380px;
+        height: 440px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 24px;
+        background: Theme.surface-high;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Add to playlist"; color: Theme.text-primary; font-size: 18px; font-weight: 700; }
+                Rectangle {
+                    height: 30px;
+                    border-radius: 15px;
+                    background: Theme.accent-container;
+                    n-ta := TouchArea { mouse-cursor: pointer; clicked => { root.create-new(); } }
+                    HorizontalLayout { padding-left: 12px; padding-right: 12px; Text { text: "+ New"; color: Theme.accent; font-size: 12px; font-weight: 700; vertical-alignment: center; } }
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 4px;
+                    for pl in root.playlists : Rectangle {
+                        height: 48px;
+                        border-radius: 12px;
+                        background: pl.contains-song ? Theme.accent-container : (p-ta.has-hover ? Theme.surface-hover : Theme.surface);
+                        p-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-playlist(pl.id); } }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text { text: pl.title; color: pl.contains-song ? Theme.accent : Theme.text-primary; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                                Text { text: pl.song-count + " songs"; color: Theme.text-secondary; font-size: 11px; }
+                            }
+                            if pl.contains-song : Text { text: "Added"; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

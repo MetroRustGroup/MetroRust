@@ -1,0 +1,11 @@
+// Blur compatibility tokens mirroring BlurCompat.kt.
+
+export global BlurCompat {
+    out property <bool> native-blur-supported: true;
+    in-out property <bool> blur-enabled: true;
+    out property <float> default-blur-radius: 28.0;
+
+    pure public function effective-blur-radius(requested: length) -> length {
+        return (self.native-blur-supported && self.blur-enabled && requested > 0px) ? requested : 0px;
+    }
+}

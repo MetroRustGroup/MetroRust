@@ -1,0 +1,27 @@
+// AI lyrics provider & model picker settings mirroring AiTranslationSettings.kt.
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export component AiTranslationSettingsGroup inherits VerticalLayout {
+    in-out property <bool> enabled: false;
+    in property <string> provider-name: "OpenRouter";
+    in property <string> model-name: "";
+    in property <string> target-language: "System";
+
+    callback toggle-enabled(bool);
+    callback pick-provider();
+    callback pick-model();
+    callback pick-language();
+
+    spacing: 4px;
+
+    GroupedListItem {
+        title: "AI lyrics translation";
+        subtitle: "Translate or romanize synced lyrics";
+        is-first: true;
+        ExpressiveSwitch { checked <=> root.enabled; toggled(v) => { root.toggle-enabled(v); } }
+    }
+    GroupedListItem { title: "AI provider"; subtitle: root.provider-name; clicked => { root.pick-provider(); } }
+    GroupedListItem { title: "Model"; subtitle: root.model-name != "" ? root.model-name : "Default"; clicked => { root.pick-model(); } }
+    GroupedListItem { title: "Target language"; subtitle: root.target-language; is-last: true; clicked => { root.pick-language(); } }
+}

@@ -1,0 +1,49 @@
+// Built-in playlist row & card representation mirroring BuiltinPlaylist.kt.
+import { Theme } from "../theme/theme.slint";
+import { AutoPlaylistThumbnail } from "auto_playlist_thumbnail.slint";
+
+export component BuiltinPlaylistTile inherits Rectangle {
+    in property <string> title: "Liked";
+    in property <string> subtitle: "";
+    in property <string> badge-symbol: "♥";
+    in property <color> seed-color: Theme.accent;
+
+    callback clicked();
+    callback menu-clicked();
+
+    height: 68px;
+    border-radius: 14px;
+    background: ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+    animate background { duration: 140ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                root.menu-clicked();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 12px;
+
+        AutoPlaylistThumbnail {
+            badge-symbol: root.badge-symbol;
+            seed-color: root.seed-color;
+            size: 52px;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: Theme.text-primary; font-size: 14px; font-weight: 700; overflow: elide; }
+            if root.subtitle != "" : Text { text: root.subtitle; color: Theme.text-secondary; font-size: 12px; overflow: elide; }
+        }
+    }
+}

@@ -1,0 +1,58 @@
+// Album card, list item, and header components mirroring AlbumComponents.kt.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+
+export struct AlbumCardData {
+    id: string,
+    title: string,
+    artist: string,
+    year: string,
+    has-cover: bool,
+    cover: image,
+    is-explicit: bool,
+}
+
+export component AlbumGridCard inherits Rectangle {
+    in property <AlbumCardData> album;
+    in property <length> card-width: 160px;
+    callback clicked(string);
+    callback menu-requested(string);
+
+    width: root.card-width;
+    height: root.card-width + 52px;
+    border-radius: Shapes.thumbnail;
+    background: ta.has-hover ? Theme.surface-high : transparent;
+    animate background { duration: 140ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(root.album.id); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                root.menu-requested(root.album.id);
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 6px;
+
+        Rectangle {
+            height: root.card-width - 12px;
+            border-radius: Shapes.thumbnail;
+            background: Theme.surface-high;
+            clip: true;
+            if root.album.has-cover : Image { source: root.album.cover; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+            if !root.album.has-cover : Text { text: "♫"; color: Theme.text-muted; font-size: 36px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+
+        Text { text: root.album.title; color: Theme.text-primary; font-size: 13px; font-weight: 600; overflow: elide; }
+        Text {
+            text: root.album.year != "" ? (root.album.artist + " · " + root.album.year) : root.album.artist;
+            color: Theme.text-secondary;
+            font-size: 11.5px;
+            overflow: elide;
+        }
+    }
+}

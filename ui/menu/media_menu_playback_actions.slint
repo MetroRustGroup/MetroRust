@@ -1,0 +1,135 @@
+// Quick playback action strip (Play, Shuffle, Play Next, Add to Queue) mirroring MediaMenuPlaybackActions.kt.
+import { Theme } from "../theme/theme.slint";
+import { PlayIcon, ShuffleIcon, SkipNextIcon, QueueMusicIcon } from "../icons/metrolist_icons.slint";
+
+export component MediaMenuPlaybackActions inherits Rectangle {
+    in property <bool> show-play: true;
+    in property <bool> show-shuffle: false;
+    in property <bool> show-play-next: true;
+    in property <bool> show-add-to-queue: true;
+    in property <bool> enabled: true;
+
+    callback play-clicked();
+    callback shuffle-clicked();
+    callback play-next-clicked();
+    callback add-to-queue-clicked();
+
+    height: 62px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 6px;
+
+        if root.show-play : Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 14px;
+            background: p-ta.has-hover ? Theme.accent : Theme.accent-container;
+            opacity: root.enabled ? 1.0 : 0.45;
+            p-ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.play-clicked(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                PlayIcon {
+                    x: (parent.width - self.width) / 2;
+                    size: 18px;
+                    tint: p-ta.has-hover ? Theme.on-accent : Theme.accent;
+                }
+                Text {
+                    text: "Play";
+                    color: p-ta.has-hover ? Theme.on-accent : Theme.accent;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        if root.show-shuffle : Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 14px;
+            background: s-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+            opacity: root.enabled ? 1.0 : 0.45;
+            s-ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.shuffle-clicked(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                ShuffleIcon {
+                    x: (parent.width - self.width) / 2;
+                    size: 18px;
+                    tint: Theme.text-primary;
+                }
+                Text {
+                    text: "Shuffle";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        if root.show-play-next : Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 14px;
+            background: pn-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+            opacity: root.enabled ? 1.0 : 0.45;
+            pn-ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.play-next-clicked(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                SkipNextIcon {
+                    x: (parent.width - self.width) / 2;
+                    size: 18px;
+                    tint: Theme.text-primary;
+                }
+                Text {
+                    text: "Play next";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        if root.show-add-to-queue : Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 14px;
+            background: aq-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+            opacity: root.enabled ? 1.0 : 0.45;
+            aq-ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.add-to-queue-clicked(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                QueueMusicIcon {
+                    x: (parent.width - self.width) / 2;
+                    size: 18px;
+                    tint: Theme.text-primary;
+                }
+                Text {
+                    text: "Add to queue";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

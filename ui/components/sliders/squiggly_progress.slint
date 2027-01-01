@@ -1,0 +1,7 @@
+// Squiggly waveform seek bar mirroring SquigglyProgress.kt.
+import { MetroProgressSlider } from "metro_progress.slint";
+
+export component SquigglyProgressSlider inherits MetroProgressSlider {
+    in property <bool> is-playing: true;
+    in property <float> amplitude: 1.0;
+}

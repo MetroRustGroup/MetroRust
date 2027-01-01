@@ -1,0 +1,26 @@
+// Player visibility and settled activity flags mirroring PlayerContentActivity.kt.
+
+export struct PlayerContentState {
+    is-visible: bool,
+    is-settled: bool,
+    is-active: bool,
+    is-position-active: bool,
+}
+
+export global PlayerContentActivity {
+    in-out property <PlayerContentState> state: {
+        is-visible: true,
+        is-settled: true,
+        is-active: true,
+        is-position-active: true,
+    };
+
+    pure public function resolve(is-visible: bool, is-settled-expanded: bool, is-screen-visible: bool) -> PlayerContentState {
+        return {
+            is-visible: is-visible,
+            is-settled: is-visible && is-settled-expanded,
+            is-active: is-visible && is-settled-expanded && is-screen-visible,
+            is-position-active: is-visible && is-screen-visible,
+        };
+    }
+}

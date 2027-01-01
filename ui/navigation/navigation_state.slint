@@ -1,0 +1,12 @@
+// Navigation backstack & current route state mirroring NavigationState.kt.
+import { ScreenDestination } from "screen.slint";
+
+export global NavigationState {
+    in-out property <ScreenDestination> current: { route-kind: "home", arg-id: "", title: "Home" };
+    in-out property <bool> can-go-back: false;
+
+    public function navigate(kind: string, id: string, title: string) {
+        self.current = { route-kind: kind, arg-id: id, title: title };
+        self.can-go-back = kind != "home";
+    }
+}

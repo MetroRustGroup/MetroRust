@@ -1,0 +1,28 @@
+// Smooth crossfading track artwork view mirroring CrossfadeArtwork.kt.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+
+export component CrossfadeArtwork inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> has-artwork: false;
+    in property <length> corner-radius: Shapes.album-art;
+
+    border-radius: root.corner-radius;
+    background: Theme.surface-high;
+    clip: true;
+
+    if root.has-artwork : Image {
+        source: root.artwork;
+        width: 100%;
+        height: 100%;
+        image-fit: ImageFit.cover;
+    }
+
+    if !root.has-artwork : Text {
+        text: "♪";
+        color: Theme.text-muted;
+        font-size: min(root.width, root.height) * 0.35;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

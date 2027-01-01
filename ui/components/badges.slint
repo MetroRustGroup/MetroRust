@@ -1,0 +1,47 @@
+// Explicit, saved, liked, downloaded, and AI warning badges mirroring Badges.kt.
+import { Theme } from "../theme/theme.slint";
+import { ExplicitStatusIcon, SavedStatusIcon, LikedStatusIcon, DownloadedStatusIcon } from "../icons/song_status_icons.slint";
+
+export component ExplicitBadge inherits Rectangle {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: #ffffff18;
+
+    ExplicitStatusIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: 10px;
+    }
+}
+
+export component SongStatusBadges inherits Rectangle {
+    in property <bool> is-explicit: false;
+    in property <bool> is-saved: false;
+    in property <bool> is-liked: false;
+    in property <bool> is-downloaded: false;
+    in property <bool> is-ai-generated: false;
+
+    height: 14px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+
+        if root.is-explicit : ExplicitBadge {}
+        if root.is-liked : LikedStatusIcon { y: 2px; size: 10px; }
+        if root.is-saved : SavedStatusIcon { y: 2px; size: 10px; }
+        if root.is-downloaded : DownloadedStatusIcon { y: 2px; size: 10px; }
+        if root.is-ai-generated : Rectangle {
+            height: 14px;
+            border-radius: 4px;
+            background: Theme.surface-hover;
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                Text { text: "AI"; color: Theme.text-secondary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+            }
+        }
+    }
+}

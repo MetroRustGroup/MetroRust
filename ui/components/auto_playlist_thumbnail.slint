@@ -1,0 +1,22 @@
+// Auto-playlist tile artwork with gradient and icon badge mirroring AutoPlaylistThumbnail.kt.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+
+export component AutoPlaylistThumbnail inherits Rectangle {
+    in property <string> badge-symbol: "♥";
+    in property <color> seed-color: Theme.accent;
+    in property <length> size: 56px;
+
+    width: root.size;
+    height: root.size;
+    border-radius: Shapes.thumbnail;
+    background: @linear-gradient(135deg, root.seed-color 0%, Theme.accent-container 100%);
+
+    Text {
+        text: root.badge-symbol;
+        color: Theme.on-accent;
+        font-size: root.size * 0.42;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

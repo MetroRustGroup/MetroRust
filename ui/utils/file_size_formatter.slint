@@ -1,0 +1,16 @@
+// Human-readable file size formatter mirroring FileSizeFormatter.kt.
+
+export global FileSizeFormatter {
+    pure public function format-bytes(bytes: int) -> string {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1048576) {
+            return floor((bytes * 10) / 1024) / 10.0 + " KB";
+        }
+        if (bytes < 1073741824) {
+            return floor((bytes * 10) / 1048576) / 10.0 + " MB";
+        }
+        return floor((bytes * 10) / 1073741824) / 10.0 + " GB";
+    }
+}

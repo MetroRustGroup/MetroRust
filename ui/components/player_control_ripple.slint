@@ -1,0 +1,21 @@
+// Tactile pressed/hover ripple surface for player buttons mirroring PlayerControlRipple.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component PlayerControlRippleButton inherits Rectangle {
+    in property <length> button-size: 40px;
+    in property <color> ripple-color: Theme.surface-hover;
+    callback clicked();
+
+    width: root.button-size;
+    height: root.button-size;
+    border-radius: root.button-size / 2;
+    background: ta.pressed ? root.ripple-color.brighter(10%) : (ta.has-hover ? root.ripple-color : transparent);
+    animate background { duration: 120ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    @children
+}

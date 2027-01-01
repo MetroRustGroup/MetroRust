@@ -1,0 +1,7 @@
+// iOS alternate app icon selector state mirroring IosAppIconActions.kt.
+import { AppIconState } from "app_icon.slint";
+
+export global IosAppIconActions {
+    in-out property <string> active-icon: AppIconState.selected-id;
+    in-out property <bool> supports-alternate-icons: false;
+}

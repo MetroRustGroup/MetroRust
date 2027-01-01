@@ -1,0 +1,31 @@
+// Collapsible description block with "More / Less" toggle mirroring ExpandableText.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component ExpandableText inherits Rectangle {
+    in property <string> text: "";
+    in-out property <bool> expanded: false;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 4px;
+        Text {
+            text: root.text;
+            color: Theme.text-secondary;
+            font-size: 13px;
+            wrap: word-wrap;
+            overflow: root.expanded ? clip : elide;
+        }
+        Rectangle {
+            height: 20px;
+            background: transparent;
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.expanded = !root.expanded; } }
+            Text {
+                text: root.expanded ? "Show less" : "Show more";
+                color: Theme.accent;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

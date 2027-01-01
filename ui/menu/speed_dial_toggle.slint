@@ -1,0 +1,11 @@
+// Speed Dial pin/unpin toggle state mirroring SpeedDialToggle.kt.
+import { GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+
+export component SpeedDialToggleMenuItem inherits GroupedMenuItemRow {
+    in property <bool> is-pinned: false;
+    in property <bool> can-move-earlier: false;
+    in property <bool> can-move-later: false;
+
+    label: root.is-pinned ? "Unpin from Speed Dial" : "Pin to Speed Dial";
+    checked: root.is-pinned;
+}

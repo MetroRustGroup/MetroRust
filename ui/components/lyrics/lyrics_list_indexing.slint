@@ -1,0 +1,10 @@
+// Lyrics list indexing constants mirroring LyricsListIndexing.kt.
+
+export global LyricsListIndexing {
+    out property <int> lead-spacer-items: 1;
+    out property <int> trail-spacer-items: 1;
+
+    pure public function list-index-for-line(line-idx: int) -> int {
+        return max(0, line-idx) + self.lead-spacer-items;
+    }
+}

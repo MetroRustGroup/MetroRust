@@ -1,0 +1,10 @@
+// Confirm deletion dialog for local/remote playlists mirroring PlaylistDeleteConfirmation.kt.
+import { DefaultDialog } from "alert_dialogs.slint";
+
+export component PlaylistDeleteConfirmationDialog inherits DefaultDialog {
+    in property <string> playlist-title: "playlist";
+    dialog-title: "Delete playlist?";
+    message: "Are you sure you want to delete \"" + root.playlist-title + "\"?";
+    confirm-label: "Delete";
+    destructive: true;
+}

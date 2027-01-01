@@ -1,0 +1,10 @@
+// Display offset/speed synchronization state mirroring LyricsDisplaySync.kt.
+
+export global LyricsDisplaySync {
+    in-out property <int> offset-ms: 0;
+    in-out property <int> active-index: -1;
+
+    pure public function adjusted-position-ms(raw-pos-ms: int) -> int {
+        return raw-pos-ms + self.offset-ms;
+    }
+}

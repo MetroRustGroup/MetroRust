@@ -1,0 +1,41 @@
+// Song menu primary actions mirroring SongMenuActions.kt.
+import { GroupedMenuContainer, GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+
+export component SongMenuPrimaryActions inherits GroupedMenuContainer {
+    in property <bool> is-guest: false;
+    in property <bool> playback-enabled: true;
+    in property <bool> show-dislike: false;
+    in property <bool> is-artist-blocked: false;
+
+    callback start-radio();
+    callback add-to-playlist();
+    callback share();
+    callback dislike();
+    callback toggle-block-artist();
+
+    if !root.is-guest : GroupedMenuItemRow {
+        label: "Start radio";
+        enabled: root.playback-enabled;
+        is-first: true;
+        clicked => { root.start-radio(); }
+    }
+
+    GroupedMenuItemRow {
+        label: "Add to playlist";
+        is-first: root.is-guest;
+        clicked => { root.add-to-playlist(); }
+    }
+
+    GroupedMenuItemRow {
+        label: "Share";
+        is-last: !root.show-dislike;
+        clicked => { root.share(); }
+    }
+
+    if root.show-dislike : GroupedMenuItemRow {
+        label: "Dislike";
+        destructive: true;
+        is-last: true;
+        clicked => { root.dislike(); }
+    }
+}

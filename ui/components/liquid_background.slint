@@ -1,0 +1,15 @@
+// Multi-stop ambient gradient background mirroring LiquidBackground.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component LiquidBackground inherits Rectangle {
+    in property <color> color-a: Theme.accent;
+    in property <color> color-b: Theme.accent-container;
+    in property <color> color-c: Theme.player-bg;
+
+    background: @linear-gradient(
+        135deg,
+        root.color-a.with-alpha(0.28) 0%,
+        root.color-b.with-alpha(0.42) 50%,
+        root.color-c 100%
+    );
+}

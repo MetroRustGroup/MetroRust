@@ -1,0 +1,27 @@
+// Unavailable track notice snackbar mirroring UnavailableSongSnackbar.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component UnavailableSongSnackbar inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> message: "This song is unavailable";
+    callback dismiss();
+
+    visible: root.open;
+    height: 44px;
+    border-radius: 12px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.error;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Text {
+            text: root.message;
+            color: Theme.error;
+            font-size: 12.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}

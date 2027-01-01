@@ -1,0 +1,21 @@
+// Remote HTTP playback & queue control API settings mirroring RemoteApiSettings.kt.
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export component RemoteApiSettingsSection inherits VerticalLayout {
+    in-out property <bool> enabled: false;
+    in property <int> port: 9876;
+    in property <string> token-status: "Generated";
+    callback edit-port();
+    callback regenerate-token();
+
+    spacing: 4px;
+    GroupedListItem {
+        title: "Remote control API";
+        subtitle: "Local HTTP server for external controllers";
+        is-first: true;
+        ExpressiveSwitch { checked <=> root.enabled; }
+    }
+    GroupedListItem { title: "Server port"; subtitle: root.port + ""; clicked => { root.edit-port(); } }
+    GroupedListItem { title: "Regenerate access token"; subtitle: root.token-status; is-last: true; clicked => { root.regenerate-token(); } }
+}

@@ -1,0 +1,90 @@
+// Lyrics share image & text export dialog mirroring LyricsShareDialog.kt.
+import { Theme } from "../../theme/theme.slint";
+import { LyricsShareCardPreview, LyricsShareCardStyle } from "lyrics_image.slint";
+
+export component LyricsShareDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> lyrics-text: "";
+    in property <string> song-title: "";
+    in property <string> artist-text: "";
+    in property <image> artwork;
+    in property <bool> has-artwork: false;
+    in-out property <LyricsShareCardStyle> card-style: {
+        background-color: Theme.surface-high,
+        text-color: Theme.text-primary,
+        secondary-color: Theme.text-secondary,
+        accent-color: Theme.accent,
+        show-artwork: true,
+    };
+
+    callback share-image();
+    callback share-text();
+    callback dismiss();
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+    background: #00000088;
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    Rectangle {
+        width: 400px;
+        height: 460px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 24px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000aa;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+
+            Text { text: "Share lyrics"; color: Theme.text-primary; font-size: 18px; font-weight: 700; }
+
+            LyricsShareCardPreview {
+                vertical-stretch: 1;
+                lyrics-text: root.lyrics-text;
+                song-title: root.song-title;
+                artist-text: root.artist-text;
+                artwork: root.artwork;
+                has-artwork: root.has-artwork;
+                card-style: root.card-style;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: st-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+                    st-ta := TouchArea { mouse-cursor: pointer; clicked => { root.share-text(); root.dismiss(); } }
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        Text { text: "Copy text"; color: Theme.text-primary; font-size: 13px; vertical-alignment: center; }
+                    }
+                }
+                Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: si-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+                    si-ta := TouchArea { mouse-cursor: pointer; clicked => { root.share-image(); root.dismiss(); } }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        Text { text: "Export image"; color: Theme.on-accent; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}

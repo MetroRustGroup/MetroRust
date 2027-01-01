@@ -1,0 +1,29 @@
+// Home screen seasonal Wrapped entry card mirroring WrappedHomeCard.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component WrappedHomeCard inherits Rectangle {
+    in property <string> year-label: "2026";
+    in property <string> subtitle: "Your year in music is ready";
+    callback open-wrapped();
+
+    height: 88px;
+    border-radius: 20px;
+    background: @linear-gradient(125deg, #2d3e50 0%, Theme.accent-container 60%, Theme.surface-high 100%);
+    border-width: 1px;
+    border-color: Theme.accent;
+
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-wrapped(); } }
+
+    HorizontalLayout {
+        padding: 18px;
+        spacing: 14px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.year-label + " Wrapped"; color: Theme.text-primary; font-size: 18px; font-weight: 800; }
+            Text { text: root.subtitle; color: Theme.accent; font-size: 12.5px; font-weight: 600; overflow: elide; }
+        }
+        Text { text: "Open →"; color: Theme.accent; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+    }
+}

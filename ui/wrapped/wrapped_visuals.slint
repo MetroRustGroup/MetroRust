@@ -1,0 +1,22 @@
+// Wrapped chapter palettes, backdrop & reveal animations mirroring WrappedVisuals.kt.
+import { Theme } from "../theme/theme.slint";
+
+export global WrappedVisuals {
+    pure public function chapter-accent(chapter: int) -> color {
+        if (chapter == 0) { return #80cbc4; }
+        if (chapter == 1) { return #f48fb1; }
+        if (chapter == 2) { return #ffd54f; }
+        if (chapter == 3) { return #90caf9; }
+        return Theme.accent;
+    }
+}
+
+export component WrappedBackdrop inherits Rectangle {
+    in property <int> chapter: 0;
+    background: @linear-gradient(
+        155deg,
+        WrappedVisuals.chapter-accent(root.chapter).with-alpha(0.32) 0%,
+        #111118 55%,
+        #08080c 100%
+    );
+}

@@ -1,0 +1,38 @@
+// Material 3 Expressive animated switch mirroring ExpressiveSwitch.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component ExpressiveSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    width: 50px;
+    height: 30px;
+    border-radius: 15px;
+    background: root.checked ? Theme.accent : Theme.surface-high;
+    border-width: 1.5px;
+    border-color: root.checked ? Theme.accent : Theme.text-muted;
+    opacity: root.enabled ? 1.0 : 0.45;
+    animate background { duration: 160ms; }
+    animate border-color { duration: 160ms; }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 4px : 5px;
+        y: (parent.height - self.height) / 2;
+        width: root.checked ? 22px : 18px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.checked ? Theme.on-accent : Theme.text-secondary;
+        animate x { duration: 160ms; easing: ease-out; }
+        animate width { duration: 140ms; }
+    }
+}

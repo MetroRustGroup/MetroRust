@@ -1,0 +1,65 @@
+// Material 3 Expressive grouped menu surfaces & item shapes mirroring GroupedMenuItemShapes.kt.
+import { Theme } from "../theme/theme.slint";
+import { Shapes } from "../theme/shapes.slint";
+
+export component GroupedMenuContainer inherits Rectangle {
+    border-radius: Shapes.menu-group;
+    background: Theme.surface-high;
+    clip: true;
+
+    VerticalLayout {
+        padding: 4px;
+        spacing: 2px;
+        @children
+    }
+}
+
+export component GroupedMenuItemRow inherits Rectangle {
+    in property <string> label;
+    in property <string> trailing-text: "";
+    in property <bool> enabled: true;
+    in property <bool> destructive: false;
+    in property <bool> checked: false;
+    in property <bool> is-first: false;
+    in property <bool> is-last: false;
+    callback clicked();
+
+    height: 42px;
+    border-radius: (root.is-first && root.is-last) ? Shapes.menu-group : Shapes.menu-item;
+    background: root.checked
+        ? Theme.accent-container
+        : (ta.has-hover && root.enabled ? Theme.surface-hover : transparent);
+    opacity: root.enabled ? 1.0 : 0.45;
+    animate background { duration: 120ms; }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+
+        @children
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.destructive ? Theme.error : (root.checked ? Theme.accent : Theme.text-primary);
+            font-size: 13.5px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.trailing-text != "" : Text {
+            text: root.trailing-text;
+            color: Theme.text-secondary;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+}

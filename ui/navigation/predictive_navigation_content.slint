@@ -1,0 +1,12 @@
+// Predictive back gesture scale/offset container mirroring PredictiveNavigationContent.kt.
+
+export component PredictiveNavigationContent inherits Rectangle {
+    in property <float> back-progress: 0.0;
+    in property <length> corner-radius: 20px;
+
+    border-radius: root.back-progress > 0.0 ? root.corner-radius : 0px;
+    clip: true;
+    background: transparent;
+
+    @children
+}

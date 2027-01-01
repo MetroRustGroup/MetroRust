@@ -1,0 +1,36 @@
+// Lyrics AI translation toggle & status pill mirroring LyricsTranslationControl.kt.
+import { Theme } from "../../theme/theme.slint";
+
+export component LyricsTranslationControl inherits Rectangle {
+    in property <bool> translated: false;
+    in property <bool> translating: false;
+    in property <string> target-language: "";
+    callback toggle-translation();
+
+    height: 32px;
+    border-radius: 16px;
+    background: root.translated ? Theme.accent-container : (ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+    border-width: 1px;
+    border-color: root.translated ? Theme.accent : Theme.border;
+    animate background { duration: 140ms; }
+
+    ta := TouchArea {
+        enabled: !root.translating;
+        mouse-cursor: pointer;
+        clicked => { root.toggle-translation(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.translating
+                ? "Translating..."
+                : (root.translated ? "Translation: On" : "Translate");
+            color: root.translated ? Theme.accent : Theme.text-primary;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}

@@ -1,0 +1,19 @@
+// OpenRouter account sign-in/sign-out settings row mirroring OpenRouterAuthSetting.kt.
+import { Theme } from "../theme/theme.slint";
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+
+export component OpenRouterAuthSetting inherits GroupedListItem {
+    in property <bool> signed-in: false;
+    in property <string> account-label: "";
+
+    title: root.signed-in ? "OpenRouter connected" : "Connect OpenRouter";
+    subtitle: root.signed-in ? root.account-label : "Sign in for free & paid translation models";
+
+    Text {
+        text: root.signed-in ? "Disconnect" : "Sign in";
+        color: Theme.accent;
+        font-size: 12.5px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+}

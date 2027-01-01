@@ -1,0 +1,67 @@
+// Collection hero artwork + metadata card header mirroring CollectionHeader.kt.
+import { Theme } from "../theme/theme.slint";
+import { ArrowBackIcon } from "../icons/metrolist_icons.slint";
+
+export component CollectionHeader inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <string> meta-line: "";
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <bool> show-back: true;
+    callback back-clicked();
+
+    height: 172px;
+    border-radius: 20px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 18px;
+
+        if root.show-back : VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: bk-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                bk-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back-clicked(); } }
+                ArrowBackIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    tint: Theme.text-primary;
+                }
+            }
+        }
+
+        Rectangle {
+            width: 136px;
+            height: 136px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 18px;
+            background: Theme.surface;
+            clip: true;
+            if root.has-cover : Image { source: root.cover; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+            if !root.has-cover : Text { text: "♫"; color: Theme.text-muted; font-size: 42px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 6px;
+
+            Text { text: root.title; color: Theme.text-primary; font-size: 22px; font-weight: 800; overflow: elide; }
+            if root.subtitle != "" : Text { text: root.subtitle; color: Theme.accent; font-size: 13.5px; font-weight: 600; overflow: elide; }
+            if root.meta-line != "" : Text { text: root.meta-line; color: Theme.text-secondary; font-size: 12px; overflow: elide; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                @children
+            }
+        }
+    }
+}

@@ -1,0 +1,34 @@
+// Appearance settings group (theme, pure black, dynamic artwork seed, density, slider style) mirroring AppearanceSettingsRegistration.kt.
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ExpressiveSwitch } from "../components/expressive_switch.slint";
+
+export component AppearanceSettingsSection inherits VerticalLayout {
+    in-out property <bool> dynamic-color: true;
+    in-out property <bool> pure-black: false;
+    in-out property <bool> song-artwork-colors: true;
+    in property <string> density-label: "Normal";
+    in property <string> slider-style-label: "Squiggly";
+
+    callback pick-density();
+    callback pick-slider-style();
+
+    spacing: 4px;
+    GroupedListItem {
+        title: "Dynamic theme";
+        subtitle: "Adapt accent palette to artwork or system";
+        is-first: true;
+        ExpressiveSwitch { checked <=> root.dynamic-color; }
+    }
+    GroupedListItem {
+        title: "Pure black";
+        subtitle: "Use OLED #000000 surfaces in dark theme";
+        ExpressiveSwitch { checked <=> root.pure-black; }
+    }
+    GroupedListItem {
+        title: "Artwork palette";
+        subtitle: "Tint controls from active cover art";
+        ExpressiveSwitch { checked <=> root.song-artwork-colors; }
+    }
+    GroupedListItem { title: "Display density"; subtitle: root.density-label; clicked => { root.pick-density(); } }
+    GroupedListItem { title: "Player slider style"; subtitle: root.slider-style-label; is-last: true; clicked => { root.pick-slider-style(); } }
+}

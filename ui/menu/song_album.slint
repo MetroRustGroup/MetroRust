@@ -1,0 +1,10 @@
+// Song album navigation row mirroring SongAlbum.kt.
+import { Theme } from "../theme/theme.slint";
+import { GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+
+export component SongAlbumAction inherits GroupedMenuItemRow {
+    in property <string> album-title: "";
+    label: "Go to album";
+    trailing-text: root.album-title;
+    enabled: root.album-title != "";
+}

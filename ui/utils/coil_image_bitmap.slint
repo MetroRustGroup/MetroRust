@@ -1,0 +1,28 @@
+// Prepared artwork surface helper mirroring CoilImageBitmap.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component PreparedBitmapImage inherits Rectangle {
+    in property <image> bitmap;
+    in property <bool> has-bitmap: false;
+    in property <length> corner-radius: 12px;
+    in property <string> fallback-symbol: "♪";
+
+    border-radius: root.corner-radius;
+    background: Theme.surface-high;
+    clip: true;
+
+    if root.has-bitmap : Image {
+        source: root.bitmap;
+        width: 100%;
+        height: 100%;
+        image-fit: ImageFit.cover;
+    }
+
+    if !root.has-bitmap : Text {
+        text: root.fallback-symbol;
+        color: Theme.text-muted;
+        font-size: min(root.width, root.height) * 0.4;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

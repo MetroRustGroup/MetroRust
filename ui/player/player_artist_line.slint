@@ -1,0 +1,59 @@
+// Player clickable artist line + explicit badge mirroring PlayerArtistLine.kt.
+import { Theme } from "../theme/theme.slint";
+import { ExplicitStatusIcon } from "../icons/song_status_icons.slint";
+
+export component PlayerArtistLine inherits Rectangle {
+    in property <string> artist-text: "";
+    in property <bool> is-explicit: false;
+    in property <bool> clickable: true;
+    in property <length> font-size: 15px;
+    in property <color> text-color: #e0e0e8;
+    callback artist-clicked();
+
+    height: 24px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+
+        if root.is-explicit : VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 3px;
+                background: #ffffff20;
+
+                ExplicitStatusIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 10px;
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+            clip: true;
+
+            ta := TouchArea {
+                enabled: root.clickable && root.artist-text != "";
+                mouse-cursor: pointer;
+                clicked => { root.artist-clicked(); }
+            }
+
+            Text {
+                width: 100%;
+                text: root.artist-text != "" ? root.artist-text : "Unknown Artist";
+                color: ta.has-hover && root.clickable ? Theme.accent : root.text-color;
+                font-size: root.font-size;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+                animate color { duration: 120ms; }
+            }
+        }
+    }
+}

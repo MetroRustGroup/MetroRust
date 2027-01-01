@@ -1,0 +1,8 @@
+// Playlist YouTube Music sync menu action mirroring PlaylistSyncAction.kt.
+import { GroupedMenuItemRow } from "grouped_menu_item_shapes.slint";
+
+export component PlaylistSyncAction inherits GroupedMenuItemRow {
+    in property <bool> syncing: false;
+    label: root.syncing ? "Syncing playlist..." : "Sync playlist";
+    enabled: !root.syncing;
+}

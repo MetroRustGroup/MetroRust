@@ -1,0 +1,46 @@
+// Song technical & library details sheet content mirroring SongDetailsContent.kt.
+import { Theme } from "../theme/theme.slint";
+
+export struct SongDetailsMetadata {
+    title: string,
+    artists: string,
+    album: string,
+    media-id: string,
+    itag: int,
+    mime-type: string,
+    bitrate-kbps: int,
+    sample-rate-hz: int,
+    loudness-db: string,
+    file-size-text: string,
+}
+
+export component SongDetailsContent inherits Rectangle {
+    in property <SongDetailsMetadata> details;
+    background: Theme.surface-high;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+
+        Text { text: "Details"; color: Theme.text-primary; font-size: 16px; font-weight: 700; }
+
+        for row in [
+            { k: "Title", v: root.details.title },
+            { k: "Artist", v: root.details.artists },
+            { k: "Album", v: root.details.album },
+            { k: "Media ID", v: root.details.media-id },
+            { k: "Format", v: root.details.mime-type + (root.details.itag > 0 ? " (" + root.details.itag + ")" : "") },
+            { k: "Bitrate", v: root.details.bitrate-kbps > 0 ? root.details.bitrate-kbps + " kbps" : "-" },
+            { k: "Sample rate", v: root.details.sample-rate-hz > 0 ? root.details.sample-rate-hz + " Hz" : "-" },
+            { k: "Loudness", v: root.details.loudness-db },
+            { k: "Size", v: root.details.file-size-text },
+        ] : HorizontalLayout {
+            spacing: 12px;
+            Text { width: 96px; text: row.k; color: Theme.text-muted; font-size: 12px; }
+            Text { horizontal-stretch: 1; text: row.v != "" ? row.v : "-"; color: Theme.text-primary; font-size: 12.5px; overflow: elide; }
+        }
+    }
+}

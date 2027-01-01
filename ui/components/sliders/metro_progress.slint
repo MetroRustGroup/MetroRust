@@ -1,0 +1,56 @@
+// Metro-styled linear progress slider mirroring MetroProgress.kt.
+import { Theme } from "../../theme/theme.slint";
+
+export component MetroProgressSlider inherits Rectangle {
+    in property <float> value: 0.0;
+    in property <bool> enabled: true;
+    in property <color> active-color: Theme.accent;
+    in property <color> track-color: #ffffff30;
+    callback seek-to(float);
+
+    height: 24px;
+    background: transparent;
+
+    property <float> clamped: clamp(root.value, 0.0, 1.0);
+
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 100%;
+        height: ta.has-hover ? 6px : 4px;
+        border-radius: 3px;
+        background: root.track-color;
+        animate height { duration: 120ms; }
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * root.clamped;
+            height: 100%;
+            border-radius: 3px;
+            background: root.active-color;
+        }
+    }
+
+    Rectangle {
+        x: max(0px, min(parent.width - self.width, parent.width * root.clamped - self.width / 2));
+        y: (parent.height - self.height) / 2;
+        width: ta.has-hover || ta.pressed ? 14px : 10px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.active-color;
+        animate width { duration: 120ms; }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.seek-to(clamp(self.mouse-x / root.width, 0.0, 1.0));
+        }
+        moved => {
+            if (self.pressed) {
+                root.seek-to(clamp(self.mouse-x / root.width, 0.0, 1.0));
+            }
+        }
+    }
+}

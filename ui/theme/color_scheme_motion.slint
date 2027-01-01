@@ -1,0 +1,11 @@
+// Expressive color scheme transition parameters mirroring ColorSchemeMotion.kt.
+
+export global ColorSchemeMotion {
+    out property <duration> scheme-transition-duration: 380ms;
+    out property <duration> quick-transition-duration: 180ms;
+    in-out property <bool> reduced-motion: false;
+
+    pure public function resolved-duration(base: duration) -> duration {
+        return self.reduced-motion ? 0ms : base;
+    }
+}

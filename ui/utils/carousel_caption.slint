@@ -1,0 +1,34 @@
+// Carousel caption container mirroring CarouselCaption.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component CarouselCaption inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <float> reveal-fraction: 1.0;
+
+    height: 44px;
+    background: @linear-gradient(180deg, transparent 0%, #000000c8 100%);
+    opacity: clamp(root.reveal-fraction, 0.0, 1.0);
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-bottom: 8px;
+        alignment: end;
+        spacing: 1px;
+
+        Text {
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: 13px;
+            font-weight: 700;
+            overflow: elide;
+        }
+        if root.subtitle != "" : Text {
+            text: root.subtitle;
+            color: Theme.text-secondary;
+            font-size: 11px;
+            overflow: elide;
+        }
+    }
+}

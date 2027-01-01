@@ -1,0 +1,12 @@
+// Player portrait/landscape breakpoint logic mirroring PlayerLayoutMode.kt.
+
+export global PlayerLayoutPolicy {
+    out property <length> landscape-min-width: 600px;
+    out property <length> landscape-min-height: 320px;
+
+    pure public function is-landscape(width: length, height: length, two-panes-large-portrait: bool) -> bool {
+        return width >= self.landscape-min-width
+            && height >= self.landscape-min-height
+            && (width > height || two-panes-large-portrait);
+    }
+}

@@ -1,0 +1,13 @@
+// Podcast card quick search & save helpers mirroring PodcastSearchActions.kt.
+import { GroupedMenuContainer, GroupedMenuItemRow } from "../menu/grouped_menu_item_shapes.slint";
+
+export component PodcastSearchActions inherits GroupedMenuContainer {
+    in property <bool> is-saved: false;
+    callback play-podcast();
+    callback toggle-save();
+    callback share-podcast();
+
+    GroupedMenuItemRow { label: "Play"; is-first: true; clicked => { root.play-podcast(); } }
+    GroupedMenuItemRow { label: root.is-saved ? "Remove from library" : "Save podcast"; checked: root.is-saved; clicked => { root.toggle-save(); } }
+    GroupedMenuItemRow { label: "Share"; is-last: true; clicked => { root.share-podcast(); } }
+}

@@ -1,0 +1,46 @@
+// Hidden home items undo snackbar mirroring HiddenHomeItemsSnackbar.kt.
+import { Theme } from "../theme/theme.slint";
+
+export component HiddenHomeItemsSnackbar inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> message: "Hidden from home feed";
+    callback undo();
+    callback dismiss();
+
+    visible: root.open;
+    height: 48px;
+    border-radius: 14px;
+    background: Theme.surface-high;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #00000080;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.message;
+            color: Theme.text-primary;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle {
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 15px;
+            background: ta.has-hover ? Theme.accent : Theme.accent-container;
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.undo(); root.dismiss(); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Text { text: "Undo"; color: ta.has-hover ? Theme.on-accent : Theme.accent; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+    }
+}

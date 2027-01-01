@@ -1,0 +1,10 @@
+// Ambient visual-work active gate mirroring VisualWork.kt.
+
+export global VisualWorkState {
+    in-out property <bool> active: true;
+    in-out property <bool> reduced-motion: false;
+
+    pure public function should-animate() -> bool {
+        return self.active && !self.reduced-motion;
+    }
+}

@@ -1,0 +1,41 @@
+// Database & preferences backup/restore settings page mirroring BackupRestorePage.kt.
+import { Theme } from "../theme/theme.slint";
+import { GroupedListItem } from "../components/grouped_list_item.slint";
+import { ArrowBackIcon } from "../icons/metrolist_icons.slint";
+
+export component BackupRestorePage inherits Rectangle {
+    in property <string> status-text: "";
+    in property <bool> busy: false;
+
+    callback back-clicked();
+    callback create-backup();
+    callback restore-backup();
+    callback import-playlist();
+
+    background: transparent;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.surface-high;
+                b-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back-clicked(); } }
+                ArrowBackIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 18px; tint: Theme.text-primary; }
+            }
+            Text { text: "Backup & restore"; color: Theme.text-primary; font-size: 20px; font-weight: 800; vertical-alignment: center; }
+        }
+
+        GroupedListItem { title: "Backup"; subtitle: "Export songs, playlists, history and settings"; is-first: true; enabled: !root.busy; clicked => { root.create-backup(); } }
+        GroupedListItem { title: "Restore"; subtitle: "Import from a Metrolist / MetroRust backup"; enabled: !root.busy; clicked => { root.restore-backup(); } }
+        GroupedListItem { title: "Import external playlist"; subtitle: "CSV, M3U, Spotify, Apple Music, Tidal, Deezer"; is-last: true; enabled: !root.busy; clicked => { root.import-playlist(); } }
+
+        if root.status-text != "" : Text { text: root.status-text; color: Theme.accent; font-size: 12.5px; font-weight: 600; }
+    }
+}
