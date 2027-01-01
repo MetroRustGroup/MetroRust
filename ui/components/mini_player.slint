@@ -1,3 +1,4 @@
+// 1:1 Slint port of Metrolist desktop Player.kt (StandardBottomPlayer).
 import { Theme } from "../theme/theme.slint";
 import { SeekBar } from "sliders/playback_progress_slider.slint";
 import { MiniPlayerActions } from "mini_player_actions.slint";
@@ -9,7 +10,36 @@ import {
     FullscreenIcon,
 } from "../icons/metrolist_icons.slint";
 
+component ChevronGlyph inherits Path {
+    in property <bool> rotated: false;
+    in property <color> tint: #ffffff;
+    in property <length> size: 20px;
+    width: root.size;
+    height: root.size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: root.tint;
+    commands: root.rotated
+        ? "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"
+        : "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z";
+}
+
+component CompactPlayPauseGlyph inherits Path {
+    in property <bool> is-paused: true;
+    in property <color> tint: Theme.on-accent;
+    in property <length> size: 20px;
+    width: root.size;
+    height: root.size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: root.tint;
+    commands: root.is-paused
+        ? "M8 5v14l11-7z"
+        : "M6 19h4V5H6v14zm8-14v14h4V5h-4z";
+}
+
 export component MiniPlayer inherits Rectangle {
+    // Existing bindings (100% compatible with ui/app.slint)
     in property <string> current-video-id: "";
     in property <string> now-playing: "Nothing playing";
     in property <string> artist-text: "";
@@ -30,8 +60,20 @@ export component MiniPlayer inherits Rectangle {
     in property <int> side-panel-tab: 0;
     in property <bool> show-volume-popup: false;
 
+    // Optional 1:1 Player.kt parity props (safe defaults)
+    in property <bool> is-live: false;
+    in property <bool> is-loading: false;
+    in property <bool> is-reconnecting: false;
+    in property <bool> is-explicit: false;
+    in property <bool> is-crossfading: false;
+    in property <bool> is-listen-together-guest: false;
+    in property <bool> swap-controls: false;
+    in property <bool> menu-open: false;
+    in property <bool> has-more-menu: false;
+
     callback open-fullscreen();
     callback toggle-like();
+    callback open-more-menu();
     callback prev-track();
     callback toggle-pause();
     callback next-track();
@@ -41,92 +83,156 @@ export component MiniPlayer inherits Rectangle {
     callback toggle-shuffle();
     callback cycle-repeat();
     callback toggle-volume-popup();
+    callback volume-changed(float);
+    callback toggle-mute();
+
+    // Breakpoints matching StandardBottomPlayer in Player.kt
+    property <bool> is-compact: self.width < 600px;
+    property <bool> is-medium: self.width >= 600px && self.width < 960px;
+    property <bool> is-wide: self.width >= 960px;
+
+    property <bool> has-track: root.current-video-id != "";
+    property <bool> controls-enabled: !root.is-listen-together-guest;
+    property <bool> effective-can-seek: root.can-seek && root.controls-enabled && !root.is-live && root.duration-secs > 0;
+    property <float> max-progress: root.is-crossfading ? 0.995 : 1.0;
+    property <bool> is-muted: root.volume <= 0.01;
+
+    property <length> h-pad: root.is-wide ? 24px : 16px;
+    property <length> section-gap: root.is-wide ? 16px : 8px;
+    property <length> cover-size: root.is-compact ? 44px : 48px;
+    property <length> controls-btn-h: root.is-compact ? 40px : (root.is-medium ? 44px : 52px);
+    property <length> controls-max-w: root.is-medium ? 220px : 280px;
+    property <length> timer-min-w: root.duration-secs >= 3600 ? 54px : 52px;
 
     pure function format-secs(total: int) -> string {
-        return floor(total / 60) + ":" + (mod(total, 60) < 10 ? "0" : "") + mod(total, 60);
+        return total <= 0
+            ? "0:00"
+            : (total >= 3600
+                ? floor(total / 3600) + ":"
+                    + (mod(floor(total / 60), 60) < 10 ? "0" : "") + mod(floor(total / 60), 60) + ":"
+                    + (mod(total, 60) < 10 ? "0" : "") + mod(total, 60)
+                : floor(total / 60) + ":" + (mod(total, 60) < 10 ? "0" : "") + mod(total, 60));
     }
 
-    height: 92px;
+    height: root.is-reconnecting ? 108px : 92px;
     background: Theme.player-bg;
+    clip: true;
     animate background { duration: 350ms; easing: ease-out; }
 
     VerticalLayout {
-        padding-left: 18px;
-        padding-right: 18px;
-        padding-top: 8px;
-        padding-bottom: 10px;
-        spacing: 6px;
+        padding-top: 2px;
+        padding-bottom: 8px;
+        spacing: 2px;
 
-        // Top Linear Progress Slider
+        // Top progress row (StandardPlayerProgress in Player.kt)
         HorizontalLayout {
-            spacing: 10px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 14px;
 
-            Text {
+            if root.is-live : VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    height: 18px;
+                    border-radius: 4px;
+                    background: #e53935;
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+
+                        Text {
+                            text: "LIVE";
+                            color: #ffffff;
+                            font-size: 10px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            if !root.is-live : Text {
                 text: seek.scrubbing
-                    ? root.format-secs(round(seek.display-progress * root.duration-secs))
+                    ? root.format-secs(round(clamp(seek.display-progress, 0.0, 1.0) * max(0, root.duration-secs)))
                     : root.elapsed-text;
                 color: Theme.text-muted;
                 font-size: 11px;
                 vertical-alignment: center;
-                width: 34px;
-                horizontal-alignment: right;
+                horizontal-alignment: center;
+                min-width: root.timer-min-w;
             }
 
             VerticalLayout {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 alignment: center;
 
                 seek := SeekBar {
-                    progress: root.progress;
-                    interactive: root.can-seek;
+                    progress: root.is-live ? 1.0 : clamp(root.progress, 0.0, root.max-progress);
+                    interactive: root.effective-can-seek;
                     track-color: #ffffff30;
-                    fill-color: #ffffff;
+                    fill-color: root.is-live ? Theme.accent : #ffffff;
                     thumb-color: #ffffff;
-                    always-show-thumb: true;
-                    seek-requested(ratio) => { root.seek-to(ratio); }
+                    always-show-thumb: root.effective-can-seek;
+                    seek-requested(ratio) => {
+                        if (root.effective-can-seek) {
+                            root.seek-to(clamp(ratio, 0.0, 1.0));
+                        }
+                    }
                 }
             }
 
             Text {
-                text: root.total-text;
+                text: root.is-live ? root.elapsed-text : root.total-text;
                 color: Theme.text-muted;
                 font-size: 11px;
                 vertical-alignment: center;
-                width: 34px;
+                horizontal-alignment: center;
+                min-width: root.timer-min-w;
             }
         }
 
-        // Bottom Controls Row
-        HorizontalLayout {
-            spacing: 14px;
+        if root.is-reconnecting : Text {
+            text: "Reconnecting...";
+            color: Theme.text-primary;
+            font-size: 11px;
+            horizontal-alignment: center;
+        }
+
+        // Compact layout (< 600px) matching Player.kt
+        if root.is-compact : HorizontalLayout {
             vertical-stretch: 1;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
 
-            // Left: Artwork + Title/Artist + Actions
-            HorizontalLayout {
+            Rectangle {
                 horizontal-stretch: 1;
-                min-width: 190px;
-                spacing: 8px;
+                min-width: 0px;
+                border-radius: 10px;
+                background: (root.has-track && info-c-ta.has-hover) ? #ffffff10 : transparent;
+                clip: true;
+                animate background { duration: 150ms; }
 
-                Rectangle {
-                    horizontal-stretch: 1;
-                    border-radius: 10px;
-                    background: info-ta.has-hover ? #ffffff10 : transparent;
-                    animate background { duration: 150ms; }
+                info-c-ta := TouchArea {
+                    enabled: root.has-track;
+                    mouse-cursor: root.has-track ? pointer : default;
+                    clicked => { root.open-fullscreen(); }
+                }
 
-                    info-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.open-fullscreen(); }
-                    }
+                HorizontalLayout {
+                    padding-left: 2px;
+                    padding-right: 4px;
+                    spacing: 8px;
 
-                    HorizontalLayout {
-                        padding-left: 4px;
-                        padding-right: 8px;
-                        spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
 
                         Rectangle {
-                            width: 46px;
-                            height: 46px;
-                            y: (parent.height - self.height) / 2;
+                            width: root.cover-size;
+                            height: root.cover-size;
                             border-radius: 8px;
                             background: Theme.surface-high;
                             clip: true;
@@ -140,123 +246,431 @@ export component MiniPlayer inherits Rectangle {
                             if !root.has-cover : Text {
                                 text: "♪";
                                 color: Theme.text-muted;
-                                font-size: 19px;
+                                font-size: 18px;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
+                            }
+                            Rectangle {
+                                width: 100%;
+                                height: 100%;
+                                background: #00000099;
+                                opacity: (root.has-track && info-c-ta.has-hover) ? 1.0 : 0.0;
+                                animate opacity { duration: 120ms; }
+
+                                ChevronGlyph {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    size: 20px;
+                                    tint: #ffffff;
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            text: root.now-playing;
+                            color: Theme.text-primary;
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: start;
+
+                            if root.is-explicit : VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 14px;
+                                    height: 14px;
+                                    border-radius: 3px;
+                                    background: #ffffff28;
+                                    Text {
+                                        text: "E";
+                                        color: Theme.text-secondary;
+                                        font-size: 9px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.artist-text != "" ? root.artist-text : root.status-text;
+                                color: Theme.text-secondary;
+                                font-size: 11.5px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.has-track : VerticalLayout {
+                alignment: center;
+
+                MiniPlayerActions {
+                    visible-actions: root.has-track;
+                    is-liked: root.is-liked;
+                    like-clicked => { root.toggle-like(); }
+                    more-clicked => {
+                        if (root.has-more-menu) {
+                            root.open-more-menu();
+                        } else {
+                            root.open-fullscreen();
+                        }
+                    }
+                }
+            }
+
+            if root.controls-enabled : VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: cp-ta.pressed ? Theme.accent.darker(0.12) : Theme.accent;
+                    animate background { duration: 120ms; }
+
+                    cp-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-pause(); }
+                    }
+
+                    if root.is-loading : Text {
+                        text: "…";
+                        color: Theme.on-accent;
+                        font-size: 16px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    if !root.is-loading : CompactPlayPauseGlyph {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 20px;
+                        is-paused: root.is-paused;
+                        tint: Theme.on-accent;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: root.menu-open
+                        ? Theme.accent
+                        : (cm-ta.pressed ? #ffffff50 : (cm-ta.has-hover ? #ffffff44 : #ffffff38));
+                    animate background { duration: 120ms; }
+
+                    cm-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (root.has-more-menu) {
+                                root.open-more-menu();
+                            } else if (root.has-track) {
+                                root.open-fullscreen();
+                            }
+                        }
+                    }
+
+                    ChevronGlyph {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 20px;
+                        rotated: root.menu-open;
+                        tint: root.menu-open ? Theme.on-accent : #ffffff;
+                    }
+                }
+            }
+        }
+
+        // Medium & Wide layout (>= 600px) matching Player.kt
+        if !root.is-compact : HorizontalLayout {
+            vertical-stretch: 1;
+            padding-left: root.h-pad;
+            padding-right: root.h-pad;
+            spacing: root.section-gap;
+
+            // Left controls slot when swap-controls == true
+            if root.swap-controls && root.controls-enabled : HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    PlayerPrimaryControls {
+                        width: root.controls-max-w;
+                        button-height: root.controls-btn-h;
+                        compact: !root.is-wide;
+                        is-paused: root.is-paused;
+                        prev-clicked => { root.prev-track(); }
+                        play-pause-clicked => { root.toggle-pause(); }
+                        next-clicked => { root.next-track(); }
+                    }
+                }
+            }
+
+            // Song info section (artwork with hover-to-expand overlay + title/artist + wide actions)
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 12px;
+                alignment: root.swap-controls ? center : start;
+
+                Rectangle {
+                    horizontal-stretch: root.swap-controls ? 0 : 1;
+                    min-width: 0px;
+                    border-radius: 10px;
+                    background: (root.has-track && info-ta.has-hover) ? #ffffff10 : transparent;
+                    clip: true;
+                    animate background { duration: 150ms; }
+
+                    info-ta := TouchArea {
+                        enabled: root.has-track;
+                        mouse-cursor: root.has-track ? pointer : default;
+                        clicked => { root.open-fullscreen(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 8px;
+                        spacing: 10px;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                width: root.cover-size;
+                                height: root.cover-size;
+                                border-radius: 8px;
+                                background: Theme.surface-high;
+                                clip: true;
+
+                                if root.has-cover : Image {
+                                    source: root.artwork;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: ImageFit.cover;
+                                }
+                                if !root.has-cover : Text {
+                                    text: "♪";
+                                    color: Theme.text-muted;
+                                    font-size: 19px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    width: 100%;
+                                    height: 100%;
+                                    background: #00000099;
+                                    opacity: (root.has-track && info-ta.has-hover) ? 1.0 : 0.0;
+                                    animate opacity { duration: 120ms; }
+
+                                    ChevronGlyph {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        size: 22px;
+                                        tint: #ffffff;
+                                    }
+                                }
                             }
                         }
 
                         VerticalLayout {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             alignment: center;
                             spacing: 2px;
 
                             Text {
                                 text: root.now-playing;
                                 color: Theme.text-primary;
-                                font-size: 14px;
+                                font-size: root.is-wide ? 15px : 14px;
                                 font-weight: 600;
                                 overflow: elide;
                             }
-                            Text {
-                                text: root.artist-text != "" ? root.artist-text : root.status-text;
-                                color: Theme.text-secondary;
-                                font-size: 12px;
-                                overflow: elide;
+
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+
+                                if root.is-explicit : VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 14px;
+                                        height: 14px;
+                                        border-radius: 3px;
+                                        background: #ffffff28;
+                                        Text {
+                                            text: "E";
+                                            color: Theme.text-secondary;
+                                            font-size: 9px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.artist-text != "" ? root.artist-text : root.status-text;
+                                    color: Theme.text-secondary;
+                                    font-size: root.is-wide ? 13px : 12px;
+                                    overflow: elide;
+                                }
                             }
                         }
                     }
                 }
 
-                MiniPlayerActions {
-                    y: (parent.height - self.height) / 2;
-                    visible-actions: root.current-video-id != "";
-                    is-liked: root.is-liked;
-                    like-clicked => { root.toggle-like(); }
-                    more-clicked => { root.open-fullscreen(); }
+                if root.is-wide : VerticalLayout {
+                    alignment: center;
+
+                    MiniPlayerActions {
+                        visible-actions: root.has-track;
+                        is-liked: root.is-liked;
+                        like-clicked => { root.toggle-like(); }
+                        more-clicked => {
+                            if (root.has-more-menu) {
+                                root.open-more-menu();
+                            } else if (root.has-track) {
+                                root.open-fullscreen();
+                            }
+                        }
+                    }
                 }
             }
 
-            // Center: M3 Expressive Morphing Prev + Play/Pause Pill + Next
-            PlayerPrimaryControls {
-                width: 224px;
-                y: (parent.height - self.height) / 2;
-                button-height: 44px;
-                compact: true;
-                is-paused: root.is-paused;
-                prev-clicked => { root.prev-track(); }
-                play-pause-clicked => { root.toggle-pause(); }
-                next-clicked => { root.next-track(); }
+            // Default centered controls slot when swap-controls == false
+            if !root.swap-controls && root.controls-enabled : VerticalLayout {
+                alignment: center;
+
+                PlayerPrimaryControls {
+                    width: root.controls-max-w;
+                    button-height: root.controls-btn-h;
+                    compact: !root.is-wide;
+                    is-paused: root.is-paused;
+                    prev-clicked => { root.prev-track(); }
+                    play-pause-clicked => { root.toggle-pause(); }
+                    next-clicked => { root.next-track(); }
+                }
             }
 
-            // Right: Connected [Queue | Shuffle | Lyrics | Repeat] + Volume + Fullscreen
+            // Right actions: Connected [Queue | Shuffle | Lyrics | Repeat] + Volume + Fullscreen
             HorizontalLayout {
                 horizontal-stretch: 1;
-                min-width: 256px;
+                min-width: 0px;
                 alignment: end;
                 spacing: 6px;
 
-                PlayerConnectedButtonGroup {
-                    y: (parent.height - self.height) / 2;
-                    is-queue-active: root.show-side-panel && root.side-panel-tab == 0;
-                    is-shuffled: root.shuffle-enabled;
-                    is-lyrics-active: root.show-side-panel && root.side-panel-tab == 1;
-                    repeat-mode: root.repeat-mode;
-                    touch-target: 36px;
-                    compact: true;
-                    queue-clicked => { root.toggle-queue-panel(); }
-                    shuffle-clicked => { root.toggle-shuffle(); }
-                    lyrics-clicked => { root.toggle-lyrics-panel(); }
-                    repeat-clicked => { root.cycle-repeat(); }
-                }
+                VerticalLayout {
+                    alignment: center;
 
-                Rectangle {
-                    width: 36px;
-                    height: 36px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 18px;
-                    background: root.show-volume-popup
-                        ? #ffffff
-                        : (vol-ta.pressed ? #ffffff50 : (vol-ta.has-hover ? #ffffff44 : #ffffff38));
-                    animate background { duration: 150ms; }
-
-                    vol-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-volume-popup(); }
-                    }
-
-                    if root.volume >= 1 : VolumeUpIcon {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        size: 18px;
-                        tint: root.show-volume-popup ? #121212 : #ffffff;
-                    }
-                    if root.volume < 1 : VolumeOffIcon {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        size: 18px;
-                        tint: root.show-volume-popup ? #121212 : #ffffff;
+                    PlayerConnectedButtonGroup {
+                        is-queue-active: root.show-side-panel && root.side-panel-tab == 0;
+                        is-shuffled: root.shuffle-enabled;
+                        is-lyrics-active: root.show-side-panel && root.side-panel-tab == 1;
+                        repeat-mode: root.repeat-mode;
+                        touch-target: 36px;
+                        compact: true;
+                        queue-clicked => { root.toggle-queue-panel(); }
+                        shuffle-clicked => { root.toggle-shuffle(); }
+                        lyrics-clicked => { root.toggle-lyrics-panel(); }
+                        repeat-clicked => { root.cycle-repeat(); }
                     }
                 }
 
-                Rectangle {
-                    width: 36px;
-                    height: 36px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 18px;
-                    background: fs-ta.pressed ? #ffffff50 : (fs-ta.has-hover ? #ffffff44 : #ffffff38);
-                    animate background { duration: 150ms; }
+                // Volume button: left-click popup, right-click mute, wheel +-5%
+                VerticalLayout {
+                    alignment: center;
 
-                    fs-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.open-fullscreen(); }
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: root.show-volume-popup
+                            ? #ffffff
+                            : (vol-ta.pressed ? #ffffff50 : (vol-ta.has-hover ? #ffffff44 : #ffffff38));
+                        animate background { duration: 150ms; }
+
+                        vol-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.toggle-volume-popup(); }
+                            pointer-event(ev) => {
+                                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                                    root.toggle-mute();
+                                }
+                            }
+                            scroll-event(ev) => {
+                                if (abs(ev.delta-y) > 0px) {
+                                    root.volume-changed(
+                                        clamp(root.volume + (ev.delta-y > 0px ? 5.0 : -5.0), 0.0, 100.0)
+                                    );
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
+
+                        VolumeUpIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            visible: !root.is-muted;
+                            size: 18px;
+                            tint: root.show-volume-popup ? #121212 : #ffffff;
+                        }
+                        VolumeOffIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            visible: root.is-muted;
+                            size: 18px;
+                            tint: root.show-volume-popup ? #121212 : #ffffff;
+                        }
                     }
+                }
 
-                    FullscreenIcon {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        size: 18px;
-                        tint: #ffffff;
+                VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: !root.has-track
+                            ? #ffffff20
+                            : (fs-ta.pressed ? #ffffff50 : (fs-ta.has-hover ? #ffffff44 : #ffffff38));
+                        animate background { duration: 150ms; }
+
+                        fs-ta := TouchArea {
+                            enabled: root.has-track;
+                            mouse-cursor: root.has-track ? pointer : default;
+                            clicked => { root.open-fullscreen(); }
+                        }
+
+                        FullscreenIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            size: 18px;
+                            tint: root.has-track ? #ffffff : #ffffff66;
+                        }
                     }
                 }
             }
