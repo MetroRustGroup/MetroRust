@@ -18,25 +18,51 @@ const MAX_BROWSE_BYTES: usize = 8 * 1024 * 1024;
 pub struct YouTubeBrowseOperations;
 
 impl YouTubeBrowseOperations {
+    pub fn response_visitor_data(raw: &Map<String, Value>) -> Option<String> {
+        raw.get("responseContext")
+            .and_then(|rc| rc.get("visitorData"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    }
+
     pub async fn browse_raw(
         browse_id: Option<&str>,
         params: Option<&str>,
         continuation: Option<&str>,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<Map<String, Value>, String> {
+        Self::browse_raw_with_visitor(browse_id, params, continuation, None, session).await
+    }
+
+    pub async fn browse_raw_with_visitor(
+        browse_id: Option<&str>,
+        params: Option<&str>,
+        continuation: Option<&str>,
+        visitor_data: Option<&str>,
+        session: Option<&YouTubeAuthSession>,
+    ) -> Result<Map<String, Value>, String> {
         ensure_allowed_by_offline_mode("music.youtube.com").map_err(|e| e.to_string())?;
+        let effective_visitor = visitor_data
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                session
+                    .and_then(|s| s.visitor_data.as_deref())
+                    .filter(|s| !s.is_empty())
+            });
+        let mut client = json!({
+            "clientName": "WEB_REMIX",
+            "clientVersion": "1.20260101.01.00",
+            "hl": "en",
+            "gl": "US",
+        });
+        if let Some(visitor) = effective_visitor {
+            if let Some(obj) = client.as_object_mut() {
+                obj.insert("visitorData".to_string(), json!(visitor));
+            }
+        }
         let mut body = serde_json::Map::new();
-        body.insert(
-            "context".to_string(),
-            json!({
-                "client": {
-                    "clientName": "WEB_REMIX",
-                    "clientVersion": "1.20260101.01.00",
-                    "hl": "en",
-                    "gl": "US",
-                }
-            }),
-        );
+        body.insert("context".to_string(), json!({ "client": client }));
         if let Some(id) = browse_id {
             body.insert("browseId".to_string(), json!(id));
         }
@@ -51,44 +77,85 @@ impl YouTubeBrowseOperations {
 
         let body_json = serde_json::to_string(&Value::Object(body))
             .map_err(|e| format!("Browse serialize error: {e}"))?;
-        let mut req = shared_http()
-            .post(&url)
-            .header("origin", "https://music.youtube.com")
-            .header("x-origin", "https://music.youtube.com")
-            .header("referer", "https://music.youtube.com/")
-            .header("content-type", "application/json")
-            .body(body_json);
-        if let Some(sess) = session {
-            req = req
-                .header("cookie", &sess.cookie)
-                .header("x-goog-authuser", sess.auth_user_clean());
-            if let Some(visitor) = sess.visitor_data.as_deref().filter(|s| !s.is_empty()) {
+
+        let mut last_err = String::new();
+        for attempt in 0..2 {
+            let mut req = shared_http()
+                .post(&url)
+                .header("origin", "https://music.youtube.com")
+                .header("x-origin", "https://music.youtube.com")
+                .header("referer", "https://music.youtube.com/")
+                .header("content-type", "application/json")
+                .body(body_json.clone());
+            if let Some(visitor) = effective_visitor {
                 req = req.header("x-goog-visitor-id", visitor);
             }
-            if let Some(auth) = sess.authorization_header("https://music.youtube.com") {
-                req = req.header("authorization", auth);
+            if let Some(sess) = session {
+                req = req
+                    .header("cookie", &sess.cookie)
+                    .header("x-goog-authuser", sess.auth_user_clean());
+                if let Some(auth) = sess.authorization_header("https://music.youtube.com") {
+                    req = req.header("authorization", auth);
+                }
             }
+            match req.send().await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status.is_success() {
+                        let text = body_as_text_limited(resp, MAX_BROWSE_BYTES)
+                            .await
+                            .map_err(|e| format!("Browse body read error: {e}"))?
+                            .ok_or_else(|| "Browse response exceeded byte limit".to_string())?;
+                        return decode_youtube_json(&text)
+                            .map_err(|e| format!("Browse JSON decode error: {e}"));
+                    }
+                    last_err = format!("Browse failed with HTTP {status}");
+                    if !status.is_server_error() || attempt == 1 {
+                        return Err(last_err);
+                    }
+                }
+                Err(e) => {
+                    last_err = format!("Browse HTTP error: {e}");
+                    if attempt == 1 {
+                        return Err(last_err);
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| format!("Browse HTTP error: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("Browse failed with HTTP {}", resp.status()));
-        }
-        let text = body_as_text_limited(resp, MAX_BROWSE_BYTES)
-            .await
-            .map_err(|e| format!("Browse body read error: {e}"))?
-            .ok_or_else(|| "Browse response exceeded byte limit".to_string())?;
-        decode_youtube_json(&text).map_err(|e| format!("Browse JSON decode error: {e}"))
+        Err(last_err)
+    }
+
+    pub async fn get_home_page(
+        params: Option<&str>,
+        continuation: Option<&str>,
+        visitor_data: Option<&str>,
+        session: Option<&YouTubeAuthSession>,
+    ) -> Result<(HomePageData, Option<String>), String> {
+        let browse_id = if continuation.is_some() {
+            None
+        } else {
+            Some("FEmusic_home")
+        };
+        let raw = Self::browse_raw_with_visitor(
+            browse_id,
+            params,
+            continuation,
+            visitor_data,
+            session,
+        )
+        .await?;
+        let next_visitor = Self::response_visitor_data(&raw)
+            .or_else(|| visitor_data.map(ToString::to_string));
+        Ok((YouTubeResponseParser::parse_home_page(&raw), next_visitor))
     }
 
     pub async fn get_home(
         params: Option<&str>,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<HomePageData, String> {
-        let raw = Self::browse_raw(Some("FEmusic_home"), params, None, session).await?;
-        Ok(YouTubeResponseParser::parse_home_page(&raw))
+        let (page, _) = Self::get_home_page(params, None, None, session).await?;
+        Ok(page)
     }
 
     pub async fn get_browse(

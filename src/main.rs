@@ -868,7 +868,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         if let Some(ui) = ui_chip.upgrade() {
             ui.set_home_section_open(false);
-            ui.set_is_loading_home(true);
+            ui.set_is_loading_shelves(true);
             ui.set_status_text(if title.is_empty() {
                 "Loading home feed...".into()
             } else {
@@ -1623,7 +1623,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 *guard = tracks;
                             }
                             ui.set_home_tracks(ModelRc::new(VecModel::from(ui_items)));
-                            ui.set_is_loading_home(false);
+                            // Keep is_loading_home true until HomePageLoaded renders shelves unless no shelves exist
+                            if ui.get_home_shelves().row_count() > 0 {
+                                ui.set_is_loading_home(false);
+                                ui.set_is_loading_shelves(false);
+                            }
                             if ui.get_current_video_id().is_empty() {
                                 ui.set_status_text(format!("{count} suggestions ready").into());
                             }
@@ -1651,10 +1655,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                             if let Ok(mut guard) = home_sections_ui.lock() {
                                 *guard = sections;
                             }
-                            ui.set_home_chips(ModelRc::new(VecModel::from(chips_ui)));
+                            if !chips_ui.is_empty() {
+                                ui.set_home_chips(ModelRc::new(VecModel::from(chips_ui)));
+                            }
                             ui.set_home_shelves(ModelRc::new(VecModel::from(shelves_ui)));
                             ui.set_selected_home_chip(sel_chip.into());
                             ui.set_is_loading_home(false);
+                            ui.set_is_loading_shelves(false);
                         }
                         Event::HomeSectionBrowseLoaded {
                             request_id,
@@ -1926,6 +1933,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                         Event::Error(err) => {
                             ui.set_is_loading_home(false);
+                            ui.set_is_loading_shelves(false);
                             ui.set_status_text(format!("Error: {err}").into());
                         }
                     });

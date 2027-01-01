@@ -1,3 +1,4 @@
+use crate::api::home_cache;
 use crate::api::youtube_browse_operations::YouTubeBrowseOperations;
 use crate::api::youtube_repository::{ActiveDownload, AudioStream, YouTubeSource};
 use crate::auth::account_selection::AccountProfile;
@@ -6,9 +7,12 @@ use crate::auth::youtube_session::{YouTubeAuthSession, session_cookie_summary};
 use crate::auth::youtube_sync_state::shared_youtube_sync_state;
 use crate::auth::youtube_webview_login;
 use crate::db::history_store::{LocalLibrary, StatisticsPeriod};
+use crate::model::home_section_policy::{
+    merge_and_deduplicate_home_sections, without_regional_charts,
+};
 use crate::model::models::{
-    AuthStatusInfo, Chip, Command, Event, HomeSection, LyricsData, PlaybackStatus, SongItem, Track,
-    YTItem,
+    AuthStatusInfo, Chip, Command, Event, HomePageData, HomeSection, LyricsData, PlaybackStatus,
+    SongItem, Track, YTItem,
 };
 use crate::model::repeat_mode::RepeatMode;
 use crate::playback::audio_output_device::{self as audio, AudioOutput};
@@ -175,6 +179,7 @@ struct PlayerState {
     radio_counter: Arc<AtomicU64>,
     suggest_counter: Arc<AtomicU64>,
     load_counter: Arc<AtomicU64>,
+    home_counter: Arc<AtomicU64>,
     selection_id: u64,
     skip_budget: PlaybackFailureSkipBudget,
     active_download: Option<ActiveDownload>,
@@ -206,6 +211,7 @@ impl PlayerState {
             radio_counter: Arc::new(AtomicU64::new(0)),
             suggest_counter: Arc::new(AtomicU64::new(0)),
             load_counter: Arc::new(AtomicU64::new(0)),
+            home_counter: Arc::new(AtomicU64::new(0)),
             selection_id: 0,
             skip_budget: PlaybackFailureSkipBudget::new(),
             active_download: None,
@@ -807,60 +813,214 @@ fn home_seed_ids(library: &LocalLibrary) -> Vec<String> {
     seeds
 }
 
+fn normalize_home_sections(sections: Vec<HomeSection>, signed_in: bool) -> Vec<HomeSection> {
+    let empty_playlists = HashSet::new();
+    let filtered = without_regional_charts(sections, signed_in);
+    merge_and_deduplicate_home_sections(filtered, &empty_playlists)
+}
+
 fn spawn_home_load(
     source: &Arc<YouTubeSource>,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
     force_refresh: bool,
     seed_ids: Vec<String>,
     auth_session: Option<YouTubeAuthSession>,
+    home_counter: &Arc<AtomicU64>,
 ) {
+    let generation = home_counter.fetch_add(1, Ordering::AcqRel) + 1;
+    let home_counter = Arc::clone(home_counter);
     let source = Arc::clone(source);
     let internal_tx = internal_tx.clone();
     tokio::spawn(async move {
-        let auth_clone = auth_session.clone();
-        let browse_fut = async move {
-            let home_res = YouTubeBrowseOperations::get_home(None, auth_clone.as_ref()).await;
-            let explore_res = YouTubeBrowseOperations::get_browse("FEmusic_explore", None, auth_clone.as_ref()).await;
-            (home_res, explore_res)
-        };
-        let flat_fut = async {
-            if let Some(session) = auth_session.as_ref()
+        let is_current = || home_counter.load(Ordering::Acquire) == generation;
+        let signed_in = auth_session.is_some();
+        let session_key = home_cache::home_cache_session_key(auth_session.as_ref());
+
+        // 1. Instant persistent disk/memory cache hit (<5ms startup, works offline)
+        let mut had_cached = false;
+        if let Some((cached_page, is_stale)) = home_cache::read_cached_home(&session_key) {
+            let cached_sections = normalize_home_sections(cached_page.sections.clone(), signed_in);
+            if !cached_sections.is_empty() && is_current() {
+                had_cached = true;
+                let tracks = home_section_tracks(&cached_sections);
+                let _ = internal_tx.send(InternalEvent::HomePageDone {
+                    chips: cached_page.chips.clone(),
+                    sections: cached_sections,
+                    selected_chip: None,
+                });
+                if !tracks.is_empty() {
+                    let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+                }
+                if !force_refresh && !is_stale {
+                    return;
+                }
+            }
+        }
+
+        // 2. Launch Explore concurrently so we don't pay serial latency if needed
+        let auth_exp = auth_session.clone();
+        let explore_handle = tokio::spawn(async move {
+            YouTubeBrowseOperations::get_browse("FEmusic_explore", None, auth_exp.as_ref()).await
+        });
+
+        // 3. Fetch FEmusic_home page 1 immediately
+        let mut chips: Vec<Chip> = Vec::new();
+        let mut all_sections: Vec<HomeSection> = Vec::new();
+        let mut continuation: Option<String> = None;
+        let mut visitor_data: Option<String> = None;
+        let mut home_ok = false;
+
+        match YouTubeBrowseOperations::get_home_page(None, None, None, auth_session.as_ref()).await {
+            Ok((page, visitor)) => {
+                home_ok = true;
+                chips = page.chips;
+                continuation = page.continuation;
+                visitor_data = visitor;
+                all_sections = normalize_home_sections(page.sections, signed_in);
+
+                if !is_current() {
+                    return;
+                }
+                // Publish page 1 immediately so Home renders after 1 RTT
+                if !all_sections.is_empty() {
+                    let tracks = home_section_tracks(&all_sections);
+                    let _ = internal_tx.send(InternalEvent::HomePageDone {
+                        chips: chips.clone(),
+                        sections: all_sections.clone(),
+                        selected_chip: None,
+                    });
+                    if !tracks.is_empty() {
+                        let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+                    }
+                    home_cache::write_cached_home(
+                        &session_key,
+                        &HomePageData {
+                            chips: chips.clone(),
+                            sections: all_sections.clone(),
+                            continuation: continuation.clone(),
+                        },
+                    );
+                }
+            }
+            Err(e) => {
+                eprintln!("[warn] FEmusic_home initial load failed: {e}");
+            }
+        }
+
+        // 4. Follow up to 2 continuation pages progressively using visitorData
+        for _ in 0..2 {
+            let Some(tok) = continuation.take() else {
+                break;
+            };
+            if !is_current() {
+                return;
+            }
+            match YouTubeBrowseOperations::get_home_page(
+                None,
+                Some(&tok),
+                visitor_data.as_deref(),
+                auth_session.as_ref(),
+            )
+            .await
+            {
+                Ok((next_page, next_visitor)) => {
+                    visitor_data = next_visitor.or(visitor_data);
+                    continuation = next_page.continuation;
+                    if !next_page.sections.is_empty() {
+                        all_sections.extend(next_page.sections);
+                        all_sections = normalize_home_sections(all_sections, signed_in);
+                        if !is_current() {
+                            return;
+                        }
+                        let tracks = home_section_tracks(&all_sections);
+                        let _ = internal_tx.send(InternalEvent::HomePageDone {
+                            chips: chips.clone(),
+                            sections: all_sections.clone(),
+                            selected_chip: None,
+                        });
+                        if !tracks.is_empty() {
+                            let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+                        }
+                        home_cache::write_cached_home(
+                            &session_key,
+                            &HomePageData {
+                                chips: chips.clone(),
+                                sections: all_sections.clone(),
+                                continuation: continuation.clone(),
+                            },
+                        );
+                    }
+                }
+                Err(e) => {
+                    eprintln!("[warn] FEmusic_home continuation failed: {e}");
+                    break;
+                }
+            }
+        }
+
+        // 5. Merge FEmusic_explore sections (e.g. Moods & genres, New releases, Trending) cleanly
+        if let Ok(Ok(exp)) = explore_handle.await {
+            if !is_current() {
+                return;
+            }
+            if !exp.sections.is_empty() {
+                let before_len = all_sections.len();
+                all_sections.extend(exp.sections);
+                all_sections = normalize_home_sections(all_sections, signed_in);
+                if all_sections.len() != before_len || !home_ok {
+                    let tracks = home_section_tracks(&all_sections);
+                    let _ = internal_tx.send(InternalEvent::HomePageDone {
+                        chips: chips.clone(),
+                        sections: all_sections.clone(),
+                        selected_chip: None,
+                    });
+                    if !tracks.is_empty() {
+                        let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+                    }
+                    home_cache::write_cached_home(
+                        &session_key,
+                        &HomePageData {
+                            chips: chips.clone(),
+                            sections: all_sections.clone(),
+                            continuation: continuation.clone(),
+                        },
+                    );
+                }
+            }
+        }
+
+        if !is_current() {
+            return;
+        }
+
+        // 6. If sections still have no playable tracks (e.g. total browse outage), run fallback tracks
+        let section_tracks = home_section_tracks(&all_sections);
+        if section_tracks.is_empty() && !had_cached {
+            let fallback = if let Some(session) = auth_session.as_ref()
                 && let Ok(tracks) = auth_manager::fetch_home_feed(session, 60).await
                 && !tracks.is_empty()
             {
-                return Ok(tracks);
-            }
-            source.get_home_suggestions(force_refresh, seed_ids).await
-        };
-
-        let ((home_page, explore_page), flat_res) = tokio::join!(browse_fut, flat_fut);
-
-        if let Ok(mut page) = home_page {
-            let mut sections = page.sections;
-            if let Ok(exp) = explore_page {
-                for sec in exp.sections {
-                    let already = sections
-                        .iter()
-                        .any(|s| s.title.eq_ignore_ascii_case(&sec.title));
-                    if !already && !sec.items.is_empty() {
-                        sections.push(sec);
-                    }
+                Ok(tracks)
+            } else {
+                source.get_home_suggestions(force_refresh, seed_ids).await
+            };
+            match fallback {
+                Ok(tracks) => {
+                    let _ = internal_tx.send(InternalEvent::HomePageDone {
+                        chips,
+                        sections: Vec::new(),
+                        selected_chip: None,
+                    });
+                    let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+                }
+                Err(error) => {
+                    let _ = internal_tx.send(InternalEvent::HomeFailed(error));
                 }
             }
-            let _ = internal_tx.send(InternalEvent::HomePageDone {
-                chips: std::mem::take(&mut page.chips),
-                sections,
-                selected_chip: None,
-            });
-        }
-
-        match flat_res {
-            Ok(tracks) => {
-                let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
-            }
-            Err(error) => {
-                let _ = internal_tx.send(InternalEvent::HomeFailed(error));
-            }
+        } else if !home_ok && all_sections.is_empty() && !had_cached {
+            let _ = internal_tx.send(InternalEvent::HomeFailed(
+                "Could not load YouTube Music home feed".to_string(),
+            ));
         }
     });
 }
@@ -886,42 +1046,137 @@ fn spawn_home_chip_load(
     chip_title: Option<String>,
     params: Option<String>,
     auth_session: Option<YouTubeAuthSession>,
+    home_counter: &Arc<AtomicU64>,
 ) {
+    let clean_params = params.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string);
+    if clean_params.is_none() && chip_title.is_none() {
+        spawn_home_load(source, internal_tx, false, Vec::new(), auth_session, home_counter);
+        return;
+    }
+
+    let generation = home_counter.fetch_add(1, Ordering::AcqRel) + 1;
+    let home_counter = Arc::clone(home_counter);
     let source = Arc::clone(source);
     let internal_tx = internal_tx.clone();
     tokio::spawn(async move {
-        if let Some(p) = params.as_deref().filter(|s| !s.is_empty()) {
-            match YouTubeBrowseOperations::get_home(Some(p), auth_session.as_ref()).await {
-                Ok(page) => {
-                    let tracks = home_section_tracks(&page.sections);
+        let is_current = || home_counter.load(Ordering::Acquire) == generation;
+        let signed_in = auth_session.is_some();
+        let session_key = home_cache::home_cache_session_key(auth_session.as_ref());
+
+        if let Some(p) = clean_params.as_deref() {
+            // 1. Instant cached chip feed hit (<5ms)
+            let mut had_cached = false;
+            if let Some((cached_page, is_stale)) = home_cache::read_cached_chip(&session_key, p) {
+                let cached_sections = normalize_home_sections(cached_page.sections.clone(), signed_in);
+                if !cached_sections.is_empty() && is_current() {
+                    had_cached = true;
+                    let tracks = home_section_tracks(&cached_sections);
                     let _ = internal_tx.send(InternalEvent::HomePageDone {
-                        chips: page.chips,
-                        sections: page.sections,
-                        selected_chip: chip_title,
+                        chips: cached_page.chips,
+                        sections: cached_sections,
+                        selected_chip: chip_title.clone(),
                     });
                     if !tracks.is_empty() {
                         let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
                     }
+                    if !is_stale {
+                        return;
+                    }
+                }
+            }
+
+            // 2. Fetch chip page (+ 1 continuation)
+            match YouTubeBrowseOperations::get_home_page(Some(p), None, None, auth_session.as_ref())
+                .await
+            {
+                Ok((page, mut visitor_data)) => {
+                    if !is_current() {
+                        return;
+                    }
+                    let chips = page.chips;
+                    let mut all_sections = normalize_home_sections(page.sections, signed_in);
+                    let mut cont = page.continuation;
+
+                    if !all_sections.is_empty() {
+                        let tracks = home_section_tracks(&all_sections);
+                        let _ = internal_tx.send(InternalEvent::HomePageDone {
+                            chips: chips.clone(),
+                            sections: all_sections.clone(),
+                            selected_chip: chip_title.clone(),
+                        });
+                        if !tracks.is_empty() {
+                            let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+                        }
+                    }
+
+                    if let Some(tok) = cont.take() {
+                        if let Ok((next_page, next_vis)) = YouTubeBrowseOperations::get_home_page(
+                            None,
+                            Some(&tok),
+                            visitor_data.as_deref(),
+                            auth_session.as_ref(),
+                        )
+                        .await
+                        {
+                            visitor_data = next_vis.or(visitor_data);
+                            let _ = visitor_data;
+                            cont = next_page.continuation;
+                            if !next_page.sections.is_empty() && is_current() {
+                                all_sections.extend(next_page.sections);
+                                all_sections = normalize_home_sections(all_sections, signed_in);
+                                let tracks = home_section_tracks(&all_sections);
+                                let _ = internal_tx.send(InternalEvent::HomePageDone {
+                                    chips: chips.clone(),
+                                    sections: all_sections.clone(),
+                                    selected_chip: chip_title.clone(),
+                                });
+                                if !tracks.is_empty() {
+                                    let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+                                }
+                            }
+                        }
+                    }
+
+                    if !all_sections.is_empty() {
+                        home_cache::write_cached_chip(
+                            &session_key,
+                            p,
+                            &HomePageData {
+                                chips,
+                                sections: all_sections,
+                                continuation: cont,
+                            },
+                        );
+                    }
                     return;
                 }
                 Err(e) => {
-                    eprintln!("[warn] Chip load failed, falling back to search: {e}");
+                    eprintln!("[warn] Chip load failed: {e}");
+                    if had_cached {
+                        return;
+                    }
                 }
             }
         }
+
+        if !is_current() {
+            return;
+        }
         if let Some(title) = chip_title {
-            if let Ok(tracks) = source.search(&title, 18).await {
-                let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
-            }
-        } else if let Ok(page) = YouTubeBrowseOperations::get_home(None, auth_session.as_ref()).await {
-            let tracks = home_section_tracks(&page.sections);
-            let _ = internal_tx.send(InternalEvent::HomePageDone {
-                chips: page.chips,
-                sections: page.sections,
-                selected_chip: None,
-            });
-            if !tracks.is_empty() {
-                let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+            match source.search(&title, 18).await {
+                Ok(tracks) if is_current() => {
+                    let _ = internal_tx.send(InternalEvent::HomePageDone {
+                        chips: Vec::new(),
+                        sections: Vec::new(),
+                        selected_chip: Some(title),
+                    });
+                    let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
+                }
+                _ => {
+                    let _ = internal_tx.send(InternalEvent::HomeFailed(format!(
+                        "Could not load '{title}'"
+                    )));
+                }
             }
         }
     });
@@ -1426,6 +1681,7 @@ async fn engine_loop(
                                     true,
                                     home_seed_ids(&state.library),
                                     Some(session),
+                                    &state.home_counter,
                                 );
                             }
                         }
@@ -1547,6 +1803,7 @@ async fn engine_loop(
                             force_refresh,
                             home_seed_ids(&state.library),
                             state.auth_session.clone(),
+                            &state.home_counter,
                         );
                     }
                     Command::LoadHomeChip { chip_title, params } => {
@@ -1556,6 +1813,7 @@ async fn engine_loop(
                             chip_title,
                             params,
                             state.auth_session.clone(),
+                            &state.home_counter,
                         );
                     }
                     Command::OpenHomeItem {
@@ -1741,6 +1999,7 @@ async fn engine_loop(
                                     true,
                                     home_seed_ids(&state.library),
                                     Some(session),
+                                    &state.home_counter,
                                 );
                             }
                         }
@@ -1777,6 +2036,7 @@ async fn engine_loop(
                             true,
                             home_seed_ids(&state.library),
                             None,
+                            &state.home_counter,
                         );
                     }
                     Command::SyncYouTubeLibrary => {

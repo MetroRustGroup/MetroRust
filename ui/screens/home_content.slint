@@ -16,6 +16,7 @@ import {
     ChipShelfSkeleton,
     SpeedDialSkeleton,
     CarouselShelfSkeleton,
+    TrendingRowsSkeleton,
 } from "../components/home_loading_placeholder.slint";
 import { WrappedHomeCard } from "../wrapped/wrapped_home_card.slint";
 import { ChevronLeftIcon, ChevronRightIcon } from "../icons/metrolist_icons.slint";
@@ -286,6 +287,7 @@ export component HomeContent inherits Rectangle {
     in property <[HomeShelfUi]> home-shelves: [];
     in property <string> current-video-id: "";
     in property <bool> is-loading-home: true;
+    in property <bool> is-loading-shelves: false;
     in property <bool> show-wrapped-card: false;
     in-out property <string> selected-chip: "";
 
@@ -309,11 +311,12 @@ export component HomeContent inherits Rectangle {
         || root.history-tracks.length > 0
         || root.home-shelves.length > 0;
     property <bool> show-full-skeleton: root.is-loading-home && !self.has-any-content;
-    property <float> shimmer: root.is-loading-home ? (mod(animation-tick(), 1600ms) / 1600ms) : 0.0;
+    property <bool> show-shelves-skeleton: root.is-loading-shelves || (root.is-loading-home && root.home-shelves.length == 0);
+    property <float> shimmer: (root.is-loading-home || root.is-loading-shelves) ? (mod(animation-tick(), 1600ms) / 1600ms) : 0.0;
 
     background: transparent;
 
-    if !root.is-loading-home && !root.has-any-content : VerticalLayout {
+    if !root.is-loading-home && !root.is-loading-shelves && !root.has-any-content : VerticalLayout {
         alignment: center;
         spacing: 8px;
         Text {
@@ -377,8 +380,12 @@ export component HomeContent inherits Rectangle {
             spacing: 18px;
             alignment: start;
 
-            // 1. Mood / Activity Filter Chip Shelf
-            ChipShelf {
+            // 1. Mood / Activity Filter Chip Shelf (or skeleton while first feed loads)
+            if root.home-chips.length == 0 && root.is-loading-home : ChipShelfSkeleton {
+                width: home-scroll.usable-w;
+                shimmer-pos: root.shimmer;
+            }
+            if root.home-chips.length > 0 || !root.is-loading-home : ChipShelf {
                 width: home-scroll.usable-w;
                 chips: root.home-chips;
                 selected-option <=> root.selected-chip;
@@ -386,7 +393,14 @@ export component HomeContent inherits Rectangle {
                 chip-activated(title, params) => { root.chip-activated(title, params); }
             }
 
-            // 2. Speed Dial (3-row horizontal tile grid + Surprise Me dice)
+            // 2. Speed Dial (3-row horizontal tile grid + Surprise Me dice, or skeleton while waiting)
+            if root.speed-dial-tracks.length == 0 && (root.is-loading-home || root.is-loading-shelves) : SpeedDialSkeleton {
+                width: home-scroll.usable-w;
+                rows: home-scroll.sd-rows;
+                tile-size: home-scroll.sd-tile-size;
+                gap: 8px;
+                shimmer-pos: root.shimmer;
+            }
             if root.speed-dial-tracks.length > 0 : VerticalLayout {
                 spacing: 10px;
                 SectionTitle {
@@ -414,18 +428,44 @@ export component HomeContent inherits Rectangle {
                 open-wrapped => { root.open-wrapped(); }
             }
 
-            // 4. Dynamic FEmusic_home & Explore Shelves directly below Speed dial (e.g., "Song mixes", "Quick picks", "Forgotten favorites")
-            for shelf[sidx] in root.home-shelves : HomeDynamicShelfView {
+            // 4. Shimmer skeletons for Home shelves while uncached initial shelves or chip shelves load
+            if root.show-shelves-skeleton : VerticalLayout {
                 width: home-scroll.usable-w;
-                container-w: home-scroll.usable-w;
-                shelf: shelf;
-                current-video-id: root.current-video-id;
-                item-clicked(card) => { root.open-home-item(card); }
-                open-section-browse => { root.open-home-section(sidx); }
+                spacing: 18px;
+
+                CarouselShelfSkeleton {
+                    width: home-scroll.usable-w;
+                    shimmer-pos: root.shimmer;
+                }
+                TrendingRowsSkeleton {
+                    width: home-scroll.usable-w;
+                    cols: home-scroll.tr-cols;
+                    col-w: home-scroll.tr-col-w;
+                    shimmer-pos: root.shimmer;
+                }
+                CarouselShelfSkeleton {
+                    width: home-scroll.usable-w;
+                    shimmer-pos: root.shimmer;
+                }
             }
 
-            // 5. Fallback Listen Again (Recently Played carousel) when dynamic shelves aren't populated yet
-            if root.home-shelves.length == 0 && root.history-tracks.length > 0 : VerticalLayout {
+            // 5. Dynamic FEmusic_home & Explore Shelves directly below Speed dial (e.g., "Song mixes", "Quick picks", "Forgotten favorites")
+            if !root.is-loading-shelves : VerticalLayout {
+                width: home-scroll.usable-w;
+                spacing: 18px;
+
+                for shelf[sidx] in root.home-shelves : HomeDynamicShelfView {
+                    width: home-scroll.usable-w;
+                    container-w: home-scroll.usable-w;
+                    shelf: shelf;
+                    current-video-id: root.current-video-id;
+                    item-clicked(card) => { root.open-home-item(card); }
+                    open-section-browse => { root.open-home-section(sidx); }
+                }
+            }
+
+            // 6. Fallback Listen Again (Recently Played carousel) when loading finished with no dynamic shelves
+            if !root.show-shelves-skeleton && root.home-shelves.length == 0 && root.history-tracks.length > 0 : VerticalLayout {
                 spacing: 10px;
                 SectionTitle {
                     width: home-scroll.usable-w;
@@ -522,8 +562,8 @@ export component HomeContent inherits Rectangle {
                 }
             }
 
-            // 6. Fallback Quick Picks / Trending songs for you (multi-column song rows)
-            if root.home-shelves.length == 0 && root.home-tracks.length > 0 : VerticalLayout {
+            // 7. Fallback Quick Picks / Trending songs for you (multi-column song rows)
+            if !root.show-shelves-skeleton && root.home-shelves.length == 0 && root.home-tracks.length > 0 : VerticalLayout {
                 spacing: 10px;
                 SectionTitle {
                     width: home-scroll.usable-w;

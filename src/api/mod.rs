@@ -8,6 +8,7 @@ pub mod artist_songs;
 pub mod browse_continuation_pager;
 pub mod browse_page_loader;
 pub mod continuation_pager;
+pub mod home_cache;
 pub mod playlist_channel_required_exception;
 pub mod playlist_not_found_exception;
 pub mod playlist_page;
