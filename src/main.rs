@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use metro_cli::db::history_store::StatisticsPeriod;
 use metro_cli::model::models::{Command, Event, PlaybackStatus, Track};
 use metro_cli::model::repeat_mode::RepeatMode;
