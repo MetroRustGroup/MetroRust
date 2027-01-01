@@ -25,14 +25,14 @@ export component PlayerBottomControls inherits Rectangle {
     callback volume-clicked();
     callback more-clicked();
 
-    property <length> touch-target: root.compact ? 36px : 40px;
+    property <length> touch-target: root.compact ? 40px : 50px;
 
     height: root.touch-target + 4px;
     background: transparent;
 
     HorizontalLayout {
         alignment: space-between;
-        spacing: 8px;
+        spacing: 10px;
 
         PlayerConnectedButtonGroup {
             y: (parent.height - self.height) / 2;
@@ -49,7 +49,7 @@ export component PlayerBottomControls inherits Rectangle {
         }
 
         HorizontalLayout {
-            spacing: 6px;
+            spacing: 8px;
             alignment: end;
 
             // Volume toggle button (opens floating volume slider popup)
@@ -71,13 +71,13 @@ export component PlayerBottomControls inherits Rectangle {
                 if root.volume >= 1 : VolumeUpIcon {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    size: root.compact ? 18px : 20px;
+                    size: root.compact ? 20px : 24px;
                     tint: root.volume-popup-open ? #121212 : #ffffff;
                 }
                 if root.volume < 1 : VolumeOffIcon {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    size: root.compact ? 18px : 20px;
+                    size: root.compact ? 20px : 24px;
                     tint: root.volume-popup-open ? #121212 : #ffffff;
                 }
             }
@@ -101,7 +101,7 @@ export component PlayerBottomControls inherits Rectangle {
                 MoreVertIcon {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    size: root.compact ? 20px : 22px;
+                    size: root.compact ? 22px : 26px;
                     tint: root.more-menu-open ? #121212 : #ffffff;
                 }
             }

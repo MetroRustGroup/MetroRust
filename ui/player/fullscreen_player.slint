@@ -25,7 +25,7 @@ export component FullscreenPlayer inherits Rectangle {
     in property <float> buffered-progress: 0.0;
     in property <int> duration-secs: 0;
     in property <bool> can-seek: false;
-    in property <int> slider-style: 1;
+    in property <int> slider-style: 0;
     in property <image> metro-train-image;
     in property <bool> has-metro-train-image: false;
     in property <float> metro-train-aspect-ratio: 3.5;
@@ -82,9 +82,9 @@ export component FullscreenPlayer inherits Rectangle {
     property <bool> share-copied: false;
 
     property <length> art-size: root.split-screen
-        ? max(172px, min(296px, min(self.height - 320px, self.width * 0.28)))
-        : max(220px, min(420px, min(self.height - 150px, self.width * 0.40)));
-    property <length> info-width: max(320px, min(450px, self.width * 0.40));
+        ? max(200px, min(360px, min(self.height - 280px, self.width * 0.30)))
+        : max(300px, min(720px, min(self.height - 120px, self.width * 0.47)));
+    property <length> info-width: max(380px, min(620px, self.width * 0.40));
 
     changed current-video-id => {
         root.share-copied = false;
@@ -152,7 +152,7 @@ export component FullscreenPlayer inherits Rectangle {
                 if !root.split-screen : HorizontalLayout {
                     vertical-stretch: 1;
                     alignment: center;
-                    spacing: 56px;
+                    spacing: max(40px, min(72px, root.width * 0.045));
 
                     VerticalLayout {
                         alignment: center;
@@ -168,7 +168,7 @@ export component FullscreenPlayer inherits Rectangle {
                         preferred-width: root.info-width;
                         max-width: root.info-width;
                         alignment: center;
-                        spacing: 22px;
+                        spacing: 28px;
 
                         PlayerTrackHeader {
                             now-playing: root.now-playing;
