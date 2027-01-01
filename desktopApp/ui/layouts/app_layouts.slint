@@ -1,0 +1,1186 @@
+import { ScrollView, Slider } from "std-widgets.slint";
+import { Theme } from "../../../shared/ui/theme/theme.slint";
+import { TrackItem, LyricLine, StatArtistItem, SongMenu, HomeChipUi, HomeCardUi, HomeShelfUi } from "../../../shared/ui/types.slint";
+import { IconButton, TrackRow } from "../../../shared/ui/components/home_components.slint";
+import { SeekBar } from "../../../shared/ui/components/sliders/playback_progress_slider.slint";
+import { DesktopWideNavigationRail } from "../../../shared/ui/navigation/adaptive_navigation_scaffold.slint";
+import { HomeContent } from "../../../shared/ui/screens/home_content.slint";
+import { HomeSectionContent } from "../../../shared/ui/screens/browse_content.slint";
+import { LibraryContent } from "../../../shared/ui/screens/library_content.slint";
+import { HistoryContent } from "../../../shared/ui/screens/history_content.slint";
+import { StatisticsScreen } from "../../../shared/ui/screens/statistics_screen.slint";
+import { MiniPlayer } from "../../../shared/ui/components/mini_player.slint";
+import { FullscreenPlayer } from "../../../shared/ui/player/fullscreen_player.slint";
+import { LyricsView } from "../../../shared/ui/components/lyrics/lyrics_view.slint";
+import { QueueScreen } from "../../../shared/ui/player/queue_screen.slint";
+import { SongOptionsMenu } from "../../../shared/ui/components/dropdown_menus.slint";
+import { AccountMenuPopup } from "../../../shared/ui/components/account_menu.slint";
+import { PlayerGroupToggleButton } from "../../../shared/ui/components/static_player_button_shapes.slint";
+import {
+    SearchIcon,
+    QueueMusicIcon,
+    LyricsIcon,
+    CloseIcon,
+    AccountIcon,
+} from "../../../shared/ui/icons/metrolist_icons.slint";
+
+export { Theme, TrackItem, LyricLine, StatArtistItem, SongMenu, HomeChipUi, HomeCardUi, HomeShelfUi }
+
+export component AppWindow inherits Window {
+    title: "MetroRust";
+    icon: @image-url("../../../packaging/linux/metrorust.png");
+    min-width: 760px;
+    min-height: 540px;
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    background: Theme.bg;
+
+    in-out property <[TrackItem]> speed-dial-tracks: [];
+    in-out property <[TrackItem]> home-tracks: [];
+    in-out property <[TrackItem]> liked-tracks: [];
+    in-out property <[TrackItem]> history-tracks: [];
+    in-out property <[HomeChipUi]> home-chips: [];
+    in-out property <[HomeShelfUi]> home-shelves: [];
+    in-out property <string> selected-home-chip: "";
+    in-out property <[TrackItem]> stats-top-tracks: [];
+    in-out property <[StatArtistItem]> stats-top-artists: [];
+    in-out property <int> stats-period: 0;
+    in-out property <int> stats-total-plays: 0;
+    in-out property <string> stats-time-text: "0m";
+    in-out property <int> stats-artist-count: 0;
+    in-out property <int> stats-unique-tracks: 0;
+    in-out property <[TrackItem]> search-results: [];
+    in-out property <[TrackItem]> queue-items: [];
+    in-out property <[string]> search-suggestions: [];
+    in-out property <bool> show-suggestions: false;
+    in-out property <bool> autoplay: true;
+    in-out property <bool> shuffle-enabled: false;
+    in-out property <int> repeat-mode: 0; // 0 = Off, 1 = All, 2 = One
+    in-out property <bool> queue-undo-available: false;
+    in-out property <int> active-tab: 0; // 0 = Home, 1 = Library, 2 = History, 3 = Up Next, 4 = Search
+    in-out property <bool> is-loading-home: true;
+    in-out property <bool> is-loading-shelves: false;
+    in-out property <bool> home-section-open: false;
+    in-out property <string> home-section-title: "";
+    in-out property <int> home-section-layout: 0;
+    in-out property <bool> home-section-show-play-shuffle: false;
+    in-out property <bool> home-section-loading: false;
+    in-out property <[TrackItem]> home-section-tracks: [];
+    in-out property <[HomeCardUi]> home-section-cards: [];
+    in-out property <bool> show-fullscreen-player: false;
+    in-out property <string> search-query: "";
+    in-out property <string> current-video-id: "";
+    in-out property <bool> is-current-liked: false;
+
+    in-out property <string> now-playing: "Nothing playing";
+    in-out property <string> artist-text: "";
+    in-out property <string> status-text: "Loading suggestions...";
+    in-out property <string> elapsed-text: "0:00";
+    in-out property <string> total-text: "0:00";
+    in-out property <float> progress: 0.0;
+    in-out property <float> buffered-progress: 0.0;
+    in-out property <int> slider-style: 0;
+    in-out property <image> metro-train-image;
+    in-out property <bool> has-metro-train-image: false;
+    in-out property <float> metro-train-aspect-ratio: 3.5;
+    in-out property <bool> metro-transition-active: false;
+    in-out property <float> metro-transition-head: 0.0;
+    in-out property <float> metro-transition-alpha: 1.0;
+    in-out property <int> duration-secs: 0;
+    in-out property <bool> can-seek: false;
+    in-out property <image> now-playing-cover;
+    in-out property <image> now-playing-blurred-cover;
+    in-out property <bool> has-now-playing-cover: false;
+    in-out property <int> liked-count: 0;
+    in-out property <int> queue-count: 0;
+    in-out property <bool> is-paused: true;
+    in-out property <float> volume: 100;
+
+    in-out property <[LyricLine]> lyrics-lines: [];
+    in-out property <bool> lyrics-loading: false;
+    in-out property <bool> lyrics-synced: false;
+    in-out property <string> lyrics-source: "";
+    in-out property <string> lyrics-error: "";
+    in-out property <int> active-lyric-index: -1;
+    in-out property <bool> lrclib-fallback: true;
+    in-out property <int> fs-drawer-mode: 0; // 0 = Split Player, 1 = Lyrics, 2 = Queue
+    in-out property <bool> show-side-panel: false;
+    in-out property <int> side-panel-tab: 0; // 0 = Queue, 1 = Lyrics
+    in-out property <bool> show-volume-popup: false;
+
+    in-out property <bool> show-account-menu: false;
+    in-out property <bool> auth-signed-in: false;
+    in-out property <bool> auth-syncing: false;
+    in-out property <string> auth-name: "";
+    in-out property <string> auth-email: "";
+    in-out property <string> auth-handle: "";
+    in-out property <string> auth-status: "";
+
+    callback search(string);
+    callback search-edited(string);
+    callback toggle-autoplay();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback undo-queue-removal();
+    callback toggle-like-current();
+    callback refresh-home();
+    callback home-chip-activated(string, string);
+    callback open-home-item(HomeCardUi);
+    callback open-speed-dial-section();
+    callback open-home-section(int);
+    callback open-listen-again-section();
+    callback open-home-picks-section();
+    callback close-home-section();
+    callback play-home-section-all();
+    callback shuffle-home-section();
+    callback play-home-section-track(int);
+    callback queue-home-section-track(int);
+    callback play-speed-dial(int);
+    callback queue-speed-dial(int);
+    callback surprise-me();
+    callback play-home(int);
+    callback queue-home(int);
+    callback play-liked(int);
+    callback unlike-liked(int);
+    callback play-all-liked();
+    callback play-history(int);
+    callback queue-history(int);
+    callback clear-history();
+    callback stats-period-changed(int);
+    callback play-stat-track(int);
+    callback queue-stat-track(int);
+    callback menu-play-now(string);
+    callback menu-play-next(string);
+    callback menu-add-to-queue(string);
+    callback menu-toggle-like(string);
+    callback play-result(int);
+    callback queue-result(int);
+    callback play-queue-item(int);
+    callback remove-queue-item(int);
+    callback clear-queue();
+    callback toggle-pause();
+    callback prev-track();
+    callback next-track();
+    callback volume-changed(float);
+    callback seek-to(float);
+    callback metro-drag-started(float);
+    callback metro-drag-moved(float);
+    callback metro-drag-cancelled();
+    callback metro-track-width-changed(float);
+    callback seek-to-ms(int);
+    callback toggle-lrclib-fallback();
+    callback auth-web-login();
+    callback auth-sign-in(string);
+    callback auth-sign-out();
+    callback auth-sync-now();
+
+    pure function format-secs(total: int) -> string {
+        return floor(total / 60) + ":" + (mod(total, 60) < 10 ? "0" : "") + mod(total, 60);
+    }
+
+    root-focus := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (SongMenu.open) {
+                    SongMenu.hide();
+                    return accept;
+                }
+                if (root.show-fullscreen-player) {
+                    if (root.fs-drawer-mode != 0) {
+                        root.fs-drawer-mode = 0;
+                    } else {
+                        root.show-fullscreen-player = false;
+                    }
+                    return accept;
+                }
+                if (root.show-suggestions) {
+                    root.show-suggestions = false;
+                    return accept;
+                }
+                if (root.show-side-panel) {
+                    root.show-side-panel = false;
+                    return accept;
+                }
+                if (root.show-account-menu) {
+                    root.show-account-menu = false;
+                    return accept;
+                }
+                if (root.show-volume-popup) {
+                    root.show-volume-popup = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
+                root.show-fullscreen-player = false;
+                search-input.focus();
+                return accept;
+            }
+            return reject;
+        }
+
+        // Main App Shell
+        VerticalLayout {
+            spacing: 0px;
+            padding: 0px;
+
+            // 1. Top Header Bar
+            Rectangle {
+                height: 56px;
+                background: Theme.surface;
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 18px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        alignment: start;
+                        spacing: 6px;
+
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: "←";
+                            size: 34px;
+                            icon-size: 16px;
+                            clicked => {
+                                root.show-suggestions = false;
+                                if (root.active-tab == 0 && root.home-section-open) {
+                                    root.close-home-section();
+                                } else {
+                                    root.active-tab = 0;
+                                }
+                            }
+                        }
+
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: "→";
+                            size: 34px;
+                            icon-size: 16px;
+                            clicked => {
+                                root.show-suggestions = false;
+                                if (root.search-results.length > 0) {
+                                    root.active-tab = 4;
+                                } else {
+                                    root.active-tab = 3;
+                                }
+                            }
+                        }
+
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: "↻";
+                            size: 34px;
+                            icon-size: 16px;
+                            clicked => {
+                                root.show-suggestions = false;
+                                root.active-tab = 0;
+                                root.refresh-home();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 440px;
+                        height: 38px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 19px;
+                        background: Theme.surface-high;
+                        border-width: search-input.has-focus ? 1.5px : 1px;
+                        border-color: search-input.has-focus ? Theme.accent : Theme.border;
+                        animate border-color { duration: 180ms; }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 10px;
+                            spacing: 8px;
+
+                            SearchIcon {
+                                y: (parent.height - self.height) / 2;
+                                size: 17px;
+                                tint: Theme.text-secondary;
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                clip: true;
+
+                                if search-input.text == "" : Text {
+                                    text: "Search music...";
+                                    color: Theme.text-muted;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    x: 0px;
+                                }
+
+                                search-input := TextInput {
+                                    width: 100%;
+                                    height: 100%;
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    single-line: true;
+                                    vertical-alignment: center;
+                                    edited => {
+                                        root.show-suggestions = self.text != "";
+                                        root.search-edited(self.text);
+                                    }
+                                    accepted => {
+                                        if self.text != "" {
+                                            root.show-suggestions = false;
+                                            root.active-tab = 4;
+                                            root.search(self.text);
+                                        }
+                                    }
+                                }
+                            }
+
+                            if search-input.text == "" : Text {
+                                text: "Ctrl+K";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+
+                            if search-input.text != "" : IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: "✕";
+                                size: 26px;
+                                icon-size: 11px;
+                                clicked => {
+                                    search-input.text = "";
+                                    root.show-suggestions = false;
+                                    root.search-edited("");
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        alignment: end;
+                        spacing: 10px;
+
+                        // Account / YouTube Music Sign-In button matching Metrolist top bar
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 17px;
+                            background: root.auth-signed-in
+                                ? Theme.accent-container
+                                : (acc-ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+                            border-width: 1px;
+                            border-color: root.auth-signed-in ? Theme.accent : Theme.border;
+                            animate background { duration: 140ms; }
+
+                            acc-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.show-account-menu = !root.show-account-menu; }
+                            }
+
+                            AccountIcon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                size: 20px;
+                                tint: root.auth-signed-in ? Theme.accent : Theme.text-secondary;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            // 2. Workspace: Navigation Rail + Content
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                DesktopWideNavigationRail {
+                    active-tab <=> root.active-tab;
+                    queue-count: root.queue-count;
+                    tab-selected(t) => {
+                        if (t == 0 && root.home-section-open) {
+                            root.close-home-section();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 1px;
+                    background: Theme.border;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding-top: root.active-tab == 0 ? 4px : 20px;
+                    padding-right: root.active-tab == 0 ? 8px : 20px;
+                    padding-bottom: root.active-tab == 0 ? 6px : 20px;
+                    padding-left: root.active-tab == 0 ? 6px : 20px;
+                    spacing: 14px;
+
+                    // Page Header & Actions (shown on Library/History/Up Next/Search; Home starts directly with ChipShelf like Metrolist)
+                    if root.active-tab != 0 : HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: root.active-tab == 1
+                                ? "Library"
+                                : (root.active-tab == 2
+                                    ? "History"
+                                    : (root.active-tab == 5
+                                        ? "Statistics"
+                                        : (root.active-tab == 3
+                                            ? "Up Next"
+                                            : (root.search-query != "" ? "Results for \"" + root.search-query + "\"" : "Search"))));
+                            color: Theme.text-primary;
+                            font-size: 20px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+
+                        // Library: Play All
+                        if root.active-tab == 1 && root.liked-tracks.length > 0 : Rectangle {
+                            height: 32px;
+                            border-radius: 16px;
+                            background: play-all-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+                            animate background { duration: 150ms; }
+
+                            play-all-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.play-all-liked(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                Text {
+                                    text: "▶  Play All";
+                                    color: Theme.on-accent;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // History: Clear History
+                        if root.active-tab == 2 && root.history-tracks.length > 0 : Rectangle {
+                            height: 32px;
+                            border-radius: 16px;
+                            background: clear-hist-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+
+                            clear-hist-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.clear-history(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                Text {
+                                    text: "Clear History";
+                                    color: Theme.text-secondary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Up Next: Autoplay Radio Toggle
+                        if root.active-tab == 3 : Rectangle {
+                            height: 32px;
+                            border-radius: 16px;
+                            background: root.autoplay
+                                ? Theme.accent-container
+                                : (auto-ta.has-hover ? Theme.surface-hover : Theme.surface-high);
+                            border-width: 1px;
+                            border-color: root.autoplay ? Theme.accent : Theme.border;
+                            animate background { duration: 180ms; }
+
+                            auto-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle-autoplay(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                Text {
+                                    text: root.autoplay ? "∞  Autoplay: On" : "∞  Autoplay: Off";
+                                    color: root.autoplay ? Theme.accent : Theme.text-secondary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        if root.active-tab == 3 && root.queue-count > 0 : Rectangle {
+                            height: 32px;
+                            border-radius: 16px;
+                            background: clear-ta.has-hover ? Theme.surface-hover : Theme.surface-high;
+
+                            clear-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.clear-queue(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                Text {
+                                    text: "Clear Queue";
+                                    color: Theme.text-secondary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: 16px;
+                        background: Theme.surface;
+                        clip: true;
+
+                        if root.active-tab == 0 && !root.home-section-open : HomeContent {
+                            width: 100%;
+                            height: 100%;
+                            speed-dial-tracks: root.speed-dial-tracks;
+                            home-tracks: root.home-tracks;
+                            history-tracks: root.history-tracks;
+                            home-chips: root.home-chips;
+                            home-shelves: root.home-shelves;
+                            selected-chip <=> root.selected-home-chip;
+                            current-video-id: root.current-video-id;
+                            is-loading-home: root.is-loading-home;
+                            is-loading-shelves: root.is-loading-shelves;
+                            chip-activated(title, params) => {
+                                root.home-chip-activated(title, params);
+                            }
+                            play-speed-dial(idx) => { root.play-speed-dial(idx); }
+                            queue-speed-dial(idx) => { root.queue-speed-dial(idx); }
+                            surprise-me => { root.surprise-me(); }
+                            open-speed-dial-section => { root.open-speed-dial-section(); }
+                            open-home-section(sidx) => { root.open-home-section(sidx); }
+                            open-listen-again-section => { root.open-listen-again-section(); }
+                            open-home-picks-section => { root.open-home-picks-section(); }
+                            play-home(idx) => { root.play-home(idx); }
+                            queue-home(idx) => { root.queue-home(idx); }
+                            play-history(idx) => { root.play-history(idx); }
+                            open-home-item(card) => { root.open-home-item(card); }
+                        }
+
+                        if root.active-tab == 0 && root.home-section-open : HomeSectionContent {
+                            width: 100%;
+                            height: 100%;
+                            section-title: root.home-section-title;
+                            section-layout: root.home-section-layout;
+                            show-play-shuffle: root.home-section-show-play-shuffle;
+                            loading: root.home-section-loading;
+                            current-video-id: root.current-video-id;
+                            tracks: root.home-section-tracks;
+                            cards: root.home-section-cards;
+                            back-clicked => { root.close-home-section(); }
+                            play-all-clicked => { root.play-home-section-all(); }
+                            shuffle-clicked => { root.shuffle-home-section(); }
+                            track-clicked(idx) => { root.play-home-section-track(idx); }
+                            track-action-clicked(idx) => { root.queue-home-section-track(idx); }
+                            card-clicked(card) => { root.open-home-item(card); }
+                        }
+
+                        // Tab 1: Library
+                        if root.active-tab == 1 : LibraryContent {
+                            width: 100%;
+                            height: 100%;
+                            liked-tracks: root.liked-tracks;
+                            current-video-id: root.current-video-id;
+                            play-liked(idx) => { root.play-liked(idx); }
+                            unlike-liked(idx) => { root.unlike-liked(idx); }
+                            play-all-liked => { root.play-all-liked(); }
+                        }
+
+                        // Tab 2: History
+                        if root.active-tab == 2 : HistoryContent {
+                            width: 100%;
+                            height: 100%;
+                            history-tracks: root.history-tracks;
+                            current-video-id: root.current-video-id;
+                            play-history(idx) => { root.play-history(idx); }
+                            queue-history(idx) => { root.queue-history(idx); }
+                            clear-history => { root.clear-history(); }
+                        }
+
+                        // Tab 5: Statistics
+                        if root.active-tab == 5 : StatisticsScreen {
+                            width: 100%;
+                            height: 100%;
+                            selected-period <=> root.stats-period;
+                            total-plays: root.stats-total-plays;
+                            total-time-text: root.stats-time-text;
+                            artist-count: root.stats-artist-count;
+                            unique-tracks: root.stats-unique-tracks;
+                            top-tracks: root.stats-top-tracks;
+                            top-artists: root.stats-top-artists;
+                            current-video-id: root.current-video-id;
+                            period-selected(p) => { root.stats-period-changed(p); }
+                            play-top-track(idx) => { root.play-stat-track(idx); }
+                            queue-top-track(idx) => { root.queue-stat-track(idx); }
+                        }
+
+                        // Tab 3: Up Next Queue
+                        if root.active-tab == 3 && root.queue-items.length == 0 : VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            Text {
+                                text: "☰";
+                                color: Theme.text-muted;
+                                font-size: 32px;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: root.autoplay
+                                    ? "Play any song to start an automatic Up Next radio"
+                                    : "Your queue is empty — press '+' on any song or enable Autoplay";
+                                color: Theme.text-secondary;
+                                font-size: 14px;
+                                horizontal-alignment: center;
+                            }
+                        }
+
+                        if root.active-tab == 3 && root.queue-items.length > 0 : ScrollView {
+                            width: 100%;
+                            height: 100%;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                alignment: start;
+
+                                for item[idx] in root.queue-items : TrackRow {
+                                    item: item;
+                                    index: idx;
+                                    show-index: true;
+                                    action-icon: "✕";
+                                    row-clicked => { root.play-queue-item(idx); }
+                                    action-clicked => { root.remove-queue-item(idx); }
+                                }
+                            }
+                        }
+
+                        // Tab 4: Search Results
+                        if root.active-tab == 4 && root.search-results.length == 0 : VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            Text {
+                                text: "⌕";
+                                color: Theme.text-muted;
+                                font-size: 34px;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Type a song in the top bar and press Enter";
+                                color: Theme.text-secondary;
+                                font-size: 14px;
+                                horizontal-alignment: center;
+                            }
+                        }
+
+                        if root.active-tab == 4 && root.search-results.length > 0 : ScrollView {
+                            width: 100%;
+                            height: 100%;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                alignment: start;
+
+                                for item[idx] in root.search-results : TrackRow {
+                                    item: item;
+                                    is-active: item.video-id == root.current-video-id;
+                                    action-icon: "+";
+                                    row-clicked => { root.play-result(idx); }
+                                    action-clicked => { root.queue-result(idx); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                    // Slide-out Right Side Panel (Queue + Lyrics)
+                    Rectangle {
+                        width: root.show-side-panel ? 320px : 0px;
+                        animate width { duration: 220ms; easing: ease-out; }
+                        clip: true;
+                        background: Theme.surface;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: 320px;
+                            height: parent.height;
+                            background: Theme.surface;
+
+                            Rectangle {
+                                x: 0px;
+                                width: 1px;
+                                height: parent.height;
+                                background: Theme.border;
+                            }
+
+                            VerticalLayout {
+                                padding-left: 1px;
+                                spacing: 0px;
+
+                                // Side Panel Header
+                                Rectangle {
+                                    height: 50px;
+                                    background: Theme.surface;
+
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 10px;
+                                        spacing: 6px;
+
+                                        // Connected Queue / Lyrics Toggle matching Metrolist ButtonGroup
+                                        HorizontalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+
+                                            sp-q-btn := PlayerGroupToggleButton {
+                                                horizontal-stretch: 1;
+                                                checked: root.side-panel-tab == 0;
+                                                leading: true;
+                                                trailing: false;
+                                                btn-height: 34px;
+                                                btn-width: 112px;
+                                                clicked => { root.side-panel-tab = 0; }
+
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    spacing: 5px;
+
+                                                    QueueMusicIcon {
+                                                        y: (parent.height - self.height) / 2;
+                                                        size: 16px;
+                                                        tint: sp-q-btn.content-color;
+                                                    }
+
+                                                    Text {
+                                                        text: root.queue-count > 0 ? "Queue (" + root.queue-count + ")" : "Queue";
+                                                        color: sp-q-btn.content-color;
+                                                        font-size: 12px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+
+                                            sp-l-btn := PlayerGroupToggleButton {
+                                                horizontal-stretch: 1;
+                                                checked: root.side-panel-tab == 1;
+                                                leading: false;
+                                                trailing: true;
+                                                btn-height: 34px;
+                                                btn-width: 96px;
+                                                clicked => { root.side-panel-tab = 1; }
+
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    spacing: 5px;
+
+                                                    LyricsIcon {
+                                                        y: (parent.height - self.height) / 2;
+                                                        size: 16px;
+                                                        tint: sp-l-btn.content-color;
+                                                    }
+
+                                                    Text {
+                                                        text: "Lyrics";
+                                                        color: sp-l-btn.content-color;
+                                                        font-size: 12px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            width: 30px;
+                                            height: 30px;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: 15px;
+                                            background: sp-cls-ta.has-hover ? Theme.surface-high : transparent;
+
+                                            sp-cls-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.show-side-panel = false; }
+                                            }
+
+                                            CloseIcon {
+                                                x: (parent.width - self.width) / 2;
+                                                y: (parent.height - self.height) / 2;
+                                                size: 16px;
+                                                tint: Theme.text-secondary;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border;
+                                }
+
+                                // Side Panel Body
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                    background: Theme.bg;
+
+                                    // Tab 0: Queue
+                                    if root.side-panel-tab == 0 : QueueScreen {
+                                        width: 100%;
+                                        height: 100%;
+                                        queue-items: root.queue-items;
+                                        current-video-id: root.current-video-id;
+                                        queue-count: root.queue-count;
+                                        queue-undo-available: root.queue-undo-available;
+                                        shuffle-enabled: root.shuffle-enabled;
+                                        repeat-mode: root.repeat-mode;
+                                        show-close-button: false;
+                                        show-bottom-toolbar: false;
+                                        play-queue-item(idx) => { root.play-queue-item(idx); }
+                                        remove-queue-item(idx) => { root.remove-queue-item(idx); }
+                                        clear-queue => { root.clear-queue(); }
+                                        undo-queue-removal => { root.undo-queue-removal(); }
+                                        toggle-shuffle => { root.toggle-shuffle(); }
+                                        cycle-repeat => { root.cycle-repeat(); }
+                                        close-clicked => { root.show-side-panel = false; }
+                                    }
+
+                                    // Tab 1: Lyrics
+                                    if root.side-panel-tab == 1 : LyricsView {
+                                        width: 100%;
+                                        height: 100%;
+                                        current-video-id: root.current-video-id;
+                                        lyrics-lines: root.lyrics-lines;
+                                        lyrics-loading: root.lyrics-loading;
+                                        lyrics-synced: root.lyrics-synced;
+                                        lyrics-source: root.lyrics-source;
+                                        lyrics-error: root.lyrics-error;
+                                        active-lyric-index: root.active-lyric-index;
+                                        lrclib-fallback: root.lrclib-fallback;
+                                        fullscreen-mode: false;
+                                        seek-to-ms(ms) => { root.seek-to-ms(ms); }
+                                        toggle-lrclib-fallback => { root.toggle-lrclib-fallback(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            // 3. Docked Bottom Player Bar (MiniPlayer)
+            MiniPlayer {
+                current-video-id: root.current-video-id;
+                now-playing: root.now-playing;
+                artist-text: root.artist-text;
+                status-text: root.status-text;
+                elapsed-text: root.elapsed-text;
+                total-text: root.total-text;
+                progress: root.progress;
+                duration-secs: root.duration-secs;
+                can-seek: root.can-seek;
+                artwork: root.now-playing-cover;
+                has-cover: root.has-now-playing-cover;
+                is-liked: root.is-current-liked;
+                is-paused: root.is-paused;
+                shuffle-enabled: root.shuffle-enabled;
+                repeat-mode: root.repeat-mode;
+                volume: root.volume;
+                show-side-panel: root.show-side-panel;
+                side-panel-tab: root.side-panel-tab;
+                show-volume-popup: root.show-volume-popup;
+                open-fullscreen => {
+                    root.show-volume-popup = false;
+                    root.show-suggestions = false;
+                    root.show-fullscreen-player = true;
+                    root-focus.focus();
+                }
+                toggle-like => { root.toggle-like-current(); }
+                prev-track => { root.prev-track(); }
+                toggle-pause => { root.toggle-pause(); }
+                next-track => { root.next-track(); }
+                seek-to(ratio) => { root.seek-to(ratio); }
+                toggle-queue-panel => {
+                    if (root.show-side-panel && root.side-panel-tab == 0) {
+                        root.show-side-panel = false;
+                    } else {
+                        root.side-panel-tab = 0;
+                        root.show-side-panel = true;
+                    }
+                }
+                toggle-lyrics-panel => {
+                    if (root.show-side-panel && root.side-panel-tab == 1) {
+                        root.show-side-panel = false;
+                    } else {
+                        root.side-panel-tab = 1;
+                        root.show-side-panel = true;
+                    }
+                }
+                toggle-shuffle => { root.toggle-shuffle(); }
+                cycle-repeat => { root.cycle-repeat(); }
+                toggle-volume-popup => { root.show-volume-popup = !root.show-volume-popup; }
+            }
+        }
+
+        // Floating Volume Popover above bottom-right player bar
+        if root.show-volume-popup && !root.show-fullscreen-player : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: transparent;
+
+            TouchArea {
+                clicked => { root.show-volume-popup = false; }
+            }
+
+            Rectangle {
+                x: parent.width - 210px;
+                y: parent.height - 144px;
+                width: 192px;
+                height: 44px;
+                border-radius: 12px;
+                background: Theme.surface-high;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000080;
+
+                TouchArea {}
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+
+                    Text {
+                        text: root.volume < 1 ? "🔇" : "🔊";
+                        color: Theme.text-secondary;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+
+                    Slider {
+                        horizontal-stretch: 1;
+                        minimum: 0;
+                        maximum: 100;
+                        value <=> root.volume;
+                        changed(val) => { root.volume-changed(val); }
+                    }
+
+                    Text {
+                        text: round(root.volume) + "%";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        width: 32px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // 4. Floating Search Suggestions Dropdown
+        if root.show-suggestions && root.search-suggestions.length > 0 && !root.show-fullscreen-player : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: transparent;
+
+            TouchArea {
+                clicked => { root.show-suggestions = false; }
+            }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 52px;
+                width: 440px;
+                height: sugg-list.preferred-height;
+                border-radius: 14px;
+                background: Theme.surface-high;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #000000a0;
+
+                TouchArea {}
+
+                sugg-list := VerticalLayout {
+                    padding: 6px;
+                    spacing: 2px;
+
+                    for suggestion in root.search-suggestions : Rectangle {
+                        height: 36px;
+                        border-radius: 8px;
+                        background: sugg-ta.has-hover ? Theme.surface-hover : transparent;
+                        animate background { duration: 120ms; }
+
+                        sugg-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                search-input.text = suggestion;
+                                root.show-suggestions = false;
+                                root.active-tab = 4;
+                                root.search(suggestion);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "⌕";
+                                color: Theme.text-muted;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: suggestion;
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Fullscreen Player Overlay
+        if root.show-fullscreen-player : FullscreenPlayer {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            current-video-id: root.current-video-id;
+            now-playing: root.now-playing;
+            artist-text: root.artist-text;
+            status-text: root.status-text;
+            elapsed-text: root.elapsed-text;
+            total-text: root.total-text;
+            progress: root.progress;
+            duration-secs: root.duration-secs;
+            can-seek: root.can-seek;
+            buffered-progress: root.buffered-progress;
+            slider-style: root.slider-style;
+            metro-train-image: root.metro-train-image;
+            has-metro-train-image: root.has-metro-train-image;
+            metro-train-aspect-ratio: root.metro-train-aspect-ratio;
+            metro-transition-active: root.metro-transition-active;
+            metro-transition-head: root.metro-transition-head;
+            metro-transition-alpha: root.metro-transition-alpha;
+            metro-drag-started(r) => { root.metro-drag-started(r); }
+            metro-drag-moved(r) => { root.metro-drag-moved(r); }
+            metro-drag-cancelled => { root.metro-drag-cancelled(); }
+            metro-track-width-changed(w) => { root.metro-track-width-changed(w); }
+            artwork: root.now-playing-cover;
+            blurred-artwork: root.now-playing-blurred-cover;
+            has-cover: root.has-now-playing-cover;
+            is-liked: root.is-current-liked;
+            is-paused: root.is-paused;
+            shuffle-enabled: root.shuffle-enabled;
+            repeat-mode: root.repeat-mode;
+            volume <=> root.volume;
+            lyrics-lines: root.lyrics-lines;
+            lyrics-loading: root.lyrics-loading;
+            lyrics-synced: root.lyrics-synced;
+            lyrics-source: root.lyrics-source;
+            lyrics-error: root.lyrics-error;
+            active-lyric-index: root.active-lyric-index;
+            lrclib-fallback: root.lrclib-fallback;
+            queue-items: root.queue-items;
+            queue-count: root.queue-count;
+            queue-undo-available: root.queue-undo-available;
+            drawer-mode <=> root.fs-drawer-mode;
+            close-requested => { root.show-fullscreen-player = false; }
+            toggle-like => { root.toggle-like-current(); }
+            prev-track => { root.prev-track(); }
+            toggle-pause => { root.toggle-pause(); }
+            next-track => { root.next-track(); }
+            seek-to(r) => { root.seek-to(r); }
+            seek-to-ms(ms) => { root.seek-to-ms(ms); }
+            toggle-shuffle => { root.toggle-shuffle(); }
+            cycle-repeat => { root.cycle-repeat(); }
+            volume-changed(v) => { root.volume-changed(v); }
+            toggle-lrclib-fallback => { root.toggle-lrclib-fallback(); }
+            play-queue-item(idx) => { root.play-queue-item(idx); }
+            remove-queue-item(idx) => { root.remove-queue-item(idx); }
+            clear-queue => { root.clear-queue(); }
+            undo-queue-removal => { root.undo-queue-removal(); }
+        }
+
+        // 6. Global Song Options Menu (3-dots click & right-click everywhere)
+        if SongMenu.open : SongOptionsMenu {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            track: SongMenu.track;
+            anchor-x: SongMenu.anchor-x;
+            anchor-y: SongMenu.anchor-y;
+            play-now(id) => { root.menu-play-now(id); }
+            play-next(id) => { root.menu-play-next(id); }
+            add-to-queue(id) => { root.menu-add-to-queue(id); }
+            toggle-like(id) => { root.menu-toggle-like(id); }
+            search-artist(artist) => {
+                root.show-fullscreen-player = false;
+                root.show-suggestions = false;
+                root.search-query = artist;
+                root.active-tab = 4;
+                root.status-text = "Searching '" + artist + "'...";
+                root.search(artist);
+            }
+            dismiss => { SongMenu.hide(); }
+        }
+
+        // 7. YouTube Account Sign-In & Library Sync Menu
+        if root.show-account-menu : AccountMenuPopup {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            signed-in: root.auth-signed-in;
+            syncing: root.auth-syncing;
+            account-name: root.auth-name;
+            account-email: root.auth-email;
+            account-handle: root.auth-handle;
+            sync-status: root.auth-status;
+            web-login => { root.auth-web-login(); }
+            sign-in(cookie) => { root.auth-sign-in(cookie); }
+            sign-out => { root.auth-sign-out(); }
+            sync-now => { root.auth-sync-now(); }
+            dismiss => { root.show-account-menu = false; }
+        }
+    }
+}

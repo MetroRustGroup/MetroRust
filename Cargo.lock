@@ -3171,13 +3171,23 @@ name = "metro-cli"
 version = "0.1.0"
 dependencies = [
  "image",
- "innertube-rs",
+ "metrolist-shared",
  "mpris-server",
- "rodio",
  "serde",
  "serde_json",
  "slint",
  "slint-build",
+ "tokio",
+]
+
+[[package]]
+name = "metrolist-shared"
+version = "0.1.0"
+dependencies = [
+ "innertube-rs",
+ "rodio",
+ "serde",
+ "serde_json",
  "stream-download",
  "tokio",
 ]

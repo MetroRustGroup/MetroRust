@@ -1,0 +1,24 @@
+[package]
+name = "metro-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Metrolist-inspired YouTube Music desktop client in Rust"
+
+[[bin]]
+name = "metro-cli"
+path = "src/main.rs"
+
+[dependencies]
+metrolist-shared = { path = "../shared" }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+slint = "1.19.1"
+tokio = { version = "1.55.1", features = ["full"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mpris-server = { version = "0.11.0", features = ["tokio"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
