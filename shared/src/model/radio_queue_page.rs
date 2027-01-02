@@ -1,5 +1,5 @@
 use crate::model::models::SongItem;
-use crate::playback::spread_shuffle::spread_shuffled_indices;
+use crate::model::spread_shuffle::spread_shuffled_indices;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

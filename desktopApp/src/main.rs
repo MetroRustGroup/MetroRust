@@ -17,7 +17,6 @@ use crate::web::desktop_web_view;
 use metrolist_shared::app_context::AppContext;
 use metrolist_shared::auth::youtube_session::WebLoginHooks;
 use metrolist_shared::model::models::Command;
-use metrolist_shared::playback::player_session as engine;
 use slint::ComponentHandle;
 use std::error::Error;
 use std::sync::Arc;
@@ -34,7 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     )));
     let rt = tokio::runtime::Runtime::new()?;
     let _guard = rt.enter();
-    let handle = engine::start_with(Arc::clone(&ctx))?;
+    let handle = ctx.start_engine()?;
     mpris::start(handle.cmd_tx.clone(), handle.subscribe());
 
     let ui = AppWindow::new()?;

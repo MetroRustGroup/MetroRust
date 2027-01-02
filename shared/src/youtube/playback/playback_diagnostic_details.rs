@@ -1,4 +1,4 @@
-use crate::playback::playback_failure::PlaybackFailure;
+use crate::model::playback_failure::PlaybackFailure;
 use crate::youtube::extraction::models::content_hints::ContentHints;
 use crate::youtube::playback::platform_token_provider::TokenProviderCapabilities;
 use crate::youtube::playback::playback_error_messages::{

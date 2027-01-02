@@ -57,13 +57,13 @@ impl PageAttestationHttpClient {
         let resp = match self.offline_guard.end_when_blocked(req.send()).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
-                log_http_failure(&self.event_log, host, &e, e.is_timeout(), &cfg);
+                log_http_failure(&*self.event_log, host, &e, e.is_timeout(), &cfg);
                 return None;
             }
             Err(_) => return None,
         };
         let status = resp.status().as_u16();
-        log_http_response(&self.event_log, host, status, None, &cfg);
+        log_http_response(&*self.event_log, host, status, None, &cfg);
         let text = body_as_text_limited(resp, DEFAULT_MAX_RESPONSE_BYTES)
             .await
             .ok()

@@ -394,6 +394,12 @@ fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
+impl crate::network::http_failure_log::HttpEventLogger for PlaybackEventLog {
+    fn log_network_error(&self, tag: &str, message: &str, error: Option<&(dyn Error + 'static)>) {
+        self.error(PlaybackEventKind::Network, tag, message, error);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

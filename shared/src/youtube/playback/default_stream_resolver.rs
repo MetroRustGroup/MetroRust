@@ -1,9 +1,9 @@
 use crate::model::models::SongItem;
-use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::{HttpClientProvider, extract_host};
-use crate::playback::playback_failure_category::{
+use crate::model::playback_failure_category::{
     PlaybackFailureCategory, PlaybackFailureClassifier,
 };
+use crate::network::bounded_response::body_as_text_limited;
+use crate::network::http_client_provider::{HttpClientProvider, extract_host};
 use crate::youtube::extraction::models::content_hints::{AudioQuality, ContentHints};
 use crate::youtube::logging::yt_logger::YtLogger;
 use crate::youtube::playback::extraction_cooldown::{
@@ -16,6 +16,7 @@ use crate::youtube::playback::playback_diagnostic_details::{
 };
 use crate::youtube::playback::playback_error_messages::PlaybackErrorMessages;
 use crate::youtube::playback::playback_event::PlaybackEventKind;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
 use crate::youtube::playback::playback_network_state::{
     PlaybackNetworkState, PlaybackNetworkStateStore,
 };
@@ -264,6 +265,7 @@ pub struct DefaultStreamResolver {
     yt: Arc<Innertube>,
     http: HttpClientProvider,
     network_state: Arc<PlaybackNetworkStateStore>,
+    event_log: Arc<PlaybackEventLog>,
     token_provider: Option<Arc<dyn TokenProvider>>,
     client_health_tracker: Arc<ClientHealthTracker>,
     player_config_refresh: Option<Arc<dyn Fn() -> ResolveFuture<'static, bool> + Send + Sync>>,
@@ -277,6 +279,7 @@ impl DefaultStreamResolver {
         yt: Arc<Innertube>,
         http: HttpClientProvider,
         network_state: Arc<PlaybackNetworkStateStore>,
+        event_log: Arc<PlaybackEventLog>,
         token_provider: Option<Arc<dyn TokenProvider>>,
         client_health_tracker: Arc<ClientHealthTracker>,
         local_audio_source: Option<Arc<dyn LocalAudioSource>>,
@@ -286,6 +289,7 @@ impl DefaultStreamResolver {
             yt,
             http,
             network_state,
+            event_log,
             token_provider,
             client_health_tracker,
             player_config_refresh: None,
@@ -453,13 +457,13 @@ impl DefaultStreamResolver {
                 if let Some(cached) = guard.resource_cache.get(&key).cloned() {
                     if now_ms < cached.expires_at_ms.saturating_sub(CACHE_EXPIRY_SAFETY_WINDOW_MS) {
                         YtLogger::d(
-                            self.http.event_log(),
+                            &self.event_log,
                             TAG,
                             &format!("resolve cacheHit client={}", cached.resource.client_name),
                         );
                         let mut details = playback_resource_log_details(&cached.resource);
                         details.insert("cacheHit".to_string(), "true".to_string());
-                        self.http.event_log().info(
+                        self.event_log.info(
                             PlaybackEventKind::Resolve,
                             &format!(
                                 "Reused a cached {} stream from {}.",
@@ -544,14 +548,14 @@ impl DefaultStreamResolver {
                         .await;
                 }
                 if err.reason == StreamResolveReason::NoMusicVideo {
-                    self.http.event_log().debug(
+                    self.event_log.debug(
                         PlaybackEventKind::Resolve,
                         &PlaybackErrorMessages::describe(err),
                         Some(video_id),
                         content_hints_log_details(&hints),
                     );
                 } else {
-                    self.http.event_log().error(
+                    self.event_log.error(
                         PlaybackEventKind::Resolve,
                         TAG,
                         &PlaybackErrorMessages::describe(err),
@@ -650,7 +654,7 @@ impl DefaultStreamResolver {
         excluded.extend(excluded_profiles.iter().cloned());
 
         YtLogger::d(
-            self.http.event_log(),
+            &self.event_log,
             TAG,
             &format!(
                 "resolve start hints={} quality={audio_quality:?}",
@@ -668,7 +672,7 @@ impl DefaultStreamResolver {
         if let Some(tp) = &self.token_provider {
             log_details.extend(token_capabilities_log_details(&tp.capabilities()));
         }
-        self.http.event_log().info(
+        self.event_log.info(
             PlaybackEventKind::Resolve,
             &format!("Resolving stream for {video_id} at {audio_quality:?}."),
             Some(video_id),
@@ -820,7 +824,7 @@ impl DefaultStreamResolver {
                     last_error = Some(err);
                 }
                 Err(_) => {
-                    self.http.event_log().warn(
+                    self.event_log.warn(
                         PlaybackEventKind::Resolve,
                         "Primary stream extraction is still pending; hedging with fallback clients.",
                         Some(video_id),
@@ -1124,7 +1128,7 @@ impl DefaultStreamResolver {
         hints: &ContentHints,
     ) {
         YtLogger::d(
-            self.http.event_log(),
+            &self.event_log,
             TAG,
             &format!(
                 "resolve success client={} profile={} itag={:?} elapsed={}ms",
@@ -1134,7 +1138,7 @@ impl DefaultStreamResolver {
         let mut details = playback_resource_log_details(resource);
         details.insert("elapsedMs".to_string(), elapsed_ms.to_string());
         details.extend(content_hints_log_details(hints));
-        self.http.event_log().info(
+        self.event_log.info(
             PlaybackEventKind::Resolve,
             &format!(
                 "Resolved a {} stream from {} (profile {}{}) in {}ms.",
@@ -1432,7 +1436,7 @@ impl StreamResolver for DefaultStreamResolver {
     ) -> ResolveFuture<'a, Result<PlaybackResource, StreamResolveError>> {
         Box::pin(async move {
             YtLogger::d(
-                self.http.event_log(),
+                &self.event_log,
                 TAG,
                 &format!("refresh requested hints={}", hints.diagnostic_summary()),
             );
@@ -1485,7 +1489,7 @@ impl StreamResolver for DefaultStreamResolver {
                 let _ = tp.get_po_token(&req).await;
             }
             YtLogger::d(
-                self.http.event_log(),
+                &self.event_log,
                 TAG,
                 &format!("prewarm done elapsed={}ms", start.elapsed().as_millis()),
             );
@@ -1497,7 +1501,7 @@ impl StreamResolver for DefaultStreamResolver {
             let mut guard = self.state.lock().await;
             guard.failed_profiles.retain(|k, _| k.video_id != video_id);
             guard.invalidate_video(video_id);
-            YtLogger::d(self.http.event_log(), TAG, "playback failure state cleared");
+            YtLogger::d(&self.event_log, TAG, "playback failure state cleared");
         })
     }
 
@@ -1644,7 +1648,7 @@ impl StreamResolver for DefaultStreamResolver {
                 if let Some(code) = response_code {
                     details.insert("http".to_string(), code.to_string());
                 }
-                self.http.event_log().warn(
+                self.event_log.warn(
                     PlaybackEventKind::Recovery,
                     &format!(
                         "Recorded a playback failure for {video_id} and will skip {joined} for {}s.",

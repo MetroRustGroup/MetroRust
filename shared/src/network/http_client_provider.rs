@@ -1,7 +1,9 @@
 use crate::network::bounded_response::{DEFAULT_MAX_RESPONSE_BYTES, body_as_bytes_limited};
-use crate::network::http_failure_log::{HttpFailureLogConfig, log_http_failure, log_http_response};
+use crate::network::http_failure_log::{
+    HttpEventLogger, HttpFailureLogConfig, NoopHttpEventLogger, log_http_failure,
+    log_http_response,
+};
 use crate::network::offline_mode_guard::OfflineModeGuard;
-use crate::youtube::playback::playback_event_log::PlaybackEventLog;
 use std::sync::Arc;
 use stream_download::http::reqwest::Client as ReqwestClient;
 
@@ -14,23 +16,23 @@ pub fn create_http_client() -> ReqwestClient {
         .unwrap_or_else(|_| ReqwestClient::new())
 }
 
-/// Owns the connection-pooled HTTP client alongside the shared offline guard and event log.
+/// Owns the connection-pooled HTTP client alongside the shared offline guard and event logger.
 #[derive(Clone)]
 pub struct HttpClientProvider {
     client: ReqwestClient,
     offline_guard: Arc<OfflineModeGuard>,
-    event_log: Arc<PlaybackEventLog>,
+    event_logger: Arc<dyn HttpEventLogger>,
 }
 
 impl HttpClientProvider {
     pub fn new(
         offline_guard: Arc<OfflineModeGuard>,
-        event_log: Arc<PlaybackEventLog>,
+        event_logger: Arc<dyn HttpEventLogger>,
     ) -> Self {
         Self {
             client: create_http_client(),
             offline_guard,
-            event_log,
+            event_logger,
         }
     }
 
@@ -38,7 +40,7 @@ impl HttpClientProvider {
     pub fn standalone() -> Self {
         Self::new(
             Arc::new(OfflineModeGuard::new()),
-            Arc::new(PlaybackEventLog::new(true)),
+            Arc::new(NoopHttpEventLogger),
         )
     }
 
@@ -50,8 +52,8 @@ impl HttpClientProvider {
         &self.offline_guard
     }
 
-    pub fn event_log(&self) -> &Arc<PlaybackEventLog> {
-        &self.event_log
+    pub fn event_logger(&self) -> &Arc<dyn HttpEventLogger> {
+        &self.event_logger
     }
 
     /// Fetches raw bytes up to `DEFAULT_MAX_RESPONSE_BYTES` (16 MiB), respecting offline mode & failure logging.
@@ -71,14 +73,14 @@ impl HttpClientProvider {
         let resp = match self.offline_guard.end_when_blocked(req).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
-                log_http_failure(&self.event_log, host, &e, e.is_timeout(), &cfg);
+                log_http_failure(&*self.event_logger, host, &e, e.is_timeout(), &cfg);
                 return None;
             }
             Err(_) => return None,
         };
 
         let status = resp.status().as_u16();
-        log_http_response(&self.event_log, host, status, None, &cfg);
+        log_http_response(&*self.event_logger, host, status, None, &cfg);
         if !resp.status().is_success() {
             return None;
         }

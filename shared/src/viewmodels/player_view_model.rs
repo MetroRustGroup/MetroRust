@@ -1,5 +1,5 @@
-use std::sync::Mutex;
 use std::time::Instant;
+pub use crate::model::metro_easter_egg::{MetroEasterEggState, MetroSkipEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrawerKind {
@@ -247,38 +247,6 @@ pub const METRO_TRAIN_HEIGHT_PX: f32 = 22.0;
 pub const METRO_TRACK_THICKNESS_PX: f32 = 4.0;
 pub const METRO_EDGE_FADE_MAX_PX: f32 = 16.0;
 pub const METRO_BACKWARD_FADE_MS: f32 = 200.0;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MetroSkipEvent {
-    pub seq: u64,
-    pub backward_destination: Option<String>,
-}
-
-/// Thread-safe Rust equivalent of `MetroEasterEggState.kt`.
-#[derive(Debug, Default)]
-pub struct MetroEasterEggState {
-    latest_skip: Mutex<MetroSkipEvent>,
-}
-
-impl MetroEasterEggState {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn mark_skip(&self, backward_destination: Option<&str>) {
-        if let Ok(mut guard) = self.latest_skip.lock() {
-            guard.seq = guard.seq.wrapping_add(1);
-            guard.backward_destination = backward_destination.map(str::to_string);
-        }
-    }
-
-    pub fn latest_skip(&self) -> MetroSkipEvent {
-        self.latest_skip
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum MetroTransitionKind {

@@ -1,8 +1,18 @@
-use crate::youtube::playback::playback_event::PlaybackEventKind;
-use crate::youtube::playback::playback_event_log::PlaybackEventLog;
 use std::collections::HashSet;
 use std::error::Error;
 use std::future::Future;
+
+/// Observer trait decoupling low-level HTTP failure logging from higher-level diagnostic stores.
+pub trait HttpEventLogger: Send + Sync {
+    fn log_network_error(&self, tag: &str, message: &str, error: Option<&(dyn Error + 'static)>);
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopHttpEventLogger;
+
+impl HttpEventLogger for NoopHttpEventLogger {
+    fn log_network_error(&self, _tag: &str, _message: &str, _error: Option<&(dyn Error + 'static)>) {}
+}
 
 tokio::task_local! {
     static QUIET_HTTP_FAILURES: bool;
@@ -72,7 +82,7 @@ pub fn has_http_request_timeout_in_cause_chain(err: &(dyn Error + 'static)) -> b
 
 /// Logs HTTP error responses (`status >= 400`) using only the host name (never full paths/queries).
 pub fn log_http_response(
-    event_log: &PlaybackEventLog,
+    event_log: &dyn HttpEventLogger,
     host: &str,
     status: u16,
     per_request_expected: Option<&HashSet<u16>>,
@@ -88,13 +98,13 @@ pub fn log_http_response(
     }
     let safe_host = if host.is_empty() { "<unknown>" } else { host };
     let msg = format!("HTTP {status} from {safe_host}");
-    event_log.error(PlaybackEventKind::Network, "HttpClient", &msg, None);
+    event_log.log_network_error("HttpClient", &msg, None);
     eprintln!("[HttpClient] {msg}");
 }
 
 /// Logs HTTP failures while deduplicating transport errors and ignoring routine cancellations.
 pub fn log_http_failure(
-    event_log: &PlaybackEventLog,
+    event_log: &dyn HttpEventLogger,
     host: &str,
     err: &(dyn Error + 'static),
     is_cancellation: bool,
@@ -113,12 +123,7 @@ pub fn log_http_failure(
     }
     let safe_host = if host.is_empty() { "<unknown>" } else { host };
     let msg = format!("Request to {safe_host} failed");
-    event_log.error(
-        PlaybackEventKind::Network,
-        "HttpClient",
-        &msg,
-        Some(err),
-    );
+    event_log.log_network_error("HttpClient", &msg, Some(err));
     eprintln!("[HttpClient] {msg}: {err}");
 }
 

@@ -3,15 +3,19 @@ use crate::api::audio_stream_cache::{
     DownloadInner, DownloadState, PREFETCH_BYTES, audio_cache_dir, audio_cache_path_with_ext,
     next_part_nonce, prune_audio_cache,
 };
-use crate::app_context::AppContext;
+use crate::model::audio_cache_reuse::MIN_REUSABLE_CACHED_AUDIO_BYTES;
 use crate::model::models::{SongItem, Track};
-use crate::playback::playback_failure::PlaybackFailure;
-use crate::playback::playback_recovery_policy::{
+use crate::model::playback_failure::PlaybackFailure;
+use crate::model::playback_recovery_policy::{
     PlaybackRecoveryAction, PlaybackRecoveryBudget, PlaybackRecoveryPolicy,
 };
+use crate::network::http_client_provider::HttpClientProvider;
 use crate::youtube::extraction::models::content_hints::{AudioQuality, ContentHints};
 use crate::youtube::playback::default_stream_resolver::DefaultStreamResolver;
+use crate::youtube::playback::playback_bandwidth_meter::PlaybackBandwidthMeter;
 use crate::youtube::playback::playback_event::PlaybackEventKind;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
+use crate::youtube::playback::playback_network_state::PlaybackNetworkStateStore;
 use crate::youtube::playback::playback_resource::PlaybackResource;
 use crate::youtube::playback::stream_resolver::StreamResolver;
 use crate::youtube::strategy::client_health_tracker::ClientHealthTracker;
@@ -27,8 +31,16 @@ use tokio::sync::{Notify, RwLock, oneshot};
 
 const MAX_CACHE_ENTRIES: usize = 128;
 
+#[derive(Clone)]
+pub struct YouTubeSourceDeps {
+    pub http: HttpClientProvider,
+    pub network_state: Arc<PlaybackNetworkStateStore>,
+    pub bandwidth_meter: Arc<PlaybackBandwidthMeter>,
+    pub event_log: Arc<PlaybackEventLog>,
+}
+
 pub struct YouTubeSource {
-    ctx: Arc<AppContext>,
+    deps: YouTubeSourceDeps,
     yt: Arc<Innertube>,
     stream_resolver: DefaultStreamResolver,
     home_cache: RwLock<Option<Vec<Track>>>,
@@ -38,7 +50,7 @@ pub struct YouTubeSource {
 }
 
 impl YouTubeSource {
-    pub async fn new(ctx: Arc<AppContext>) -> Result<Self, String> {
+    pub async fn new(deps: YouTubeSourceDeps) -> Result<Self, String> {
         let t = Instant::now();
         let yt = Arc::new(
             Innertube::new()
@@ -52,15 +64,16 @@ impl YouTubeSource {
         let health_tracker = Arc::new(ClientHealthTracker::new());
         let stream_resolver = DefaultStreamResolver::new(
             Arc::clone(&yt),
-            ctx.http.clone(),
-            Arc::clone(&ctx.network_state),
+            deps.http.clone(),
+            Arc::clone(&deps.network_state),
+            Arc::clone(&deps.event_log),
             None,
             health_tracker,
             None,
         );
 
         Ok(Self {
-            ctx,
+            deps,
             yt,
             stream_resolver,
             home_cache: RwLock::new(None),
@@ -90,7 +103,7 @@ impl YouTubeSource {
         for (ext, hint) in [("m4a", "mp4"), ("webm", "webm")] {
             if let Some(path) = audio_cache_path_with_ext(video_id, ext)
                 && let Ok(meta) = fs::metadata(&path)
-                && meta.len() >= crate::playback::audio_cache_reuse::MIN_REUSABLE_CACHED_AUDIO_BYTES
+                && meta.len() >= MIN_REUSABLE_CACHED_AUDIO_BYTES
             {
                 return Some((path, meta.len(), hint));
             }
@@ -407,8 +420,8 @@ impl YouTubeSource {
             return;
         }
         let song = SongItem::from_track(track);
-        let net_state = self.ctx.network_state.current();
-        let bandwidth = self.ctx.bandwidth_meter.estimated_bandwidth_bps();
+        let net_state = self.deps.network_state.current();
+        let bandwidth = self.deps.bandwidth_meter.estimated_bandwidth_bps();
         let hints = ContentHints::from_song(&song, Some(false), None, None, &net_state, bandwidth);
         let _ = self
             .stream_resolver
@@ -469,7 +482,7 @@ impl YouTubeSource {
                                 err.playback_failure_category().as_str().to_string(),
                             );
                             details.insert("action".to_string(), format!("{:?}", decision.action));
-                            self.ctx.event_log.warn(
+                            self.deps.event_log.warn(
                                 PlaybackEventKind::Recovery,
                                 "Retrying stream resolution via DefaultStreamResolver",
                                 Some(video_id),
@@ -529,7 +542,7 @@ impl YouTubeSource {
                     }
 
                     if decision.action == PlaybackRecoveryAction::None {
-                        self.ctx.event_log.error(
+                        self.deps.event_log.error(
                             PlaybackEventKind::Stream,
                             "YouTubeSource",
                             &format!("Audio stream exhausted retries: {err}"),
@@ -538,7 +551,7 @@ impl YouTubeSource {
                         return Err(err);
                     }
 
-                    self.ctx.event_log.warn(
+                    self.deps.event_log.warn(
                         PlaybackEventKind::Recovery,
                         "Recovering failed audio stream connection",
                         Some(video_id),
@@ -575,7 +588,7 @@ impl YouTubeSource {
         let stream_url = resource.url.as_str();
         let hint = resource.container_hint();
         let mut req = self
-            .ctx
+            .deps
             .http
             .client()
             .get(stream_url)
@@ -627,7 +640,7 @@ impl YouTubeSource {
         let (prefetch_tx, prefetch_rx) = oneshot::channel::<Result<(), String>>();
         let bg_inner = Arc::clone(&inner);
         let bg_part = part_path.clone();
-        let bandwidth_meter = Arc::clone(&self.ctx.bandwidth_meter);
+        let bandwidth_meter = Arc::clone(&self.deps.bandwidth_meter);
 
         tokio::spawn(async move {
             let mut prefetch_tx = Some(prefetch_tx);

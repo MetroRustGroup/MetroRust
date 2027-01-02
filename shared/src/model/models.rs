@@ -1,4 +1,5 @@
 use crate::model::repeat_mode::RepeatMode;
+use crate::model::stats::{LibraryStats, StatisticsPeriod};
 use crate::model::video_type::{is_live_type, is_official_video_type, is_uploaded_type, is_video_type};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -668,7 +669,7 @@ pub enum Command {
     LaunchYouTubeWebLogin,
     SignOutYouTube,
     SyncYouTubeLibrary,
-    SetStatsPeriod(crate::db::history_store::StatisticsPeriod),
+    SetStatsPeriod(StatisticsPeriod),
     PlayQuery(String),
     EnqueueQuery(String),
     PlayTrack(Track),
@@ -717,7 +718,7 @@ pub enum Event {
         history: Vec<Track>,
         speed_dial: Vec<Track>,
     },
-    StatsUpdated(crate::db::history_store::LibraryStats),
+    StatsUpdated(LibraryStats),
     AuthStateChanged(AuthStatusInfo),
     SearchResults {
         query: String,

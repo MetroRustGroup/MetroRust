@@ -1,5 +1,5 @@
 use crate::model::models::Track;
-use crate::playback::playback_failure_category::PlaybackFailureCategory;
+use crate::model::playback_failure_category::PlaybackFailureCategory;
 use crate::youtube::playback::extraction_cooldown::YouTubeRefusedNetworkError;
 use crate::youtube::playback::playback_event::PlaybackEventKind;
 use crate::youtube::playback::playback_event_log::PlaybackEventLog;

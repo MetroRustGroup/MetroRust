@@ -1,5 +1,5 @@
 use crate::model::models::SongItem;
-use crate::playback::playback_failure_category::PlaybackFailureCategory;
+use crate::model::playback_failure_category::PlaybackFailureCategory;
 use crate::youtube::extraction::models::content_hints::{AudioQuality, ContentHints};
 use crate::youtube::playback::playback_network_state::PlaybackNetworkState;
 use crate::youtube::playback::playback_resource::PlaybackResource;

@@ -169,7 +169,7 @@ where
         let resp = match req.send().await {
             Ok(r) => r,
             Err(e) => {
-                log_http_failure(http.event_log(), host, &e, e.is_timeout(), &cfg);
+                log_http_failure(&**http.event_logger(), host, &e, e.is_timeout(), &cfg);
                 return Err(LyricsHttpStatusException {
                     status: 0,
                     message: format!("Request failed: {e}"),
@@ -178,7 +178,7 @@ where
         };
 
         let status = resp.status().as_u16();
-        log_http_response(http.event_log(), host, status, Some(&expected), &cfg);
+        log_http_response(&**http.event_logger(), host, status, Some(&expected), &cfg);
 
         if status == 404 || status == 204 {
             return Ok(None);

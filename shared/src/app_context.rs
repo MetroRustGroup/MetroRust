@@ -3,14 +3,16 @@ use crate::api::return_youtube_dislike::ReturnYouTubeDislike;
 use crate::api::teal::teal_fm::TealFm;
 use crate::auth::youtube_session::WebLoginHooks;
 use crate::auth::youtube_sync_state::YouTubeSyncState;
+use crate::model::metro_easter_egg::MetroEasterEggState;
 use crate::network::http_client_provider::HttpClientProvider;
+use crate::network::http_failure_log::HttpEventLogger;
 use crate::network::offline_mode_guard::OfflineModeGuard;
 use crate::playback::pending_youtube_playback_report_store::PendingYouTubePlaybackReportStore;
 use crate::playback::playback_client_stats::PlaybackClientStats;
 use crate::playback::playback_snackbar_events::PlaybackSnackbarEvents;
+use crate::playback::player_session::{EngineHandle, PlayerEngineDeps, start_with_deps};
+use crate::repository::home_feed_cache::HomeFeedCache;
 use crate::repository::offline_lyrics_download::OfflineLyricsDownload;
-use crate::viewmodels::home_view_model::HomeFeedCache;
-use crate::viewmodels::player_view_model::MetroEasterEggState;
 use crate::youtube::playback::extraction_cooldown::ExtractionCooldown;
 use crate::youtube::playback::metrolist_player_config_repository::MetrolistPlayerConfigRepository;
 use crate::youtube::playback::playback_bandwidth_meter::PlaybackBandwidthMeter;
@@ -56,7 +58,8 @@ impl AppContext {
     pub fn with_web_login_hooks(web_login_hooks: WebLoginHooks) -> Self {
         let offline_guard = Arc::new(OfflineModeGuard::new());
         let event_log = Arc::new(PlaybackEventLog::new(true));
-        let http = HttpClientProvider::new(Arc::clone(&offline_guard), Arc::clone(&event_log));
+        let event_logger: Arc<dyn HttpEventLogger> = Arc::clone(&event_log) as _;
+        let http = HttpClientProvider::new(Arc::clone(&offline_guard), event_logger);
         let network_state = Arc::new(PlaybackNetworkStateStore::new(Arc::clone(&offline_guard)));
         let bandwidth_meter = Arc::new(PlaybackBandwidthMeter::new(Arc::clone(&network_state)));
         let player_config_repo = Arc::new(MetrolistPlayerConfigRepository::new());
@@ -97,5 +100,22 @@ impl AppContext {
 
     pub fn elapsed_ms(&self) -> u64 {
         self.started_at.elapsed().as_millis() as u64
+    }
+
+    pub fn engine_deps(&self) -> PlayerEngineDeps {
+        PlayerEngineDeps {
+            http: self.http.clone(),
+            network_state: Arc::clone(&self.network_state),
+            bandwidth_meter: Arc::clone(&self.bandwidth_meter),
+            event_log: Arc::clone(&self.event_log),
+            youtube_sync_state: Arc::clone(&self.youtube_sync_state),
+            web_login_hooks: self.web_login_hooks.clone(),
+            home_cache: Arc::clone(&self.home_cache),
+            metro_easter_egg: Arc::clone(&self.metro_easter_egg),
+        }
+    }
+
+    pub fn start_engine(&self) -> Result<EngineHandle, String> {
+        start_with_deps(self.engine_deps())
     }
 }

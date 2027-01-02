@@ -1,4 +1,4 @@
-use crate::playback::playback_failure_category::PlaybackFailureCategory;
+use crate::model::playback_failure_category::PlaybackFailureCategory;
 use std::collections::HashMap;
 use std::sync::Mutex;
 

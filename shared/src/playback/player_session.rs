@@ -1,14 +1,16 @@
 use crate::api::youtube_browse_operations::YouTubeBrowseOperations;
-use crate::api::youtube_repository::{ActiveDownload, AudioStream, YouTubeSource};
-use crate::app_context::AppContext;
+use crate::api::youtube_repository::{ActiveDownload, AudioStream, YouTubeSource, YouTubeSourceDeps};
 use crate::auth::account_selection::AccountProfile;
 use crate::auth::auth_manager;
-use crate::auth::youtube_session::{YouTubeAuthSession, session_cookie_summary};
+use crate::auth::youtube_session::{WebLoginHooks, YouTubeAuthSession, session_cookie_summary};
+use crate::auth::youtube_sync_state::YouTubeSyncState;
 use crate::db::history_store::{LocalLibrary, StatisticsPeriod};
+use crate::model::metro_easter_egg::MetroEasterEggState;
 use crate::model::models::{
     AuthStatusInfo, Chip, Command, Event, HomeSection, LyricsData, PlaybackStatus, SongItem, Track,
 };
 use crate::model::repeat_mode::RepeatMode;
+use crate::network::http_client_provider::HttpClientProvider;
 use crate::playback::audio_output::{self as audio, AudioOutput};
 use crate::playback::home_feed_loader::{
     home_seed_ids, spawn_home_chip_load, spawn_home_load, spawn_open_home_item,
@@ -24,8 +26,12 @@ use crate::playback::queue_checkpoint_persistence::{
 use crate::playback::queue_enqueue::enqueue_songs;
 use crate::playback::queue_undo::QueueUndo;
 use crate::playback::search_and_sync::{spawn_search, spawn_suggestions, spawn_youtube_sync};
+use crate::repository::home_feed_cache::HomeFeedCache;
 use crate::repository::lyrics_repository::{LyricsRepository, RepositoryConfig, to_ui_lyrics_data};
+use crate::youtube::playback::playback_bandwidth_meter::PlaybackBandwidthMeter;
 use crate::youtube::playback::playback_event::PlaybackEventKind;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
+use crate::youtube::playback::playback_network_state::PlaybackNetworkStateStore;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -142,22 +148,41 @@ impl EngineHandle {
     }
 }
 
-pub fn start() -> Result<EngineHandle, String> {
-    start_with(Arc::new(AppContext::new()))
+#[derive(Clone)]
+pub struct PlayerEngineDeps {
+    pub http: HttpClientProvider,
+    pub network_state: Arc<PlaybackNetworkStateStore>,
+    pub bandwidth_meter: Arc<PlaybackBandwidthMeter>,
+    pub event_log: Arc<PlaybackEventLog>,
+    pub youtube_sync_state: Arc<YouTubeSyncState>,
+    pub web_login_hooks: WebLoginHooks,
+    pub home_cache: Arc<HomeFeedCache>,
+    pub metro_easter_egg: Arc<MetroEasterEggState>,
 }
 
-pub fn start_with(ctx: Arc<AppContext>) -> Result<EngineHandle, String> {
+impl PlayerEngineDeps {
+    fn youtube_source_deps(&self) -> YouTubeSourceDeps {
+        YouTubeSourceDeps {
+            http: self.http.clone(),
+            network_state: Arc::clone(&self.network_state),
+            bandwidth_meter: Arc::clone(&self.bandwidth_meter),
+            event_log: Arc::clone(&self.event_log),
+        }
+    }
+}
+
+pub fn start_with_deps(deps: PlayerEngineDeps) -> Result<EngineHandle, String> {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (evt_tx, _) = broadcast::channel(64);
     let audio = AudioOutput::open()?;
 
-    tokio::spawn(engine_loop(ctx, audio, cmd_rx, evt_tx.clone()));
+    tokio::spawn(engine_loop(deps, audio, cmd_rx, evt_tx.clone()));
 
     Ok(EngineHandle { cmd_tx, evt_tx })
 }
 
 struct PlayerState {
-    ctx: Arc<AppContext>,
+    deps: PlayerEngineDeps,
     status: PlaybackStatus,
     current: Option<Track>,
     queue: MusicQueue,
@@ -188,10 +213,10 @@ struct PlayerState {
 }
 
 impl PlayerState {
-    fn new(ctx: Arc<AppContext>, evt_tx: broadcast::Sender<Event>) -> Self {
-        let lyrics_repo = Arc::new(LyricsRepository::new(ctx.http.clone()));
+    fn new(deps: PlayerEngineDeps, evt_tx: broadcast::Sender<Event>) -> Self {
+        let lyrics_repo = Arc::new(LyricsRepository::new(deps.http.clone()));
         Self {
-            ctx,
+            deps,
             status: PlaybackStatus::Stopped,
             current: None,
             queue: MusicQueue::new(),
@@ -797,15 +822,16 @@ impl PlayerState {
 }
 
 async fn engine_loop(
-    ctx: Arc<AppContext>,
+    deps: PlayerEngineDeps,
     audio: AudioOutput,
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
     evt_tx: broadcast::Sender<Event>,
 ) {
-    let mut state = PlayerState::new(Arc::clone(&ctx), evt_tx.clone());
+    let yt_deps = deps.youtube_source_deps();
+    let mut state = PlayerState::new(deps, evt_tx.clone());
     state.emit_library();
 
-    let source = match YouTubeSource::new(Arc::clone(&ctx)).await {
+    let source = match YouTubeSource::new(yt_deps).await {
         Ok(src) => Arc::new(src),
         Err(err) => {
             let _ = evt_tx.send(Event::Error(err));
@@ -817,7 +843,7 @@ async fn engine_loop(
                         let liked = state.library.toggle_like(&t);
                         state.emit_library();
                         if let Some(session) = state.auth_session.clone() {
-                            let http = state.ctx.http.clone();
+                            let http = state.deps.http.clone();
                             let vid = t.video_id.clone();
                             tokio::spawn(async move {
                                 let _ = auth_manager::set_like_status(&http, &session, &vid, liked)
@@ -841,7 +867,10 @@ async fn engine_loop(
                         state.emit_auth_state(false, "Reconnect internet to sign in".into());
                     }
                     Command::SignOutYouTube => {
-                        YouTubeAuthSession::clear(&state.ctx.web_login_hooks, &state.ctx.youtube_sync_state);
+                        YouTubeAuthSession::clear(
+                            &state.deps.web_login_hooks,
+                            &state.deps.youtube_sync_state,
+                        );
                         state.auth_session = None;
                         state.emit_auth_state(false, "Signed out".into());
                     }
@@ -871,7 +900,7 @@ async fn engine_loop(
     // Automatically validate & sync YouTube library on startup if signed in.
     if let Some(session) = state.auth_session.clone() {
         state.emit_auth_state(true, "Syncing YouTube Music...".into());
-        spawn_youtube_sync(&state.ctx, session, internal_tx.clone());
+        spawn_youtube_sync(&state.deps.http, session, internal_tx.clone());
     } else {
         state.emit_auth_state(false, String::new());
     }
@@ -1080,7 +1109,7 @@ async fn engine_loop(
                             if let Some(track) = state.current.clone() {
                                 state.library.record_play(&track);
                                 state.emit_library();
-                                state.ctx.event_log.info(
+                                state.deps.event_log.info(
                                     PlaybackEventKind::Player,
                                     &format!("Loaded '{}'", track.title),
                                     Some(&track.video_id),
@@ -1121,7 +1150,7 @@ async fn engine_loop(
                     InternalEvent::YouTubeWebLoginDone { result } => match result {
                         Ok(session) => {
                             let summary = session_cookie_summary(&session.cookie);
-                            state.ctx.event_log.info(
+                            state.deps.event_log.info(
                                 PlaybackEventKind::Sync,
                                 &format!("YouTube web sign-in succeeded ({summary})"),
                                 None,
@@ -1132,9 +1161,10 @@ async fn engine_loop(
                             } else {
                                 state.auth_session = Some(session.clone());
                                 state.emit_auth_state(true, "Signed in — syncing YouTube Music...".into());
-                                spawn_youtube_sync(&state.ctx, session.clone(), internal_tx.clone());
+                                spawn_youtube_sync(&state.deps.http, session.clone(), internal_tx.clone());
                                 spawn_home_load(
-                                    &state.ctx,
+                                    &state.deps.http,
+                                    &state.deps.home_cache,
                                     &source,
                                     &internal_tx,
                                     true,
@@ -1155,7 +1185,7 @@ async fn engine_loop(
                         history,
                         error,
                     } => {
-                        let sync_state = &state.ctx.youtube_sync_state;
+                        let sync_state = &state.deps.youtube_sync_state;
                         if let Some(p) = profile {
                             session.account = Some(p);
                             let _ = session.save();
@@ -1199,7 +1229,7 @@ async fn engine_loop(
                                 "[error] Failed to play '{title}' [{}]: {error}",
                                 failure.category.as_str()
                             );
-                            state.ctx.event_log.error(
+                            state.deps.event_log.error(
                                 PlaybackEventKind::Player,
                                 "PlayerSession",
                                 &format!(
@@ -1230,7 +1260,7 @@ async fn engine_loop(
                                     "consecutiveSkips".to_string(),
                                     state.skip_budget.consecutive_skips().to_string(),
                                 );
-                                state.ctx.event_log.warn(
+                                state.deps.event_log.warn(
                                     PlaybackEventKind::Recovery,
                                     "Auto-skipping track after unrecoverable load failure",
                                     video_id.as_deref(),
@@ -1257,7 +1287,8 @@ async fn engine_loop(
                 match cmd {
                     Command::LoadHome { force_refresh } => {
                         spawn_home_load(
-                            &state.ctx,
+                            &state.deps.http,
+                            &state.deps.home_cache,
                             &source,
                             &internal_tx,
                             force_refresh,
@@ -1268,7 +1299,8 @@ async fn engine_loop(
                     }
                     Command::LoadHomeChip { chip_title, params } => {
                         spawn_home_chip_load(
-                            &state.ctx,
+                            &state.deps.http,
+                            &state.deps.home_cache,
                             &source,
                             &internal_tx,
                             chip_title,
@@ -1297,7 +1329,7 @@ async fn engine_loop(
                             state.start_track(track, true, true, &source, &audio, &internal_tx);
                         } else {
                             spawn_open_home_item(
-                                &state.ctx,
+                                &state.deps.http,
                                 &source,
                                 &internal_tx,
                                 kind,
@@ -1316,7 +1348,7 @@ async fn engine_loop(
                     } => {
                         let tx = internal_tx.clone();
                         let auth = state.auth_session.clone();
-                        let http = state.ctx.http.clone();
+                        let http = state.deps.http.clone();
                         tokio::spawn(async move {
                             let sections = match YouTubeBrowseOperations::get_browse(
                                 &http,
@@ -1386,7 +1418,7 @@ async fn engine_loop(
                         state.emit_queue();
                         state.persist_checkpoint(audio.position().as_millis() as u64);
                         state.prewarm_next(&source);
-                        state.ctx.event_log.info(
+                        state.deps.event_log.info(
                             PlaybackEventKind::Queue,
                             &format!("Shuffle set to {shuffled}"),
                             None,
@@ -1424,7 +1456,7 @@ async fn engine_loop(
                         let liked = state.library.toggle_like(&track);
                         state.emit_library();
                         if let Some(session) = state.auth_session.clone() {
-                            let http = state.ctx.http.clone();
+                            let http = state.deps.http.clone();
                             let vid = track.video_id.clone();
                             tokio::spawn(async move {
                                 let _ =
@@ -1438,7 +1470,7 @@ async fn engine_loop(
                             let liked = state.library.toggle_like(&track);
                             state.emit_library();
                             if let Some(session) = state.auth_session.clone() {
-                                let http = state.ctx.http.clone();
+                                let http = state.deps.http.clone();
                                 let vid = track.video_id.clone();
                                 tokio::spawn(async move {
                                     let _ = auth_manager::set_like_status(
@@ -1452,7 +1484,7 @@ async fn engine_loop(
                     Command::SignInYouTube(raw) => match YouTubeAuthSession::from_cookie(&raw) {
                         Ok(session) => {
                             let summary = session_cookie_summary(&session.cookie);
-                            state.ctx.event_log.info(
+                            state.deps.event_log.info(
                                 PlaybackEventKind::Sync,
                                 &format!("YouTube sign-in saved ({summary})"),
                                 None,
@@ -1463,9 +1495,10 @@ async fn engine_loop(
                             } else {
                                 state.auth_session = Some(session.clone());
                                 state.emit_auth_state(true, "Signing in & syncing...".into());
-                                spawn_youtube_sync(&state.ctx, session.clone(), internal_tx.clone());
+                                spawn_youtube_sync(&state.deps.http, session.clone(), internal_tx.clone());
                                 spawn_home_load(
-                                    &state.ctx,
+                                    &state.deps.http,
+                                    &state.deps.home_cache,
                                     &source,
                                     &internal_tx,
                                     true,
@@ -1482,7 +1515,7 @@ async fn engine_loop(
                     Command::LaunchYouTubeWebLogin => {
                         state.emit_auth_state(true, "Opening Google sign-in window...".into());
                         let tx_bg = internal_tx.clone();
-                        let hooks = state.ctx.web_login_hooks.clone();
+                        let hooks = state.deps.web_login_hooks.clone();
                         tokio::spawn(async move {
                             let res =
                                 tokio::task::spawn_blocking(move || hooks.launch_webview_login())
@@ -1502,13 +1535,14 @@ async fn engine_loop(
                     }
                     Command::SignOutYouTube => {
                         YouTubeAuthSession::clear(
-                            &state.ctx.web_login_hooks,
-                            &state.ctx.youtube_sync_state,
+                            &state.deps.web_login_hooks,
+                            &state.deps.youtube_sync_state,
                         );
                         state.auth_session = None;
                         state.emit_auth_state(false, "Signed out".into());
                         spawn_home_load(
-                            &state.ctx,
+                            &state.deps.http,
+                            &state.deps.home_cache,
                             &source,
                             &internal_tx,
                             true,
@@ -1520,7 +1554,7 @@ async fn engine_loop(
                     Command::SyncYouTubeLibrary => {
                         if let Some(session) = state.auth_session.clone() {
                             state.emit_auth_state(true, "Syncing YouTube Music...".into());
-                            spawn_youtube_sync(&state.ctx, session, internal_tx.clone());
+                            spawn_youtube_sync(&state.deps.http, session, internal_tx.clone());
                         } else {
                             state.emit_auth_state(false, "Sign in first to sync".into());
                         }
@@ -1656,7 +1690,7 @@ async fn engine_loop(
                                     state.emit_queue();
                                 }
                             }
-                            state.ctx.metro_easter_egg.mark_skip(
+                            state.deps.metro_easter_egg.mark_skip(
                                 Some(&prev_track.video_id),
                             );
                             state.start_track(prev_track, false, false, &source, &audio, &internal_tx);
