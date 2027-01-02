@@ -14,7 +14,7 @@
   </description>
   <launchable type="desktop-id">metrorust.desktop</launchable>
   <provides>
-    <binary>metro-cli</binary>
+    <binary>metrorust</binary>
   </provides>
   <releases>
     <release version="0.1.0" date="2026-12-31">

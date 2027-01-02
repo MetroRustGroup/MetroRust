@@ -3071,11 +3071,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "metro-cli"
+name = "metrorust-desktop"
 version = "0.1.0"
 dependencies = [
  "image",
- "metrolist-shared",
+ "metrorust-shared",
  "mpris-server",
  "serde",
  "serde_json",
@@ -3087,7 +3087,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "metrolist-shared"
+name = "metrorust-shared"
 version = "0.1.0"
 dependencies = [
  "innertube-rs",

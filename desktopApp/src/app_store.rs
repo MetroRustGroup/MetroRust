@@ -3,9 +3,9 @@ use crate::cover_art::{
     ensure_cover_effects, rgba_to_slint_image,
 };
 use crate::{AppWindow, HomeCardUi, HomeShelfUi, TrackItem};
-use metrolist_shared::app_context::AppContext;
-use metrolist_shared::model::home_section_layout::{HomeSectionLayout, home_section_layout};
-use metrolist_shared::model::models::{
+use metrorust_shared::app_context::AppContext;
+use metrorust_shared::model::home_section_layout::{HomeSectionLayout, home_section_layout};
+use metrorust_shared::model::models::{
     Command, EpisodeItem, HomeSection, SongItem, Track, YTItem,
 };
 use slint::{Model, ModelRc, VecModel};

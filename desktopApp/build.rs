@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-changed=slint-project.json");
     let config = slint_build::CompilerConfiguration::new()
         .with_style("material-dark".into());
     slint_build::compile_with_config("slint-project.json", config).unwrap();
@@ -48,7 +49,7 @@ fn embed_windows_icon() {
             Ok(status) if status.success() => {
                 println!("cargo:rustc-link-arg-bins={}", obj_path.display());
             }
-            _ => println!("cargo:warning=windres failed; metro-cli.exe will not embed icon"),
+            _ => println!("cargo:warning=windres failed; metrorust.exe will not embed icon"),
         }
         return;
     }
@@ -66,11 +67,11 @@ fn embed_windows_icon() {
                 println!("cargo:rustc-link-arg-bins={}", res_path.display());
             }
             _ => println!(
-                "cargo:warning={} failed; metro-cli.exe will not embed icon",
+                "cargo:warning={} failed; metrorust.exe will not embed icon",
                 tool.display()
             ),
         },
-        None => println!("cargo:warning=rc.exe not found; metro-cli.exe will not embed icon"),
+        None => println!("cargo:warning=rc.exe not found; metrorust.exe will not embed icon"),
     }
 }
 

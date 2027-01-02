@@ -1,6 +1,6 @@
-use metrolist_shared::model::models::{Command, Event};
+use metrorust_shared::model::models::{Command, Event};
 #[cfg(target_os = "linux")]
-use metrolist_shared::model::models::PlaybackStatus;
+use metrorust_shared::model::models::PlaybackStatus;
 #[cfg(target_os = "linux")]
 use mpris_server::{Metadata, PlaybackStatus as MprisStatus, Player};
 use tokio::sync::{broadcast, mpsc};

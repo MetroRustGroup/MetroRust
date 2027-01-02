@@ -6,8 +6,8 @@ use crate::app_store::{
 use crate::cover_art::{DynamicPalette, apply_palette, fetch_covers_for, spawn_cover_fetch};
 use crate::metro_slider::{metro_observe_progress, metro_on_song_changed, metro_on_track_cleared};
 use crate::{AppWindow, HomeChipUi, LyricLine, StatArtistItem};
-use metrolist_shared::model::models::{Event, HomeSection, PlaybackStatus, Track, YTItem};
-use metrolist_shared::model::repeat_mode::RepeatMode;
+use metrorust_shared::model::models::{Event, HomeSection, PlaybackStatus, Track, YTItem};
+use metrorust_shared::model::repeat_mode::RepeatMode;
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::collections::HashSet;
 use std::sync::Arc;

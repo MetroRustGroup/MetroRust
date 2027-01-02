@@ -25,7 +25,7 @@ mkdir -p \
   "$TOOLS_DIR" \
   "$DIST_DIR"
 
-install -Dm755 "${ROOT_DIR}/target/release/metro-cli" "${APPDIR}/usr/bin/metro-cli"
+install -Dm755 "${ROOT_DIR}/target/release/metrorust" "${APPDIR}/usr/bin/metrorust"
 install -Dm644 "${ROOT_DIR}/packaging/linux/metrorust.desktop" "${APPDIR}/usr/share/applications/metrorust.desktop"
 install -Dm644 "${ROOT_DIR}/packaging/linux/com.metrorust.app.metainfo.xml" "${APPDIR}/usr/share/metainfo/com.metrorust.app.metainfo.xml"
 install -Dm644 "${ROOT_DIR}/packaging/linux/metrorust.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/metrorust.png"

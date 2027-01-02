@@ -1,4 +1,8 @@
 {
   "edition": "1.19",
-  "main": "ui/layouts/app_layouts.slint"
+  "main": "ui/layouts/app_layouts.slint",
+  "library-paths": {
+    "shared": "../shared/ui",
+    "packaging": "../packaging"
+  }
 }

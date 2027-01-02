@@ -4,8 +4,8 @@ use crate::app_store::{
 use crate::cover_art::spawn_cover_fetch;
 use crate::metro_slider::{metro_end_drag_at, register_metro_callbacks};
 use crate::{AppWindow, HomeCardUi, TrackItem};
-use metrolist_shared::db::history_store::StatisticsPeriod;
-use metrolist_shared::model::models::{Command, Track};
+use metrorust_shared::db::history_store::StatisticsPeriod;
+use metrorust_shared::model::models::{Command, Track};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::sync::Arc;
 use std::time::Duration;
@@ -331,7 +331,7 @@ pub(crate) fn register_ui_callbacks(
                 }
                 None => pool.iter().collect(),
             };
-            let mut rng = metrolist_shared::playback::spread_shuffle::SimpleRng::from_time();
+            let mut rng = metrorust_shared::playback::spread_shuffle::SimpleRng::from_time();
             let pick = candidates[rng.gen_range(candidates.len())].clone();
             if let Some(ref mut r) = recent {
                 r.push(pick.video_id.clone());

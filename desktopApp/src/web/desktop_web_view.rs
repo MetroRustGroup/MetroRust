@@ -1,9 +1,9 @@
-use metrolist_shared::auth::account_selection::{sanitize_auth_user, sanitize_data_sync_id};
-use metrolist_shared::auth::auth_error::AuthError;
-use metrolist_shared::auth::youtube_session::{
+use metrorust_shared::auth::account_selection::{sanitize_auth_user, sanitize_data_sync_id};
+use metrorust_shared::auth::auth_error::AuthError;
+use metrorust_shared::auth::youtube_session::{
     WebLoginPayload, has_supported_youtube_auth_cookie, sanitize_cookie_string,
 };
-use metrolist_shared::storage::{app_cache_dir, enqueue_remove_dir, flush_pending_writes};
+use metrorust_shared::storage::{app_cache_dir, enqueue_remove_dir, flush_pending_writes};
 use std::fs;
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]

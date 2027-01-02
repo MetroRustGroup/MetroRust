@@ -6,7 +6,7 @@
 #endif
 
 #define AppName "MetroRust"
-#define AppExe "metro-cli.exe"
+#define AppExe "metrorust.exe"
 #define AppPublisher "MetroRust"
 #define AppURL "https://github.com/mayur/MetroRust"
 

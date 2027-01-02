@@ -1,6 +1,6 @@
 use crate::AppWindow;
 use crate::cover_art::rgba_to_slint_image;
-use metrolist_shared::viewmodels::player_view_model::{
+use metrorust_shared::viewmodels::player_view_model::{
     MetroEasterEggState, MetroProgressTransitionState, apply_metro_edge_fade_rgba,
 };
 use slint::{ComponentHandle, Image, Timer, TimerMode};
@@ -25,9 +25,7 @@ pub(crate) struct MetroUiRuntime {
 
 impl MetroUiRuntime {
     fn new() -> Self {
-        const TRAIN_BYTES: &[u8] =
-            include_bytes!("../../shared/ui/resources/drawable/metro_train.webp");
-        let asset = image::load_from_memory(TRAIN_BYTES).ok().map(|img| {
+        let asset = image::load_from_memory(metrorust_shared::METRO_TRAIN_WEBP).ok().map(|img| {
             let rgba = img.to_rgba8();
             let (width, height) = (rgba.width(), rgba.height());
             let raw = rgba.into_raw();

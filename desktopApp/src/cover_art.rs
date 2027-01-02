@@ -1,6 +1,6 @@
 use crate::app_store::AppStore;
 use crate::{AppWindow, HomeCardUi, HomeShelfUi, Theme, TrackItem};
-use metrolist_shared::model::models::Track;
+use metrorust_shared::model::models::Track;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -97,7 +97,7 @@ fn cover_disk_path(url: &str) -> PathBuf {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(0x100000001b3);
     }
-    metrolist_shared::storage::app_cache_dir()
+    metrorust_shared::storage::app_cache_dir()
         .join("covers")
         .join(format!("{hash:016x}.img"))
 }

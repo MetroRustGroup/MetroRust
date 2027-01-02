@@ -1,34 +1,34 @@
 import { ScrollView, Slider } from "std-widgets.slint";
-import { Theme } from "../../../shared/ui/theme/theme.slint";
-import { TrackItem, LyricLine, StatArtistItem, SongMenu, HomeChipUi, HomeCardUi, HomeShelfUi } from "../../../shared/ui/types.slint";
-import { IconButton, TrackRow } from "../../../shared/ui/components/home_components.slint";
-import { SeekBar } from "../../../shared/ui/components/sliders/playback_progress_slider.slint";
-import { DesktopWideNavigationRail } from "../../../shared/ui/navigation/adaptive_navigation_scaffold.slint";
-import { HomeContent } from "../../../shared/ui/screens/home_content.slint";
-import { HomeSectionContent } from "../../../shared/ui/screens/browse_content.slint";
-import { LibraryContent } from "../../../shared/ui/screens/library_content.slint";
-import { HistoryContent } from "../../../shared/ui/screens/history_content.slint";
-import { StatisticsScreen } from "../../../shared/ui/screens/statistics_screen.slint";
-import { MiniPlayer } from "../../../shared/ui/components/mini_player.slint";
-import { FullscreenPlayer } from "../../../shared/ui/player/fullscreen_player.slint";
-import { LyricsView } from "../../../shared/ui/components/lyrics/lyrics_view.slint";
-import { QueueScreen } from "../../../shared/ui/player/queue_screen.slint";
-import { SongOptionsMenu } from "../../../shared/ui/components/dropdown_menus.slint";
-import { AccountMenuPopup } from "../../../shared/ui/components/account_menu.slint";
-import { PlayerGroupToggleButton } from "../../../shared/ui/components/static_player_button_shapes.slint";
+import { Theme } from "@shared/theme/theme.slint";
+import { TrackItem, LyricLine, StatArtistItem, SongMenu, HomeChipUi, HomeCardUi, HomeShelfUi } from "@shared/types.slint";
+import { IconButton, TrackRow } from "@shared/components/home_components.slint";
+import { SeekBar } from "@shared/components/sliders/playback_progress_slider.slint";
+import { DesktopWideNavigationRail } from "@shared/navigation/adaptive_navigation_scaffold.slint";
+import { HomeContent } from "@shared/screens/home_content.slint";
+import { HomeSectionContent } from "@shared/screens/browse_content.slint";
+import { LibraryContent } from "@shared/screens/library_content.slint";
+import { HistoryContent } from "@shared/screens/history_content.slint";
+import { StatisticsScreen } from "@shared/screens/statistics_screen.slint";
+import { MiniPlayer } from "@shared/components/mini_player.slint";
+import { FullscreenPlayer } from "@shared/player/fullscreen_player.slint";
+import { LyricsView } from "@shared/components/lyrics/lyrics_view.slint";
+import { QueueScreen } from "@shared/player/queue_screen.slint";
+import { SongOptionsMenu } from "@shared/components/dropdown_menus.slint";
+import { AccountMenuPopup } from "@shared/components/account_menu.slint";
+import { PlayerGroupToggleButton } from "@shared/components/static_player_button_shapes.slint";
 import {
     SearchIcon,
     QueueMusicIcon,
     LyricsIcon,
     CloseIcon,
     AccountIcon,
-} from "../../../shared/ui/icons/metrolist_icons.slint";
+} from "@shared/icons/metrolist_icons.slint";
 
 export { Theme, TrackItem, LyricLine, StatArtistItem, SongMenu, HomeChipUi, HomeCardUi, HomeShelfUi }
 
 export component AppWindow inherits Window {
     title: "MetroRust";
-    icon: @image-url("../../../packaging/linux/metrorust.png");
+    icon: @image-url("@packaging/linux/metrorust.png");
     min-width: 760px;
     min-height: 540px;
     preferred-width: 1000px;
