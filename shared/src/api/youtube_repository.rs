@@ -28,7 +28,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::{Notify, RwLock, oneshot};
+use tokio::sync::{Notify, RwLock, mpsc, oneshot};
 
 const MAX_CACHE_ENTRIES: usize = 128;
 
@@ -61,7 +61,7 @@ impl YouTubeSource {
         );
         tracing::debug!(elapsed_ms = t.elapsed().as_millis() as u64, "innertube init");
 
-        let _ = fs::create_dir_all(audio_cache_dir());
+        let _ = tokio::fs::create_dir_all(audio_cache_dir()).await;
 
         let health_tracker = Arc::new(ClientHealthTracker::new());
         let stream_resolver = DefaultStreamResolver::new(
@@ -105,6 +105,26 @@ impl YouTubeSource {
         for (ext, hint) in [("m4a", "mp4"), ("webm", "webm")] {
             if let Some(path) = audio_cache_path_with_ext(video_id, ext)
                 && let Ok(meta) = fs::metadata(&path)
+                && meta.len() >= MIN_REUSABLE_CACHED_AUDIO_BYTES
+            {
+                return Some((path, meta.len(), hint));
+            }
+        }
+        None
+    }
+
+    pub async fn cached_audio_file_async(&self, video_id: &str) -> Option<(PathBuf, u64)> {
+        let (path, len, _) = self.cached_audio_file_with_hint_async(video_id).await?;
+        Some((path, len))
+    }
+
+    pub async fn cached_audio_file_with_hint_async(
+        &self,
+        video_id: &str,
+    ) -> Option<(PathBuf, u64, &'static str)> {
+        for (ext, hint) in [("m4a", "mp4"), ("webm", "webm")] {
+            if let Some(path) = audio_cache_path_with_ext(video_id, ext)
+                && let Ok(meta) = tokio::fs::metadata(&path).await
                 && meta.len() >= MIN_REUSABLE_CACHED_AUDIO_BYTES
             {
                 return Some((path, meta.len(), hint));
@@ -430,7 +450,7 @@ impl YouTubeSource {
     }
 
     pub async fn prewarm(&self, track: &Track) {
-        if self.cached_audio_file(&track.video_id).is_some() {
+        if self.cached_audio_file_async(&track.video_id).await.is_some() {
             return;
         }
         let song = SongItem::from_track(track);
@@ -444,7 +464,8 @@ impl YouTubeSource {
     }
 
     pub async fn open_audio_stream(&self, video_id: &str) -> Result<AudioStream, ApiError> {
-        if let Some((path, byte_len, hint)) = self.cached_audio_file_with_hint(video_id) {
+        if let Some((path, byte_len, hint)) = self.cached_audio_file_with_hint_async(video_id).await
+        {
             tracing::debug!(video_id, hint, elapsed_ms = 0u64, "disk audio cache hit");
             return Ok(AudioStream::CachedFile {
                 path,
@@ -628,7 +649,7 @@ impl YouTubeSource {
             .or_else(|| parse_query_u64(stream_url, "clen="));
 
         let dir = audio_cache_dir();
-        fs::create_dir_all(&dir)?;
+        tokio::fs::create_dir_all(&dir).await?;
 
         let nonce = next_part_nonce();
         let ext = if hint == "webm" { "webm" } else { "m4a" };
@@ -636,8 +657,17 @@ impl YouTubeSource {
             .unwrap_or_else(|| dir.join(format!("track_{nonce}.{ext}")));
         let part_path = dir.join(format!("{video_id}.{nonce}.part"));
 
-        let mut writer = File::create(&part_path)?;
-        let read_file = File::open(&part_path)?;
+        let open_part = part_path.clone();
+        let (writer, read_file) = tokio::task::spawn_blocking(move || -> std::io::Result<(File, File)> {
+            let writer = File::create(&open_part)?;
+            let read_file = File::open(&open_part)?;
+            Ok((writer, read_file))
+        })
+        .await
+        .map_err(|e| ApiError::Client {
+            operation: "Audio stream file open",
+            detail: e.to_string(),
+        })??;
 
         let inner = Arc::new(DownloadInner {
             state: Mutex::new(DownloadState {
@@ -652,13 +682,125 @@ impl YouTubeSource {
             final_path: final_path.clone(),
         });
 
+        enum StreamWriteCmd {
+            Chunk(Vec<u8>),
+            Finish { written: u64, elapsed_ms: u64 },
+            Cancel,
+            Fail(String),
+        }
+
         let (prefetch_tx, prefetch_rx) = oneshot::channel::<Result<(), ApiError>>();
+        let (write_tx, mut write_rx) = mpsc::channel::<StreamWriteCmd>(32);
         let bg_inner = Arc::clone(&inner);
+        let writer_inner = Arc::clone(&inner);
         let bg_part = part_path.clone();
+        let bg_final = final_path.clone();
         let bandwidth_meter = Arc::clone(&self.deps.bandwidth_meter);
 
-        tokio::spawn(async move {
+        tokio::task::spawn_blocking(move || {
+            let mut writer = writer;
             let mut prefetch_tx = Some(prefetch_tx);
+            let mut written: u64 = 0;
+
+            while let Some(cmd) = write_rx.blocking_recv() {
+                match cmd {
+                    StreamWriteCmd::Chunk(chunk) => {
+                        if let Err(e) = writer.write_all(&chunk) {
+                            let msg = format!("Cache write error: {e}");
+                            drop(writer);
+                            let _ = fs::remove_file(&bg_part);
+                            if let Ok(mut g) = writer_inner.state.lock() {
+                                g.error = Some(msg.clone());
+                            }
+                            writer_inner.condvar.notify_all();
+                            writer_inner.done_notify.notify_waiters();
+                            if let Some(tx) = prefetch_tx.take() {
+                                let _ = tx.send(Err(ApiError::Client {
+                                    operation: "Audio stream cache write",
+                                    detail: msg,
+                                }));
+                            }
+                            return;
+                        }
+                        written += chunk.len() as u64;
+                        if let Ok(mut g) = writer_inner.state.lock() {
+                            g.written = written;
+                        }
+                        writer_inner.condvar.notify_all();
+                        if written >= PREFETCH_BYTES
+                            && let Some(tx) = prefetch_tx.take()
+                        {
+                            let _ = tx.send(Ok(()));
+                        }
+                    }
+                    StreamWriteCmd::Finish {
+                        written: total_written,
+                        elapsed_ms,
+                    } => {
+                        bandwidth_meter.record_sample(total_written, elapsed_ms);
+                        let _ = writer.flush();
+                        drop(writer);
+                        if let Err(e) = fs::rename(&bg_part, &bg_final) {
+                            let _ = fs::remove_file(&bg_part);
+                            if !bg_final.exists() {
+                                let msg = format!("Cache finalize error: {e}");
+                                if let Ok(mut g) = writer_inner.state.lock() {
+                                    g.error = Some(msg.clone());
+                                }
+                                writer_inner.condvar.notify_all();
+                                writer_inner.done_notify.notify_waiters();
+                                if let Some(tx) = prefetch_tx.take() {
+                                    let _ = tx.send(Err(ApiError::Client {
+                                        operation: "Audio stream cache finalize",
+                                        detail: msg,
+                                    }));
+                                }
+                                return;
+                            }
+                        }
+                        if let Ok(mut g) = writer_inner.state.lock() {
+                            g.total = Some(total_written);
+                            g.done = true;
+                        }
+                        writer_inner.condvar.notify_all();
+                        writer_inner.done_notify.notify_waiters();
+                        if let Some(tx) = prefetch_tx.take() {
+                            let _ = tx.send(Ok(()));
+                        }
+                        prune_audio_cache();
+                        return;
+                    }
+                    StreamWriteCmd::Cancel => {
+                        drop(writer);
+                        let _ = fs::remove_file(&bg_part);
+                        if let Some(tx) = prefetch_tx.take() {
+                            let _ = tx.send(Err(ApiError::DownloadCancelled));
+                        }
+                        return;
+                    }
+                    StreamWriteCmd::Fail(msg) => {
+                        drop(writer);
+                        let _ = fs::remove_file(&bg_part);
+                        if let Ok(mut g) = writer_inner.state.lock() {
+                            g.error = Some(msg.clone());
+                        }
+                        writer_inner.condvar.notify_all();
+                        writer_inner.done_notify.notify_waiters();
+                        if let Some(tx) = prefetch_tx.take() {
+                            let _ = tx.send(Err(ApiError::HttpTransport {
+                                operation: "Audio stream download",
+                                detail: msg,
+                            }));
+                        }
+                        return;
+                    }
+                }
+            }
+            drop(writer);
+            let _ = fs::remove_file(&bg_part);
+        });
+
+        tokio::spawn(async move {
             let mut written: u64 = 0;
             let download_start = Instant::now();
 
@@ -669,99 +811,34 @@ impl YouTubeSource {
                     .map(|g| g.cancelled)
                     .unwrap_or(true)
                 {
-                    drop(writer);
-                    let _ = fs::remove_file(&bg_part);
-                    if let Some(tx) = prefetch_tx.take() {
-                        let _ = tx.send(Err(ApiError::DownloadCancelled));
-                    }
+                    let _ = write_tx.send(StreamWriteCmd::Cancel).await;
                     return;
                 }
 
                 match resp.chunk().await {
                     Ok(Some(chunk)) => {
-                        if let Err(e) = writer.write_all(&chunk) {
-                            let msg = format!("Cache write error: {e}");
-                            drop(writer);
-                            let _ = fs::remove_file(&bg_part);
-                            if let Ok(mut g) = bg_inner.state.lock() {
-                                g.error = Some(msg.clone());
-                            }
-                            bg_inner.condvar.notify_all();
-                            bg_inner.done_notify.notify_waiters();
-                            if let Some(tx) = prefetch_tx.take() {
-                                let _ = tx.send(Err(ApiError::Client {
-                                    operation: "Audio stream cache write",
-                                    detail: msg,
-                                }));
-                            }
-                            return;
-                        }
-
                         written += chunk.len() as u64;
-                        if let Ok(mut g) = bg_inner.state.lock() {
-                            g.written = written;
-                        }
-                        bg_inner.condvar.notify_all();
-
-                        if written >= PREFETCH_BYTES {
-                            if let Some(tx) = prefetch_tx.take() {
-                                let _ = tx.send(Ok(()));
-                            }
+                        if write_tx
+                            .send(StreamWriteCmd::Chunk(chunk.to_vec()))
+                            .await
+                            .is_err()
+                        {
+                            return;
                         }
                     }
                     Ok(None) => {
-                        bandwidth_meter.record_sample(
-                            written,
-                            download_start.elapsed().as_millis() as u64,
-                        );
-                        let _ = writer.flush();
-                        drop(writer);
-                        if let Err(e) = fs::rename(&bg_part, &final_path) {
-                            let _ = fs::remove_file(&bg_part);
-                            if !final_path.exists() {
-                                let msg = format!("Cache finalize error: {e}");
-                                if let Ok(mut g) = bg_inner.state.lock() {
-                                    g.error = Some(msg.clone());
-                                }
-                                bg_inner.condvar.notify_all();
-                                bg_inner.done_notify.notify_waiters();
-                                if let Some(tx) = prefetch_tx.take() {
-                                    let _ = tx.send(Err(ApiError::Client {
-                                        operation: "Audio stream cache finalize",
-                                        detail: msg,
-                                    }));
-                                }
-                                return;
-                            }
-                        }
-
-                        if let Ok(mut g) = bg_inner.state.lock() {
-                            g.total = Some(written);
-                            g.done = true;
-                        }
-                        bg_inner.condvar.notify_all();
-                        bg_inner.done_notify.notify_waiters();
-                        if let Some(tx) = prefetch_tx.take() {
-                            let _ = tx.send(Ok(()));
-                        }
-                        prune_audio_cache();
+                        let _ = write_tx
+                            .send(StreamWriteCmd::Finish {
+                                written,
+                                elapsed_ms: download_start.elapsed().as_millis() as u64,
+                            })
+                            .await;
                         return;
                     }
                     Err(e) => {
-                        let msg = format!("Download error: {e}");
-                        drop(writer);
-                        let _ = fs::remove_file(&bg_part);
-                        if let Ok(mut g) = bg_inner.state.lock() {
-                            g.error = Some(msg.clone());
-                        }
-                        bg_inner.condvar.notify_all();
-                        bg_inner.done_notify.notify_waiters();
-                        if let Some(tx) = prefetch_tx.take() {
-                            let _ = tx.send(Err(ApiError::HttpTransport {
-                                operation: "Audio stream download",
-                                detail: msg,
-                            }));
-                        }
+                        let _ = write_tx
+                            .send(StreamWriteCmd::Fail(format!("Download error: {e}")))
+                            .await;
                         return;
                     }
                 }

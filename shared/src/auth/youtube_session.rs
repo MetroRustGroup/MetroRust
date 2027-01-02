@@ -200,11 +200,8 @@ impl YouTubeAuthSession {
 
     pub fn save(&self) -> Result<(), AuthError> {
         let path = auth_file_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_string_pretty(self)?;
-        fs::write(&path, json)?;
+        let json = serde_json::to_vec_pretty(self)?;
+        crate::storage::write_atomic_sync(&path, &json)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -213,10 +210,17 @@ impl YouTubeAuthSession {
         Ok(())
     }
 
+    pub async fn save_async(&self) -> Result<(), AuthError> {
+        let session = self.clone();
+        tokio::task::spawn_blocking(move || session.save())
+            .await
+            .map_err(|e| AuthError::WebLogin(format!("Auth save task failed: {e}")))?
+    }
+
     pub fn clear(hooks: &WebLoginHooks, sync_state: &YouTubeSyncState) {
         sync_state.clear();
         hooks.clear_webview_data();
-        let _ = fs::remove_file(auth_file_path());
+        crate::storage::enqueue_remove_file(auth_file_path());
     }
 }
 

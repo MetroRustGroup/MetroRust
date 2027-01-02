@@ -216,7 +216,12 @@ struct PlayerState {
 }
 
 impl PlayerState {
-    fn new(deps: PlayerEngineDeps, evt_tx: broadcast::Sender<Event>) -> Self {
+    fn new(
+        deps: PlayerEngineDeps,
+        library: LocalLibrary,
+        auth_session: Option<YouTubeAuthSession>,
+        evt_tx: broadcast::Sender<Event>,
+    ) -> Self {
         let lyrics_repo = Arc::new(LyricsRepository::new(deps.http.clone()));
         Self {
             deps,
@@ -224,8 +229,8 @@ impl PlayerState {
             current: None,
             queue: MusicQueue::new(),
             history: Vec::new(),
-            library: LocalLibrary::load(),
-            auth_session: YouTubeAuthSession::load(),
+            library,
+            auth_session,
             stats_period: StatisticsPeriod::Week,
             cached_home: Vec::new(),
             volume: 1.0,
@@ -700,20 +705,21 @@ impl PlayerState {
             duration: track.duration,
         });
 
-        let already_cached = source.cached_audio_file(&track.video_id);
         let active_dl = self.active_download.clone();
 
-        if already_cached.is_none() && active_dl.as_ref().is_none_or(|d| !d.is_ready()) {
+        if active_dl.as_ref().is_none_or(|d| !d.is_ready()) {
             self.emit(Event::PlaybackStateChanged(PlaybackStatus::Loading));
         }
 
         let handles = audio.handles();
         let load_counter = Arc::clone(&self.load_counter);
         let internal_tx = internal_tx.clone();
+        let seek_source = Arc::clone(source);
+        let seek_video_id = track.video_id.clone();
 
         tokio::spawn(async move {
             let t = Instant::now();
-            let file_info = if let Some(cached) = already_cached {
+            let file_info = if let Some(cached) = seek_source.cached_audio_file_async(&seek_video_id).await {
                 Ok(cached)
             } else if let Some(dl) = active_dl {
                 dl.wait_ready().await.map_err(PlaybackEngineError::from)
@@ -834,7 +840,12 @@ async fn engine_loop(
     evt_tx: broadcast::Sender<Event>,
 ) {
     let yt_deps = deps.youtube_source_deps();
-    let mut state = PlayerState::new(deps, evt_tx.clone());
+    let (library, auth_session) = tokio::task::spawn_blocking(|| {
+        (LocalLibrary::load(), YouTubeAuthSession::load())
+    })
+    .await
+    .unwrap_or_else(|_| (LocalLibrary::load(), YouTubeAuthSession::load()));
+    let mut state = PlayerState::new(deps, library, auth_session, evt_tx.clone());
     state.emit_library();
 
     let source = match YouTubeSource::new(yt_deps).await {
@@ -863,7 +874,7 @@ async fn engine_loop(
                     }
                     Command::SignInYouTube(raw) => match YouTubeAuthSession::from_cookie(&raw) {
                         Ok(session) => {
-                            let _ = session.save();
+                            let _ = session.save_async().await;
                             state.auth_session = Some(session);
                             state.emit_auth_state(false, "Saved session".into());
                         }
@@ -887,6 +898,10 @@ async fn engine_loop(
                     }
                     Command::Quit => {
                         state.stop_playback(&audio, false);
+                        let _ = tokio::task::spawn_blocking(|| {
+                            crate::storage::flush_pending_writes(Duration::from_secs(2));
+                        })
+                        .await;
                         break;
                     }
                     _ => {
@@ -1162,7 +1177,7 @@ async fn engine_loop(
                                 None,
                                 BTreeMap::new(),
                             );
-                            if let Err(err) = session.save() {
+                            if let Err(err) = session.save_async().await {
                                 state.emit_auth_state(false, err.to_string());
                             } else {
                                 state.auth_session = Some(session.clone());
@@ -1194,7 +1209,10 @@ async fn engine_loop(
                         let sync_state = &state.deps.youtube_sync_state;
                         if let Some(p) = profile {
                             session.account = Some(p);
-                            let _ = session.save();
+                            let session_to_save = session.clone();
+                            tokio::spawn(async move {
+                                let _ = session_to_save.save_async().await;
+                            });
                             sync_state.succeeded("account_info");
                         }
                         let added_liked = state.library.merge_remote_liked(&liked);
@@ -1499,7 +1517,7 @@ async fn engine_loop(
                                 None,
                                 BTreeMap::new(),
                             );
-                            if let Err(err) = session.save() {
+                            if let Err(err) = session.save_async().await {
                                 state.emit_auth_state(false, err.to_string());
                             } else {
                                 state.auth_session = Some(session.clone());
@@ -1720,6 +1738,10 @@ async fn engine_loop(
                     }
                     Command::Quit => {
                         state.stop_playback(&audio, false);
+                        let _ = tokio::task::spawn_blocking(|| {
+                            crate::storage::flush_pending_writes(Duration::from_secs(2));
+                        })
+                        .await;
                         break;
                     }
                 }

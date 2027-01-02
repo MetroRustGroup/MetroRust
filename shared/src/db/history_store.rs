@@ -99,16 +99,10 @@ impl LocalLibrary {
     }
 
     fn save(&self) {
-        if let Some(parent) = self.path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let Ok(json) = serde_json::to_string_pretty(&self.data) else {
+        let Ok(json) = serde_json::to_vec_pretty(&self.data) else {
             return;
         };
-        let tmp_path = self.path.with_extension("json.tmp");
-        if fs::write(&tmp_path, json).is_ok() {
-            let _ = fs::rename(&tmp_path, &self.path);
-        }
+        crate::storage::enqueue_atomic_write(self.path.clone(), json);
     }
 
     fn upsert_track(&mut self, track: &Track) -> bool {

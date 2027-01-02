@@ -78,7 +78,7 @@ pub(crate) fn spawn_home_load(
 
         // 1. Instant persistent disk/memory cache hit (<5ms startup, works offline)
         let mut had_cached = false;
-        if let Some((cached_page, is_stale)) = home_cache.read_cached_home(&session_key) {
+        if let Some((cached_page, is_stale)) = home_cache.read_cached_home(&session_key).await {
             let cached_sections = normalize_home_sections(cached_page.sections.clone(), signed_in);
             if !cached_sections.is_empty() && is_current() {
                 had_cached = true;
@@ -141,14 +141,16 @@ pub(crate) fn spawn_home_load(
                     if !tracks.is_empty() {
                         let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
                     }
-                    home_cache.write_cached_home(
-                        &session_key,
-                        &HomePageData {
-                            chips: chips.clone(),
-                            sections: all_sections.clone(),
-                            continuation: continuation.clone(),
-                        },
-                    );
+                    home_cache
+                        .write_cached_home(
+                            &session_key,
+                            &HomePageData {
+                                chips: chips.clone(),
+                                sections: all_sections.clone(),
+                                continuation: continuation.clone(),
+                            },
+                        )
+                        .await;
                 }
             }
             Err(e) => {
@@ -191,14 +193,16 @@ pub(crate) fn spawn_home_load(
                         if !tracks.is_empty() {
                             let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
                         }
-                        home_cache.write_cached_home(
-                            &session_key,
-                            &HomePageData {
-                                chips: chips.clone(),
-                                sections: all_sections.clone(),
-                                continuation: continuation.clone(),
-                            },
-                        );
+                        home_cache
+                            .write_cached_home(
+                                &session_key,
+                                &HomePageData {
+                                    chips: chips.clone(),
+                                    sections: all_sections.clone(),
+                                    continuation: continuation.clone(),
+                                },
+                            )
+                            .await;
                     }
                 }
                 Err(e) => {
@@ -227,14 +231,16 @@ pub(crate) fn spawn_home_load(
                     if !tracks.is_empty() {
                         let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
                     }
-                    home_cache.write_cached_home(
-                        &session_key,
-                        &HomePageData {
-                            chips: chips.clone(),
-                            sections: all_sections.clone(),
-                            continuation: continuation.clone(),
-                        },
-                    );
+                    home_cache
+                        .write_cached_home(
+                            &session_key,
+                            &HomePageData {
+                                chips: chips.clone(),
+                                sections: all_sections.clone(),
+                                continuation: continuation.clone(),
+                            },
+                        )
+                        .await;
                 }
             }
         }
@@ -317,7 +323,8 @@ pub(crate) fn spawn_home_chip_load(
 
         if let Some(p) = clean_params.as_deref() {
             let mut had_cached = false;
-            if let Some((cached_page, is_stale)) = home_cache.read_cached_chip(&session_key, p)
+            if let Some((cached_page, is_stale)) =
+                home_cache.read_cached_chip(&session_key, p).await
             {
                 let cached_sections =
                     normalize_home_sections(cached_page.sections.clone(), signed_in);
@@ -397,15 +404,17 @@ pub(crate) fn spawn_home_chip_load(
                     }
 
                     if !all_sections.is_empty() {
-                        home_cache.write_cached_chip(
-                            &session_key,
-                            p,
-                            &HomePageData {
-                                chips,
-                                sections: all_sections,
-                                continuation: cont,
-                            },
-                        );
+                        home_cache
+                            .write_cached_chip(
+                                &session_key,
+                                p,
+                                &HomePageData {
+                                    chips,
+                                    sections: all_sections,
+                                    continuation: cont,
+                                },
+                            )
+                            .await;
                     }
                     return;
                 }

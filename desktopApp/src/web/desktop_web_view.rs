@@ -3,18 +3,19 @@ use metrolist_shared::auth::auth_error::AuthError;
 use metrolist_shared::auth::youtube_session::{
     WebLoginPayload, has_supported_youtube_auth_cookie, sanitize_cookie_string,
 };
-use metrolist_shared::storage::app_cache_dir;
+use metrolist_shared::storage::{app_cache_dir, enqueue_remove_dir, flush_pending_writes};
 use std::fs;
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 pub fn webview_data_dir() -> PathBuf {
     app_cache_dir().join("webview")
 }
 
 pub fn clear_webview_data() {
-    let _ = fs::remove_dir_all(webview_data_dir());
+    enqueue_remove_dir(webview_data_dir());
 }
 
 #[cfg(target_os = "linux")]
@@ -163,6 +164,7 @@ Gtk.main()
 /// Launches an isolated GTK/WebKit2 sign-in window matching Metrolist's `LoginDialog.kt`.
 #[cfg(target_os = "linux")]
 pub fn launch_webview_login() -> Result<WebLoginPayload, AuthError> {
+    flush_pending_writes(Duration::from_secs(2));
     let dir = webview_data_dir();
     fs::create_dir_all(&dir)?;
 

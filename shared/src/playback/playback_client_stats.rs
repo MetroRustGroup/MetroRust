@@ -1,5 +1,5 @@
 use crate::playback::playback_failure_category::PlaybackFailureCategory;
-use crate::storage::app_cache_dir;
+use crate::storage::{app_cache_dir, enqueue_atomic_write};
 use crate::youtube::playback::stream_resolve_exception::StreamDiagnostics;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -27,13 +27,9 @@ fn load_stats() -> PersistedClientStats {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
-fn save_stats(stats: &PersistedClientStats) {
-    let path = stats_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string(stats) {
-        let _ = fs::write(path, json);
+fn enqueue_stats(encoded: Option<Vec<u8>>) {
+    if let Some(bytes) = encoded {
+        enqueue_atomic_write(stats_path(), bytes);
     }
 }
 
@@ -58,25 +54,26 @@ impl PlaybackClientStats {
         let Some(diag) = diagnostics else {
             return;
         };
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut changed = false;
-        for attempt in &diag.attempts {
-            let Some(bucket) = attempt_bucket(&attempt.outcome) else {
-                continue;
-            };
-            let Some(profile) = attempt.profile_id.as_deref().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let entry = guard.counts.entry(profile.to_string()).or_default();
-            *entry.entry(format!("attempt.{bucket}")).or_insert(0) += 1;
-            changed = true;
-        }
-        if changed {
-            save_stats(&guard);
-        }
+        let encoded = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut changed = false;
+            for attempt in &diag.attempts {
+                let Some(bucket) = attempt_bucket(&attempt.outcome) else {
+                    continue;
+                };
+                let Some(profile) = attempt.profile_id.as_deref().filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let entry = guard.counts.entry(profile.to_string()).or_default();
+                *entry.entry(format!("attempt.{bucket}")).or_insert(0) += 1;
+                changed = true;
+            }
+            changed.then(|| serde_json::to_vec(&*guard).ok()).flatten()
+        };
+        enqueue_stats(encoded);
     }
 
     pub fn record_playback(
@@ -87,33 +84,40 @@ impl PlaybackClientStats {
         let Some(profile) = profile_id.filter(|s| !s.is_empty()) else {
             return;
         };
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let counter = match failure {
-            Some(cat) => format!("play.fail.{}", cat.as_str().to_ascii_lowercase()),
-            None => "play.ok".to_string(),
+        let encoded = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let counter = match failure {
+                Some(cat) => format!("play.fail.{}", cat.as_str().to_ascii_lowercase()),
+                None => "play.ok".to_string(),
+            };
+            let entry = guard.counts.entry(profile.to_string()).or_default();
+            *entry.entry(counter).or_insert(0) += 1;
+            serde_json::to_vec(&*guard).ok()
         };
-        let entry = guard.counts.entry(profile.to_string()).or_default();
-        *entry.entry(counter).or_insert(0) += 1;
-        save_stats(&guard);
+        enqueue_stats(encoded);
     }
 
     pub fn take_report_on_launch(&self) -> Option<HashMap<String, HashMap<String, u64>>> {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.launches = guard.launches.saturating_add(1);
-        if guard.launches < REPORT_EVERY_LAUNCHES {
-            save_stats(&guard);
-            return None;
-        }
-        guard.launches = 0;
-        let report = std::mem::take(&mut guard.counts);
-        save_stats(&guard);
-        (!report.is_empty()).then_some(report)
+        let (report, encoded) = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.launches = guard.launches.saturating_add(1);
+            if guard.launches < REPORT_EVERY_LAUNCHES {
+                (None, serde_json::to_vec(&*guard).ok())
+            } else {
+                guard.launches = 0;
+                let report = std::mem::take(&mut guard.counts);
+                let encoded = serde_json::to_vec(&*guard).ok();
+                ((!report.is_empty()).then_some(report), encoded)
+            }
+        };
+        enqueue_stats(encoded);
+        report
     }
 }
 

@@ -164,17 +164,12 @@ fn queue_data_dir() -> PathBuf {
 }
 
 pub fn write_queue_file(name: &str, contents: &str) {
-    let dir = queue_data_dir();
-    let _ = fs::create_dir_all(&dir);
-    let path = dir.join(name);
+    let path = queue_data_dir().join(name);
     if contents.is_empty() {
-        let _ = fs::remove_file(path);
+        crate::storage::enqueue_remove_file(path);
         return;
     }
-    let tmp = dir.join(format!("{name}.tmp"));
-    if fs::write(&tmp, contents).is_ok() {
-        let _ = fs::rename(&tmp, &path);
-    }
+    crate::storage::enqueue_atomic_write(path, contents.as_bytes().to_vec());
 }
 
 pub fn load_persisted_queue() -> Option<(MusicQueueSnapshot, QueuePositionCheckpoint)> {

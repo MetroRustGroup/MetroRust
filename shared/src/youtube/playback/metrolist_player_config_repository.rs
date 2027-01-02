@@ -1,4 +1,4 @@
-use crate::storage::app_cache_dir;
+use crate::storage::{app_cache_dir, enqueue_atomic_write};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -43,16 +43,6 @@ fn load_state() -> PersistedPlayerConfigState {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
-fn save_state(state: &PersistedPlayerConfigState) {
-    let path = config_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string(state) {
-        let _ = fs::write(path, json);
-    }
-}
-
 pub struct MetrolistPlayerConfigRepository {
     state: Mutex<PersistedPlayerConfigState>,
 }
@@ -70,13 +60,24 @@ impl MetrolistPlayerConfigRepository {
         }
     }
 
+    fn update_state(&self, update: impl FnOnce(&mut PersistedPlayerConfigState)) {
+        let encoded = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            update(&mut guard);
+            serde_json::to_vec(&*guard).ok()
+        };
+        if let Some(bytes) = encoded {
+            enqueue_atomic_write(config_path(), bytes);
+        }
+    }
+
     pub fn set_source_url_override(&self, url: Option<String>) {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.source_url_override = url.filter(|u| !u.trim().is_empty());
-        save_state(&guard);
+        self.update_state(|state| {
+            state.source_url_override = url.filter(|u| !u.trim().is_empty());
+        });
     }
 }
 
@@ -109,12 +110,9 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn set_cached_json(&self, value: String) {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.cached_json = value;
-        save_state(&guard);
+        self.update_state(|state| {
+            state.cached_json = value;
+        });
     }
 
     fn cached_at_ms(&self) -> u64 {
@@ -125,12 +123,9 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn set_cached_at_ms(&self, value: u64) {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.cached_at_ms = value;
-        save_state(&guard);
+        self.update_state(|state| {
+            state.cached_at_ms = value;
+        });
     }
 
     fn cached_source_url(&self) -> String {
@@ -142,12 +137,9 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn set_cached_source_url(&self, value: String) {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.cached_source_url = value;
-        save_state(&guard);
+        self.update_state(|state| {
+            state.cached_source_url = value;
+        });
     }
 
     fn cached_etag(&self) -> String {
@@ -159,11 +151,8 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn set_cached_etag(&self, value: String) {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.cached_etag = value;
-        save_state(&guard);
+        self.update_state(|state| {
+            state.cached_etag = value;
+        });
     }
 }

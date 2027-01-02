@@ -1,4 +1,4 @@
-use crate::storage::app_cache_dir;
+use crate::storage::{app_cache_dir, enqueue_atomic_write};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -79,13 +79,9 @@ fn load_entries() -> Vec<PendingYouTubePlaybackReport> {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
-fn save_entries(entries: &[PendingYouTubePlaybackReport]) {
-    let path = store_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string(entries) {
-        let _ = fs::write(path, json);
+fn enqueue_snapshot(encoded: Option<Vec<u8>>) {
+    if let Some(bytes) = encoded {
+        enqueue_atomic_write(store_path(), bytes);
     }
 }
 
@@ -131,102 +127,139 @@ impl PendingYouTubePlaybackReportStore {
         expected_generation: u64,
         replaced_report_ids: &HashSet<String>,
     ) -> bool {
-        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if expected_generation != guard.generation {
-            return false;
-        }
-        let prev_len = guard.entries.len();
-        guard.entries.retain(|e| {
-            !(e.id != report.id
-                && replaced_report_ids.contains(&e.id)
-                && e.account_key == report.account_key)
-        });
-        let total_pings: usize = guard.entries.iter().map(|e| e.pings.len()).sum();
+        let (result, encoded) = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if expected_generation != guard.generation {
+                return false;
+            }
+            let prev_len = guard.entries.len();
+            guard.entries.retain(|e| {
+                !(e.id != report.id
+                    && replaced_report_ids.contains(&e.id)
+                    && e.account_key == report.account_key)
+            });
+            let total_pings: usize = guard.entries.iter().map(|e| e.pings.len()).sum();
 
-        if let Some(pos) = guard.entries.iter().position(|e| e.id == report.id) {
-            if guard.entries[pos].pings.contains(&ping) {
-                if guard.entries.len() != prev_len {
-                    save_entries(&guard.entries);
+            if let Some(pos) = guard.entries.iter().position(|e| e.id == report.id) {
+                if guard.entries[pos].pings.contains(&ping) {
+                    let encoded = (guard.entries.len() != prev_len)
+                        .then(|| serde_json::to_vec(&guard.entries).ok())
+                        .flatten();
+                    (true, encoded)
+                } else if total_pings >= MAX_PENDING_PINGS {
+                    (false, None)
+                } else {
+                    let mut updated = guard.entries.remove(pos);
+                    updated.pings.push(ping);
+                    guard.entries.push(updated);
+                    (true, serde_json::to_vec(&guard.entries).ok())
                 }
-                return true;
+            } else if guard.entries.len() >= MAX_PENDING_REPORTS
+                || total_pings >= MAX_PENDING_PINGS
+            {
+                (false, None)
+            } else {
+                let mut new_report = report;
+                new_report.pings = vec![ping];
+                guard.entries.push(new_report);
+                (true, serde_json::to_vec(&guard.entries).ok())
             }
-            if total_pings >= MAX_PENDING_PINGS {
-                return false;
-            }
-            let mut updated = guard.entries.remove(pos);
-            updated.pings.push(ping);
-            guard.entries.push(updated);
-        } else {
-            if guard.entries.len() >= MAX_PENDING_REPORTS || total_pings >= MAX_PENDING_PINGS {
-                return false;
-            }
-            let mut new_report = report;
-            new_report.pings = vec![ping];
-            guard.entries.push(new_report);
-        }
-
-        save_entries(&guard.entries);
-        true
+        };
+        enqueue_snapshot(encoded);
+        result
     }
 
     pub fn upsert(&self, report: PendingYouTubePlaybackReport) {
-        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !guard.entries.iter().any(|e| e.id == report.id)
-            && guard.entries.len() >= MAX_PENDING_REPORTS
-        {
-            return;
-        }
-        guard.entries.retain(|e| e.id != report.id);
-        guard.entries.push(report);
-        save_entries(&guard.entries);
+        let encoded = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !guard.entries.iter().any(|e| e.id == report.id)
+                && guard.entries.len() >= MAX_PENDING_REPORTS
+            {
+                return;
+            }
+            guard.entries.retain(|e| e.id != report.id);
+            guard.entries.push(report);
+            serde_json::to_vec(&guard.entries).ok()
+        };
+        enqueue_snapshot(encoded);
     }
 
     pub fn mark_retry(&self, id: &str, now_ms: u64) {
-        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for entry in &mut guard.entries {
-            if entry.id == id {
-                *entry = entry.next_attempt(now_ms);
+        let encoded = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for entry in &mut guard.entries {
+                if entry.id == id {
+                    *entry = entry.next_attempt(now_ms);
+                }
             }
-        }
-        save_entries(&guard.entries);
+            serde_json::to_vec(&guard.entries).ok()
+        };
+        enqueue_snapshot(encoded);
     }
 
     pub fn remove_all(&self, ids: &HashSet<String>, expected_generation: u64) {
         if ids.is_empty() {
             return;
         }
-        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if expected_generation != guard.generation {
-            return;
-        }
-        guard.entries.retain(|e| !ids.contains(&e.id));
-        save_entries(&guard.entries);
+        let encoded = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if expected_generation != guard.generation {
+                return;
+            }
+            guard.entries.retain(|e| !ids.contains(&e.id));
+            serde_json::to_vec(&guard.entries).ok()
+        };
+        enqueue_snapshot(encoded);
     }
 
     pub fn remove_ping(&self, id: &str, ping: &PendingYouTubePlaybackPing, retain_empty: bool) {
-        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut next = Vec::with_capacity(guard.entries.len());
-        for mut report in guard.entries.drain(..) {
-            if report.id != id {
-                next.push(report);
-                continue;
+        let encoded = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut next = Vec::with_capacity(guard.entries.len());
+            for mut report in guard.entries.drain(..) {
+                if report.id != id {
+                    next.push(report);
+                    continue;
+                }
+                if let Some(idx) = report.pings.iter().position(|p| p == ping) {
+                    report.pings.remove(idx);
+                }
+                report.last_acknowledged_offset_ms = ping.offset_ms();
+                if !report.pings.is_empty() || retain_empty {
+                    next.push(report);
+                }
             }
-            if let Some(idx) = report.pings.iter().position(|p| p == ping) {
-                report.pings.remove(idx);
-            }
-            report.last_acknowledged_offset_ms = ping.offset_ms();
-            if !report.pings.is_empty() || retain_empty {
-                next.push(report);
-            }
-        }
-        guard.entries = next;
-        save_entries(&guard.entries);
+            guard.entries = next;
+            serde_json::to_vec(&guard.entries).ok()
+        };
+        enqueue_snapshot(encoded);
     }
 
     pub fn clear(&self) {
-        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.generation = guard.generation.saturating_add(1);
-        guard.entries.clear();
-        save_entries(&guard.entries);
+        let encoded = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.generation = guard.generation.saturating_add(1);
+            guard.entries.clear();
+            serde_json::to_vec(&guard.entries).ok()
+        };
+        enqueue_snapshot(encoded);
     }
 }
