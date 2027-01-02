@@ -7,9 +7,21 @@ use crate::{AppWindow, HomeCardUi, TrackItem};
 use metrorust_shared::db::history_store::StatisticsPeriod;
 use metrorust_shared::model::models::{Command, Track};
 use slint::{ComponentHandle, ModelRc, VecModel};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::mpsc;
+
+#[inline]
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[inline]
+fn trimmed_non_empty(s: &str) -> Option<String> {
+    let t = s.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
 
 pub(crate) fn register_ui_callbacks(
     ui: &AppWindow,
@@ -23,12 +35,19 @@ pub(crate) fn register_ui_callbacks(
     {
         let (tx, w) = (tx.clone(), ui.as_weak());
         ui.on_search(move |query| {
-            if let Some(ui) = w.upgrade() {
-                ui.set_search_query(query.clone());
-                ui.set_show_suggestions(false);
-                ui.set_status_text(format!("Searching '{query}'...").into());
+            let trimmed = query.trim();
+            if trimmed.is_empty() {
+                if let Some(ui) = w.upgrade() {
+                    ui.set_show_suggestions(false);
+                }
+                return;
             }
-            let _ = tx.send(Command::Search(query.to_string()));
+            if let Some(ui) = w.upgrade() {
+                ui.set_search_query(trimmed.into());
+                ui.set_show_suggestions(false);
+                ui.set_status_text(format!("Searching '{trimmed}'...").into());
+            }
+            let _ = tx.send(Command::Search(trimmed.to_string()));
         });
     }
     {
@@ -94,38 +113,47 @@ pub(crate) fn register_ui_callbacks(
     {
         let tx = tx.clone();
         ui.on_auth_sign_in(move |cookie| {
-            let _ = tx.send(Command::SignInYouTube(cookie.to_string()));
+            if let Some(clean) = trimmed_non_empty(cookie.as_str()) {
+                let _ = tx.send(Command::SignInYouTube(clean));
+            }
         });
     }
 
     // --- Home & Section Browse Navigation ---
     {
-        let (tx, w) = (tx.clone(), ui.as_weak());
+        let (tx, w, st) = (tx.clone(), ui.as_weak(), Arc::clone(store));
         ui.on_refresh_home(move || {
+            st.speed_dial_dirty.store(true, Ordering::Release);
+            st.next_section_req();
             if let Some(ui) = w.upgrade() {
                 ui.set_home_section_open(false);
+                ui.set_home_section_loading(false);
                 ui.set_is_loading_home(true);
                 ui.set_status_text("Refreshing suggestions...".into());
             }
-            let _ = tx.send(Command::LoadHome { force_refresh: true });
+            let _ = tx.send(Command::LoadHome {
+                force_refresh: true,
+            });
         });
     }
     {
         let (tx, w, st) = (tx.clone(), ui.as_weak(), Arc::clone(store));
         ui.on_home_chip_activated(move |title, params| {
             st.next_section_req();
+            let clean_title = trimmed_non_empty(title.as_str());
+            let clean_params = trimmed_non_empty(params.as_str());
             if let Some(ui) = w.upgrade() {
                 ui.set_home_section_open(false);
+                ui.set_home_section_loading(false);
                 ui.set_is_loading_shelves(true);
-                ui.set_status_text(if title.is_empty() {
-                    "Loading home feed...".into()
-                } else {
-                    format!("Loading {title}...").into()
+                ui.set_status_text(match clean_title.as_deref() {
+                    Some(t) => format!("Loading {t}...").into(),
+                    None => "Loading home feed...".into(),
                 });
             }
             let _ = tx.send(Command::LoadHomeChip {
-                chip_title: (!title.is_empty()).then(|| title.to_string()),
-                params: (!params.is_empty()).then(|| params.to_string()),
+                chip_title: clean_title,
+                params: clean_params,
             });
         });
     }
@@ -133,7 +161,8 @@ pub(crate) fn register_ui_callbacks(
         let (w, st) = (ui.as_weak(), Arc::clone(store));
         ui.on_open_speed_dial_section(move || {
             st.next_section_req();
-            if let (Some(ui), Ok(tracks)) = (w.upgrade(), st.speed_dial.lock()) {
+            if let Some(ui) = w.upgrade() {
+                let tracks = lock_unpoisoned(&st.speed_dial).clone();
                 apply_home_section_tracks(&ui, "Speed dial", &tracks, &st);
             }
         });
@@ -142,7 +171,8 @@ pub(crate) fn register_ui_callbacks(
         let (w, st) = (ui.as_weak(), Arc::clone(store));
         ui.on_open_listen_again_section(move || {
             st.next_section_req();
-            if let (Some(ui), Ok(tracks)) = (w.upgrade(), st.history.lock()) {
+            if let Some(ui) = w.upgrade() {
+                let tracks = lock_unpoisoned(&st.history).clone();
                 apply_home_section_tracks(&ui, "Listen again", &tracks, &st);
             }
         });
@@ -151,12 +181,13 @@ pub(crate) fn register_ui_callbacks(
         let (w, st) = (ui.as_weak(), Arc::clone(store));
         ui.on_open_home_picks_section(move || {
             st.next_section_req();
-            if let (Some(ui), Ok(tracks)) = (w.upgrade(), st.home.lock()) {
+            if let Some(ui) = w.upgrade() {
+                let tracks = lock_unpoisoned(&st.home).clone();
                 let chip = ui.get_selected_home_chip();
-                let title = if chip.is_empty() {
+                let title = if chip.trim().is_empty() {
                     "Trending songs for you".to_string()
                 } else {
-                    format!("{chip} picks")
+                    format!("{} picks", chip.trim())
                 };
                 apply_home_section_tracks(&ui, &title, &tracks, &st);
             }
@@ -173,7 +204,7 @@ pub(crate) fn register_ui_callbacks(
             let (Some(ui), Ok(idx)) = (w.upgrade(), usize::try_from(sidx)) else {
                 return;
             };
-            let sec = st.home_sections.lock().ok().and_then(|g| g.get(idx).cloned());
+            let sec = lock_unpoisoned(&st.home_sections).get(idx).cloned();
             let Some(sec) = sec else {
                 return;
             };
@@ -185,14 +216,15 @@ pub(crate) fn register_ui_callbacks(
             let bid = sec
                 .browse_id
                 .as_deref()
-                .filter(|id| !id.trim().is_empty() && !id.starts_with("UC"));
+                .map(str::trim)
+                .filter(|id| !id.is_empty() && !id.starts_with("UC"));
             if let Some(browse_id) = bid {
                 ui.set_home_section_loading(true);
                 let _ = tx.send(Command::FetchHomeSectionBrowse {
                     request_id: req_id,
                     browse_id: browse_id.to_string(),
-                    params: sec.params.clone(),
-                    title: sec.title.clone(),
+                    params: sec.params.as_deref().and_then(trimmed_non_empty),
+                    title: sec.title,
                 });
             } else {
                 ui.set_home_section_loading(false);
@@ -212,46 +244,48 @@ pub(crate) fn register_ui_callbacks(
     {
         let (tx, st) = (tx.clone(), Arc::clone(store));
         ui.on_play_home_section_all(move || {
-            if let Ok(g) = st.section_songs.lock()
-                && !g.is_empty()
-            {
-                let _ = tx.send(Command::PlayTracks(g.clone()));
+            let tracks = lock_unpoisoned(&st.section_songs).clone();
+            if !tracks.is_empty() {
+                let _ = tx.send(Command::PlayTracks(tracks));
             }
         });
     }
     {
         let (tx, st) = (tx.clone(), Arc::clone(store));
         ui.on_shuffle_home_section(move || {
-            if let Ok(g) = st.section_songs.lock()
-                && !g.is_empty()
-            {
-                let _ = tx.send(Command::ShuffleTracks(g.clone()));
+            let tracks = lock_unpoisoned(&st.section_songs).clone();
+            if !tracks.is_empty() {
+                let _ = tx.send(Command::ShuffleTracks(tracks));
             }
         });
     }
     {
         let (tx, st) = (tx.clone(), Arc::clone(store));
         ui.on_play_home_section_track(move |idx| {
-            if let Ok(i) = usize::try_from(idx)
-                && let Ok(g) = st.section_songs.lock()
-                && i < g.len()
-            {
-                let _ = tx.send(Command::PlayTracks(g[i..].to_vec()));
+            let tracks = usize::try_from(idx).ok().and_then(|i| {
+                let g = lock_unpoisoned(&st.section_songs);
+                (i < g.len()).then(|| g[i..].to_vec())
+            });
+            if let Some(tracks) = tracks {
+                let _ = tx.send(Command::PlayTracks(tracks));
             }
         });
     }
     {
         let (tx, w, st) = (tx.clone(), ui.as_weak(), Arc::clone(store));
         ui.on_open_home_item(move |card| {
-            if card.kind.as_str() == "browse" && !card.id.is_empty() {
+            let id = card.id.trim();
+            let title = card.title.trim();
+            let params = trimmed_non_empty(card.params.as_str());
+
+            if card.kind.as_str() == "browse" {
+                if id.is_empty() {
+                    return;
+                }
                 let req_id = st.next_section_req();
+                lock_unpoisoned(&st.section_raw).clear();
+                lock_unpoisoned(&st.section_songs).clear();
                 if let Some(ui) = w.upgrade() {
-                    if let Ok(mut g) = st.section_raw.lock() {
-                        g.clear();
-                    }
-                    if let Ok(mut g) = st.section_songs.lock() {
-                        g.clear();
-                    }
                     ui.set_home_section_title(card.title.clone());
                     ui.set_home_section_layout(0);
                     ui.set_home_section_show_play_shuffle(false);
@@ -262,25 +296,28 @@ pub(crate) fn register_ui_callbacks(
                 }
                 let _ = tx.send(Command::FetchHomeSectionBrowse {
                     request_id: req_id,
-                    browse_id: card.id.to_string(),
-                    params: (!card.params.is_empty()).then(|| card.params.to_string()),
-                    title: card.title.to_string(),
+                    browse_id: id.to_string(),
+                    params,
+                    title: title.to_string(),
                 });
                 return;
             }
-            if let Some(ui) = w.upgrade() {
-                ui.set_status_text(format!("Opening {}...", card.title).into());
+            if id.is_empty() && title.is_empty() {
+                return;
             }
-            let thumb_url = st.find_thumbnail_url(card.id.as_str()).or_else(|| {
-                (matches!(card.kind.as_str(), "song" | "video" | "episode")
-                    && !card.id.is_empty())
-                    .then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", card.id))
-            });
+            if let Some(ui) = w.upgrade() {
+                ui.set_status_text(format!("Opening {title}...").into());
+            }
+            let thumb_url = if matches!(card.kind.as_str(), "song" | "video" | "episode") {
+                st.resolve_track_thumbnail_url(id, None)
+            } else {
+                st.find_thumbnail_url(id)
+            };
             let _ = tx.send(Command::OpenHomeItem {
                 kind: card.kind.to_string(),
-                id: card.id.to_string(),
-                params: (!card.params.is_empty()).then(|| card.params.to_string()),
-                title: card.title.to_string(),
+                id: id.to_string(),
+                params,
+                title: title.to_string(),
                 subtitle: card.subtitle.to_string(),
                 thumbnail_url: thumb_url,
             });
@@ -311,32 +348,20 @@ pub(crate) fn register_ui_callbacks(
     {
         let (tx, st) = (tx.clone(), Arc::clone(store));
         ui.on_surprise_me(move || {
-            let mut pool = st.speed_dial.lock().map(|g| g.clone()).unwrap_or_default();
-            if pool.is_empty() {
-                pool = st.home.lock().map(|g| g.clone()).unwrap_or_default();
-            }
-            if pool.is_empty() {
+            // Snapshot at most 3 recent IDs first to avoid nested mutex locks and full-pool clones.
+            let recent_snapshot = lock_unpoisoned(&st.recent_rolls).clone();
+            let pick = pick_surprise_track(&st.speed_dial, &recent_snapshot)
+                .or_else(|| pick_surprise_track(&st.home, &recent_snapshot));
+            let Some(pick) = pick else {
                 return;
-            }
-            let mut recent = st.recent_rolls.lock().ok();
-            let candidates: Vec<&Track> = match recent.as_ref() {
-                Some(r) => {
-                    let filtered: Vec<&Track> =
-                        pool.iter().filter(|t| !r.contains(&t.video_id)).collect();
-                    if filtered.is_empty() {
-                        pool.iter().collect()
-                    } else {
-                        filtered
-                    }
-                }
-                None => pool.iter().collect(),
             };
-            let mut rng = metrorust_shared::playback::spread_shuffle::SimpleRng::from_time();
-            let pick = candidates[rng.gen_range(candidates.len())].clone();
-            if let Some(ref mut r) = recent {
-                r.push(pick.video_id.clone());
-                if r.len() > 3 {
-                    r.remove(0);
+            {
+                let mut recent = lock_unpoisoned(&st.recent_rolls);
+                if recent.last().is_none_or(|id| id != &pick.video_id) {
+                    recent.push(pick.video_id.clone());
+                    if recent.len() > 3 {
+                        recent.remove(0);
+                    }
                 }
             }
             let _ = tx.send(Command::PlayTrack(pick));
@@ -345,20 +370,19 @@ pub(crate) fn register_ui_callbacks(
     {
         let (tx, st) = (tx.clone(), Arc::clone(store));
         ui.on_play_all_liked(move || {
-            if let Ok(g) = st.liked.lock()
-                && !g.is_empty()
-            {
-                let _ = tx.send(Command::PlayTracks(g.clone()));
+            let tracks = lock_unpoisoned(&st.liked).clone();
+            if !tracks.is_empty() {
+                let _ = tx.send(Command::PlayTracks(tracks));
             }
         });
     }
     {
         let (tx, st) = (tx.clone(), Arc::clone(store));
         ui.on_play_queue_item(move |idx| {
-            if let Ok(i) = usize::try_from(idx)
-                && let Ok(g) = st.queue.lock()
-                && let Some(track) = g.get(i).cloned()
-            {
+            let item = usize::try_from(idx)
+                .ok()
+                .and_then(|i| lock_unpoisoned(&st.queue).get(i).cloned().map(|t| (i, t)));
+            if let Some((i, track)) = item {
                 let _ = tx.send(Command::RemoveFromQueue(i));
                 let _ = tx.send(Command::PlayTrack(track));
             }
@@ -390,11 +414,12 @@ pub(crate) fn register_ui_callbacks(
             if let Some(ui) = w.upgrade() {
                 metro_end_drag_at(&ui, clamped);
             }
-            if let Ok(g) = st.duration.lock()
-                && let Some(total) = *g
-            {
+            let total = *lock_unpoisoned(&st.duration);
+            if let Some(total) = total {
                 let target_secs = total.as_secs_f64() * (clamped as f64);
-                let _ = tx.send(Command::Seek(Duration::from_secs_f64(target_secs)));
+                if let Ok(dur) = Duration::try_from_secs_f64(target_secs) {
+                    let _ = tx.send(Command::Seek(dur));
+                }
             }
         });
     }
@@ -409,8 +434,52 @@ pub(crate) fn register_ui_callbacks(
     {
         let (tx, w) = (tx.clone(), ui.as_weak());
         ui.on_toggle_lrclib_fallback(move || {
-            let next = w.upgrade().map(|u| !u.get_lrclib_fallback()).unwrap_or(true);
-            let _ = tx.send(Command::SetLrclibFallback(next));
+            if let Some(ui) = w.upgrade() {
+                let next = !ui.get_lrclib_fallback();
+                ui.set_lrclib_fallback(next);
+                let _ = tx.send(Command::SetLrclibFallback(next));
+            }
         });
     }
+}
+
+/// Selects a single random track from `pool` without cloning the whole `Vec<Track>`.
+fn pick_surprise_track(pool_mutex: &Mutex<Vec<Track>>, recent: &[String]) -> Option<Track> {
+    let pool = lock_unpoisoned(pool_mutex);
+    if pool.is_empty() {
+        return None;
+    }
+    let mut rng = metrorust_shared::playback::spread_shuffle::SimpleRng::from_time();
+
+    // 1. Prefer tracks not in the last 3 rolls.
+    let eligible_count = pool
+        .iter()
+        .filter(|t| !recent.iter().any(|r| r == &t.video_id))
+        .count();
+    if eligible_count > 0 {
+        let pick_idx = rng.gen_range(eligible_count);
+        return pool
+            .iter()
+            .filter(|t| !recent.iter().any(|r| r == &t.video_id))
+            .nth(pick_idx)
+            .cloned();
+    }
+
+    // 2. If the pool is small (<= 3), still avoid repeating the immediately preceding track.
+    if pool.len() > 1
+        && let Some(last_id) = recent.last()
+    {
+        let non_last = pool.iter().filter(|t| &t.video_id != last_id).count();
+        if non_last > 0 {
+            let pick_idx = rng.gen_range(non_last);
+            return pool
+                .iter()
+                .filter(|t| &t.video_id != last_id)
+                .nth(pick_idx)
+                .cloned();
+        }
+    }
+
+    let pick_idx = rng.gen_range(pool.len());
+    pool.get(pick_idx).cloned()
 }

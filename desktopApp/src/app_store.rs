@@ -8,16 +8,28 @@ use metrorust_shared::model::home_section_layout::{HomeSectionLayout, home_secti
 use metrorust_shared::model::models::{
     Command, EpisodeItem, HomeSection, SongItem, Track, YTItem,
 };
-use slint::{Model, ModelRc, VecModel};
+use slint::{Image, Model, ModelRc, VecModel};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::mpsc;
+
+#[inline]
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[inline]
+fn valid_http_url(url: Option<&str>) -> Option<&str> {
+    url.map(str::trim).filter(|u| u.starts_with("http"))
+}
 
 pub(crate) struct AppStore {
     pub ctx: Arc<AppContext>,
     pub speed_dial: Mutex<Vec<Track>>,
+    pub speed_dial_dirty: AtomicBool,
     pub home: Mutex<Vec<Track>>,
     pub home_sections: Mutex<Vec<HomeSection>>,
     pub section_raw: Mutex<Vec<YTItem>>,
@@ -44,6 +56,7 @@ impl AppStore {
         Arc::new(Self {
             ctx,
             speed_dial: Mutex::new(Vec::new()),
+            speed_dial_dirty: AtomicBool::new(true),
             home: Mutex::new(Vec::new()),
             home_sections: Mutex::new(Vec::new()),
             section_raw: Mutex::new(Vec::new()),
@@ -67,10 +80,14 @@ impl AppStore {
     }
 
     pub fn next_section_req(&self) -> u64 {
-        self.section_req_id.fetch_add(1, Ordering::Relaxed) + 1
+        self.section_req_id.fetch_add(1, Ordering::AcqRel) + 1
     }
 
     pub fn find_track(&self, video_id: &str) -> Option<Track> {
+        let video_id = video_id.trim();
+        if video_id.is_empty() {
+            return None;
+        }
         for list in [
             &self.speed_dial,
             &self.home,
@@ -81,22 +98,20 @@ impl AppStore {
             &self.stats,
             &self.section_songs,
         ] {
-            if let Ok(g) = list.lock()
-                && let Some(t) = g.iter().find(|t| t.video_id == video_id)
-            {
+            let g = lock_unpoisoned(list);
+            if let Some(t) = g.iter().find(|t| t.video_id == video_id) {
                 return Some(t.clone());
             }
         }
-        if let Ok(sections) = self.home_sections.lock() {
-            for sec in sections.iter() {
-                for it in &sec.items {
-                    match it {
-                        YTItem::Song(s) if s.id == video_id => return Some(s.to_track()),
-                        YTItem::Episode(ep) if ep.id == video_id => {
-                            return Some(episode_to_track(ep));
-                        }
-                        _ => {}
+        let sections = lock_unpoisoned(&self.home_sections);
+        for sec in sections.iter() {
+            for it in &sec.items {
+                match it {
+                    YTItem::Song(s) if s.id == video_id => return Some(s.to_track()),
+                    YTItem::Episode(ep) if ep.id == video_id => {
+                        return Some(episode_to_track(ep));
                     }
+                    _ => {}
                 }
             }
         }
@@ -104,31 +119,35 @@ impl AppStore {
     }
 
     pub fn find_thumbnail_url(&self, id: &str) -> Option<String> {
+        let id = id.trim();
         if id.is_empty() {
             return None;
         }
-        if let Ok(g) = self.covers.lock()
-            && let Some(u) = g.url_for_id(id)
         {
-            return Some(u.to_string());
+            let g = lock_unpoisoned(&self.covers);
+            if let Some(u) = valid_http_url(g.url_for_id(id)) {
+                return Some(u.to_string());
+            }
         }
-        if let Ok(sections) = self.home_sections.lock() {
+        {
+            let sections = lock_unpoisoned(&self.home_sections);
             for sec in sections.iter() {
                 for it in &sec.items {
                     let (item_id, thumb) = yt_item_id_and_thumb(it);
                     if item_id == id
-                        && let Some(u) = thumb.filter(|u| u.trim().starts_with("http"))
+                        && let Some(u) = valid_http_url(thumb)
                     {
                         return Some(u.to_string());
                     }
                 }
             }
         }
-        if let Ok(raw) = self.section_raw.lock() {
+        {
+            let raw = lock_unpoisoned(&self.section_raw);
             for it in raw.iter() {
                 let (item_id, thumb) = yt_item_id_and_thumb(it);
                 if item_id == id
-                    && let Some(u) = thumb.filter(|u| u.trim().starts_with("http"))
+                    && let Some(u) = valid_http_url(thumb)
                 {
                     return Some(u.to_string());
                 }
@@ -144,12 +163,11 @@ impl AppStore {
             &self.stats,
             &self.section_songs,
         ] {
-            if let Ok(g) = list.lock()
-                && let Some(u) = g
-                    .iter()
-                    .find(|t| t.video_id == id)
-                    .and_then(|t| t.thumbnail_url.as_deref())
-                    .filter(|u| u.trim().starts_with("http"))
+            let g = lock_unpoisoned(list);
+            if let Some(u) = g
+                .iter()
+                .find(|t| t.video_id == id)
+                .and_then(|t| valid_http_url(t.thumbnail_url.as_deref()))
             {
                 return Some(u.to_string());
             }
@@ -158,9 +176,10 @@ impl AppStore {
     }
 
     pub fn resolve_track_thumbnail_url(&self, video_id: &str, url: Option<&str>) -> Option<String> {
-        if let Some(u) = url.map(str::trim).filter(|u| u.starts_with("http")) {
+        if let Some(u) = valid_http_url(url) {
             return Some(u.to_string());
         }
+        let video_id = video_id.trim();
         if let Some(found) = self.find_thumbnail_url(video_id) {
             return Some(found);
         }
@@ -187,56 +206,105 @@ pub(crate) fn yt_item_id_and_thumb(it: &YTItem) -> (&str, Option<&str>) {
 
 pub(crate) fn shelf_key(idx: usize, sec: &HomeSection) -> String {
     sec.header_browse_id
-        .clone()
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
         .unwrap_or_else(|| format!("shelf:{idx}:{}", sec.title))
 }
 
 pub(crate) fn episode_to_track(ep: &EpisodeItem) -> Track {
+    let artist = ep
+        .author
+        .as_ref()
+        .map(|a| a.name.trim())
+        .filter(|s| !s.is_empty())
+        .or_else(|| ep.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or("")
+        .to_string();
     Track {
         video_id: ep.id.clone(),
         title: ep.title.clone(),
-        artist: ep
-            .author
-            .as_ref()
-            .map(|a| a.name.clone())
-            .or_else(|| ep.subtitle.clone())
-            .unwrap_or_default(),
+        artist,
         duration: ep.duration.map(Duration::from_secs),
         thumbnail_url: ep.thumbnail.clone(),
     }
 }
 
-pub(crate) fn to_ui_items(tracks: &[Track], store: &AppStore) -> Vec<TrackItem> {
-    let covers = store.covers.lock().ok();
-    let liked = store.liked_ids.lock().ok();
+/// Resolves a cached cover into a `slint::Image`, converting each unique URL at most once per pass.
+fn resolve_cover_image<'a>(
+    covers: &'a CoverLru,
+    img_cache: &mut HashMap<&'a str, Image>,
+    id: &str,
+    thumb: Option<&'a str>,
+) -> Option<Image> {
+    if let Some(u) = valid_http_url(thumb) {
+        if let Some(img) = img_cache.get(u) {
+            return Some(img.clone());
+        }
+        if let Some(c) = covers.get(u) {
+            let img = rgba_to_slint_image(&c.rgba);
+            img_cache.insert(u, img.clone());
+            return Some(img);
+        }
+    }
+    if !id.is_empty()
+        && let Some((cached_url, c)) = covers.get_by_id(id)
+    {
+        if let Some(img) = img_cache.get(cached_url) {
+            return Some(img.clone());
+        }
+        let img = rgba_to_slint_image(&c.rgba);
+        img_cache.insert(cached_url, img.clone());
+        return Some(img);
+    }
+    None
+}
+
+fn to_ui_items_locked<'a>(
+    tracks: &'a [Track],
+    covers: &'a CoverLru,
+    liked: &HashSet<String>,
+    img_cache: &mut HashMap<&'a str, Image>,
+) -> Vec<TrackItem> {
     tracks
         .iter()
         .map(|t| {
-            let cover = t
-                .thumbnail_url
-                .as_deref()
-                .and_then(|u| covers.as_ref()?.get(u))
-                .map(|c| rgba_to_slint_image(&c.rgba));
+            let cover = resolve_cover_image(
+                covers,
+                img_cache,
+                &t.video_id,
+                t.thumbnail_url.as_deref(),
+            );
             TrackItem {
-                video_id: t.video_id.clone().into(),
-                title: t.title.clone().into(),
-                artist: t.artist.clone().into(),
+                video_id: t.video_id.as_str().into(),
+                title: t.title.as_str().into(),
+                artist: t.artist.as_str().into(),
                 duration: t.duration.map(format_duration).unwrap_or_default().into(),
                 has_cover: cover.is_some(),
                 cover: cover.unwrap_or_default(),
-                is_liked: liked.as_ref().is_some_and(|s| s.contains(&t.video_id)),
+                is_liked: liked.contains(&t.video_id),
             }
         })
         .collect()
 }
 
-pub(crate) fn yt_items_to_cards(
-    items: &[YTItem],
-    store: &AppStore,
+pub(crate) fn to_ui_items(tracks: &[Track], store: &AppStore) -> Vec<TrackItem> {
+    let covers = lock_unpoisoned(&store.covers);
+    let liked = lock_unpoisoned(&store.liked_ids);
+    let mut img_cache = HashMap::with_capacity(tracks.len().min(64));
+    to_ui_items_locked(tracks, &covers, &liked, &mut img_cache)
+}
+
+fn yt_items_to_cards_locked<'a>(
+    items: &'a [YTItem],
+    covers: &'a CoverLru,
+    liked: &HashSet<String>,
+    img_cache: &mut HashMap<&'a str, Image>,
+    collect_requests: bool,
 ) -> (Vec<HomeCardUi>, Vec<(String, String)>) {
-    let covers = store.covers.lock().ok();
-    let liked = store.liked_ids.lock().ok();
     let mut cover_requests = Vec::new();
+    let mut requested_urls: HashSet<&str> = HashSet::new();
     let mut cards = Vec::with_capacity(items.len());
 
     for it in items {
@@ -244,29 +312,37 @@ pub(crate) fn yt_items_to_cards(
             YTItem::Song(s) => (
                 s.id.as_str(),
                 s.title.as_str(),
-                s.artist.clone(),
+                Cow::Borrowed(s.artist.as_str()),
                 if s.is_video_song() { "video" } else { "song" },
                 s.endpoint_params.as_deref().unwrap_or(""),
                 s.thumbnail_url.as_deref(),
                 s.is_explicit,
             ),
-            YTItem::Album(a) => (
-                a.id.as_str(),
-                a.title.as_str(),
-                a.artists
-                    .iter()
-                    .map(|ar| ar.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                "album",
-                "",
-                a.thumbnail.as_deref(),
-                a.is_explicit,
-            ),
+            YTItem::Album(a) => {
+                let sub = match a.artists.as_slice() {
+                    [] => Cow::Borrowed(""),
+                    [single] => Cow::Borrowed(single.name.as_str()),
+                    many => Cow::Owned(
+                        many.iter()
+                            .map(|ar| ar.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                };
+                (
+                    a.id.as_str(),
+                    a.title.as_str(),
+                    sub,
+                    "album",
+                    "",
+                    a.thumbnail.as_deref(),
+                    a.is_explicit,
+                )
+            }
             YTItem::Artist(ar) => (
                 ar.id.as_str(),
                 ar.title.as_str(),
-                ar.monthly_listeners.clone().unwrap_or_default(),
+                Cow::Borrowed(ar.monthly_listeners.as_deref().unwrap_or("")),
                 "artist",
                 "",
                 ar.thumbnail.as_deref(),
@@ -275,10 +351,13 @@ pub(crate) fn yt_items_to_cards(
             YTItem::Playlist(p) => (
                 p.id.as_str(),
                 p.title.as_str(),
-                p.author
-                    .clone()
-                    .or_else(|| p.song_count.clone())
-                    .unwrap_or_default(),
+                Cow::Borrowed(
+                    p.author
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .or(p.song_count.as_deref())
+                        .unwrap_or(""),
+                ),
                 "playlist",
                 "",
                 p.thumbnail.as_deref(),
@@ -287,7 +366,7 @@ pub(crate) fn yt_items_to_cards(
             YTItem::Podcast(pod) => (
                 pod.id.as_str(),
                 pod.title.as_str(),
-                pod.author.clone().unwrap_or_default(),
+                Cow::Borrowed(pod.author.as_deref().unwrap_or("")),
                 "podcast",
                 "",
                 pod.thumbnail.as_deref(),
@@ -296,7 +375,13 @@ pub(crate) fn yt_items_to_cards(
             YTItem::Episode(ep) => (
                 ep.id.as_str(),
                 ep.title.as_str(),
-                ep.subtitle.clone().unwrap_or_default(),
+                Cow::Borrowed(
+                    ep.subtitle
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| ep.author.as_ref().map(|a| a.name.as_str()))
+                        .unwrap_or(""),
+                ),
                 "episode",
                 "",
                 ep.thumbnail.as_deref(),
@@ -305,7 +390,7 @@ pub(crate) fn yt_items_to_cards(
             YTItem::Browse(b) => (
                 b.id.as_str(),
                 b.title.as_str(),
-                b.subtitle.clone().unwrap_or_default(),
+                Cow::Borrowed(b.subtitle.as_deref().unwrap_or("")),
                 "browse",
                 b.params.as_deref().unwrap_or(""),
                 b.thumbnail.as_deref(),
@@ -313,11 +398,12 @@ pub(crate) fn yt_items_to_cards(
             ),
         };
 
-        let cover = thumb
-            .and_then(|u| covers.as_ref()?.get(u))
-            .map(|c| rgba_to_slint_image(&c.rgba));
-        if cover.is_none()
-            && let Some(url) = thumb
+        let cover = resolve_cover_image(covers, img_cache, id, thumb);
+        if collect_requests
+            && cover.is_none()
+            && !id.is_empty()
+            && let Some(url) = valid_http_url(thumb)
+            && requested_urls.insert(url)
         {
             cover_requests.push((id.to_string(), url.to_string()));
         }
@@ -325,12 +411,12 @@ pub(crate) fn yt_items_to_cards(
         cards.push(HomeCardUi {
             id: id.into(),
             title: title.into(),
-            subtitle: subtitle.into(),
+            subtitle: subtitle.as_ref().into(),
             kind: kind.into(),
             params: params.into(),
             has_cover: cover.is_some(),
             cover: cover.unwrap_or_default(),
-            is_liked: liked.as_ref().is_some_and(|s| s.contains(id)),
+            is_liked: liked.contains(id),
             is_explicit,
         });
     }
@@ -368,15 +454,20 @@ pub(crate) fn apply_home_section_yt_items(
         && items
             .iter()
             .all(|it| matches!(it, YTItem::Song(_) | YTItem::Episode(_)));
-    let ui_tracks = to_ui_items(&tracks, store);
-    let (cards, cover_requests) = yt_items_to_cards(items, store);
 
-    if let Ok(mut g) = store.section_raw.lock() {
-        *g = items.to_vec();
-    }
-    if let Ok(mut g) = store.section_songs.lock() {
-        *g = tracks;
-    }
+    // Single lock acquisition and shared Slint image cache across both track & card models.
+    let (ui_tracks, cards, cover_requests) = {
+        let covers = lock_unpoisoned(&store.covers);
+        let liked = lock_unpoisoned(&store.liked_ids);
+        let mut img_cache = HashMap::with_capacity(items.len().min(64));
+        let ui_tracks = to_ui_items_locked(&tracks, &covers, &liked, &mut img_cache);
+        let (cards, cover_requests) =
+            yt_items_to_cards_locked(items, &covers, &liked, &mut img_cache, true);
+        (ui_tracks, cards, cover_requests)
+    };
+
+    *lock_unpoisoned(&store.section_raw) = items.to_vec();
+    *lock_unpoisoned(&store.section_songs) = tracks;
 
     ui.set_home_section_title(title.into());
     ui.set_home_section_layout(layout);
@@ -398,12 +489,9 @@ pub(crate) fn apply_home_section_tracks(
         .map(|t| YTItem::Song(SongItem::from_track(t)))
         .collect();
     let ui_tracks = to_ui_items(tracks, store);
-    if let Ok(mut g) = store.section_raw.lock() {
-        *g = raw_items;
-    }
-    if let Ok(mut g) = store.section_songs.lock() {
-        *g = tracks.to_vec();
-    }
+    *lock_unpoisoned(&store.section_raw) = raw_items;
+    *lock_unpoisoned(&store.section_songs) = tracks.to_vec();
+
     ui.set_home_section_title(title.into());
     ui.set_home_section_layout(0);
     ui.set_home_section_show_play_shuffle(!tracks.is_empty());
@@ -415,13 +503,19 @@ pub(crate) fn apply_home_section_tracks(
 
 /// Maps parsed `HomeSection`s to `HomeShelfUi` matching Metrolist's `HomeShelfBuilder.kt` 1:1.
 pub(crate) fn to_home_shelf_ui(sections: &[HomeSection], store: &AppStore) -> Vec<HomeShelfUi> {
+    let covers = lock_unpoisoned(&store.covers);
+    let liked = lock_unpoisoned(&store.liked_ids);
+    let mut img_cache: HashMap<&str, Image> = HashMap::with_capacity(64);
     let mut shelves_ui = Vec::with_capacity(sections.len());
+
     for (idx, sec) in sections.iter().enumerate() {
-        let all_browse = sec.items.iter().all(|it| matches!(it, YTItem::Browse(_)));
-        let all_videos = sec
-            .items
-            .iter()
-            .all(|it| matches!(it, YTItem::Song(s) if s.is_video_song()));
+        let has_items = !sec.items.is_empty();
+        let all_browse = has_items && sec.items.iter().all(|it| matches!(it, YTItem::Browse(_)));
+        let all_videos = has_items
+            && sec
+                .items
+                .iter()
+                .all(|it| matches!(it, YTItem::Song(s) if s.is_video_song()));
         let is_forgotten = sec
             .browse_id
             .as_deref()
@@ -454,18 +548,16 @@ pub(crate) fn to_home_shelf_ui(sections: &[HomeSection], store: &AppStore) -> Ve
             0 // Standard / Similar / Album Carousel
         };
 
-        let header_art = sec
-            .thumbnail
-            .as_deref()
-            .and_then(|u| store.covers.lock().ok()?.get(u).map(|c| rgba_to_slint_image(&c.rgba)));
-        let (cards, _) = yt_items_to_cards(&sec.items, store);
+        let header_art = resolve_cover_image(&covers, &mut img_cache, "", sec.thumbnail.as_deref());
+        let (cards, _) =
+            yt_items_to_cards_locked(&sec.items, &covers, &liked, &mut img_cache, false);
 
         shelves_ui.push(HomeShelfUi {
             key: shelf_key(idx, sec).into(),
-            title: sec.title.clone().into(),
-            label: sec.subtitle.clone().unwrap_or_default().into(),
-            browse_id: sec.browse_id.clone().unwrap_or_default().into(),
-            params: sec.params.clone().unwrap_or_default().into(),
+            title: sec.title.as_str().into(),
+            label: sec.subtitle.as_deref().unwrap_or("").into(),
+            browse_id: sec.browse_id.as_deref().unwrap_or("").into(),
+            params: sec.params.as_deref().unwrap_or("").into(),
             style,
             has_header_art: header_art.is_some(),
             header_art: header_art.unwrap_or_default(),
@@ -527,13 +619,19 @@ pub(crate) fn apply_now_playing_cover_from_cache(
     song_id: &str,
     resolved_url: Option<&str>,
 ) {
-    let cached = store.covers.lock().ok().and_then(|g| {
-        resolved_url
+    // Drop the covers lock before calling `ensure_cover_effects` to avoid self-deadlock.
+    let cached = {
+        let g = lock_unpoisoned(&store.covers);
+        valid_http_url(resolved_url)
             .and_then(|u| g.get(u).cloned().map(|c| (u.to_string(), c)))
-            .or_else(|| g.get_by_id(song_id).map(|(u, c)| (u.to_string(), c.clone())))
-    });
+            .or_else(|| {
+                (!song_id.is_empty())
+                    .then(|| g.get_by_id(song_id).map(|(u, c)| (u.to_string(), c.clone())))
+                    .flatten()
+            })
+    };
     if let Some((cache_key, cover)) = cached {
-        let (blurred, palette): (std::sync::Arc<_>, DynamicPalette) =
+        let (blurred, palette): (Arc<_>, DynamicPalette) =
             ensure_cover_effects(store, Some(&cache_key), cover.clone());
         let cover_ref: &CachedCover = &cover;
         ui.set_now_playing_cover(rgba_to_slint_image(&cover_ref.rgba));
@@ -552,10 +650,10 @@ pub(crate) fn send_indexed_track(
     tx: &mpsc::UnboundedSender<Command>,
     make_cmd: fn(Track) -> Command,
 ) {
-    if let Ok(i) = usize::try_from(idx)
-        && let Ok(g) = list.lock()
-        && let Some(t) = g.get(i).cloned()
-    {
+    let track = usize::try_from(idx)
+        .ok()
+        .and_then(|i| lock_unpoisoned(list).get(i).cloned());
+    if let Some(t) = track {
         let _ = tx.send(make_cmd(t));
     }
 }
