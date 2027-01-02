@@ -13,7 +13,7 @@ use crate::model::models::{
     SongItem, Track, YTItem,
 };
 use crate::model::repeat_mode::RepeatMode;
-use crate::playback::ffmpeg::audio_output::{self as audio, AudioOutput};
+use crate::playback::audio_output::{self as audio, AudioOutput};
 use crate::viewmodels::home_view_model as home_cache;
 use crate::playback::music_queue::MusicQueue;
 use crate::playback::playback_failure::PlaybackFailure;

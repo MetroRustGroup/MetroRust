@@ -1,10 +1,10 @@
 pub mod automix;
-pub mod ffmpeg;
 pub mod mix;
 pub mod opus;
 pub mod sponsorblock;
 pub mod artist_shelf_queue;
 pub mod audio_cache_reuse;
+pub mod audio_output;
 pub mod audio_output_device;
 pub mod crossfade;
 pub mod incomplete_cached_audio;

@@ -1,4 +1,3 @@
-pub mod artwork;
 pub mod lastfm;
 pub mod listenbrainz;
 pub mod lyrics;
