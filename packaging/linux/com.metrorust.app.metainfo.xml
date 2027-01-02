@@ -17,6 +17,11 @@
     <binary>metrorust</binary>
   </provides>
   <releases>
+    <release version="0.4.0" date="2027-01-02">
+      <description>
+        <p>Architecture refactor, SQLite library persistence, unified HTTP stack with timeouts, and UI theme/performance improvements.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-31">
       <description>
         <p>Initial Linux x64 AppImage release.</p>

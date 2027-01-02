@@ -4,12 +4,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="$(grep -m1 '^version =' Cargo.toml | cut -d'"' -f2)"
+VERSION="${VERSION:-$(grep -m1 '^version =' Cargo.toml | cut -d'"' -f2)}"
+VERSION="${VERSION#v}"
 WORK_DIR="${ROOT_DIR}/target/appimage"
 APPDIR="${WORK_DIR}/MetroRust.AppDir"
 TOOLS_DIR="${WORK_DIR}/tools"
 DIST_DIR="${ROOT_DIR}/dist"
-OUT_NAME="MetroRust-${VERSION}-linux-x64.AppImage"
+OUT_NAME="MetroRust-v${VERSION}-linux-x64.AppImage"
 OUT_PATH="${DIST_DIR}/${OUT_NAME}"
 
 echo "==> Building MetroRust v${VERSION} (release)..."
