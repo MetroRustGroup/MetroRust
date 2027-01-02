@@ -1,4 +1,4 @@
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,23 +255,25 @@ pub struct MetroSkipEvent {
 }
 
 /// Thread-safe Rust equivalent of `MetroEasterEggState.kt`.
-pub struct MetroEasterEggState;
+#[derive(Debug, Default)]
+pub struct MetroEasterEggState {
+    latest_skip: Mutex<MetroSkipEvent>,
+}
 
 impl MetroEasterEggState {
-    fn cell() -> &'static Mutex<MetroSkipEvent> {
-        static LATEST_SKIP: OnceLock<Mutex<MetroSkipEvent>> = OnceLock::new();
-        LATEST_SKIP.get_or_init(|| Mutex::new(MetroSkipEvent::default()))
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    pub fn mark_skip(backward_destination: Option<&str>) {
-        if let Ok(mut guard) = Self::cell().lock() {
+    pub fn mark_skip(&self, backward_destination: Option<&str>) {
+        if let Ok(mut guard) = self.latest_skip.lock() {
             guard.seq = guard.seq.wrapping_add(1);
             guard.backward_destination = backward_destination.map(str::to_string);
         }
     }
 
-    pub fn latest_skip() -> MetroSkipEvent {
-        Self::cell()
+    pub fn latest_skip(&self) -> MetroSkipEvent {
+        self.latest_skip
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default()
@@ -312,16 +314,16 @@ pub struct MetroProgressTransitionState {
 
 impl Default for MetroProgressTransitionState {
     fn default() -> Self {
-        Self::new()
+        Self::new(0)
     }
 }
 
 impl MetroProgressTransitionState {
-    pub fn new() -> Self {
+    pub fn new(initial_skip_seq: u64) -> Self {
         Self {
             previous_song_id: None,
             current_track_song_id: None,
-            last_seen_skip_seq: MetroEasterEggState::latest_skip().seq,
+            last_seen_skip_seq: initial_skip_seq,
             last_song_progress: 0.0,
             is_transitioning: false,
             head_fraction: 0.0,
@@ -372,6 +374,7 @@ impl MetroProgressTransitionState {
     pub fn on_song_changed(
         &mut self,
         song_id: &str,
+        easter_egg: &MetroEasterEggState,
         is_dragging: bool,
         animate: bool,
         train_aspect_ratio: f32,
@@ -392,7 +395,7 @@ impl MetroProgressTransitionState {
             return false;
         }
 
-        let skip = MetroEasterEggState::latest_skip();
+        let skip = easter_egg.latest_skip();
         let backward = skip.seq != self.last_seen_skip_seq
             && skip.backward_destination.as_deref() == Some(song_id);
         self.last_seen_skip_seq = skip.seq;
@@ -623,14 +626,15 @@ mod tests {
     #[test]
     fn metro_progress_transitions_forward_and_backward() {
         let t0 = Instant::now();
-        let mut state = MetroProgressTransitionState::new();
+        let easter_egg = MetroEasterEggState::new();
+        let mut state = MetroProgressTransitionState::new(easter_egg.latest_skip().seq);
         state.set_track_width(400.0);
 
-        assert!(!state.on_song_changed("song_a", false, true, 3.5, t0));
+        assert!(!state.on_song_changed("song_a", &easter_egg, false, true, 3.5, t0));
         state.observe_progress(Some("song_a"), 0.5, false);
 
         // Forward skip drives train off the right edge
-        assert!(state.on_song_changed("song_b", false, true, 3.5, t0));
+        assert!(state.on_song_changed("song_b", &easter_egg, false, true, 3.5, t0));
         assert!(state.is_transitioning);
         assert!(state.tick(t0 + Duration::from_millis(120)));
         assert!(state.head_fraction > 0.5);
@@ -640,8 +644,8 @@ mod tests {
 
         // Backward skip fades out in place over 200ms
         state.observe_progress(Some("song_b"), 0.4, false);
-        MetroEasterEggState::mark_skip(Some("song_a"));
-        assert!(state.on_song_changed("song_a", false, true, 3.5, t0));
+        easter_egg.mark_skip(Some("song_a"));
+        assert!(state.on_song_changed("song_a", &easter_egg, false, true, 3.5, t0));
         assert!(state.tick(t0 + Duration::from_millis(100)));
         assert!((state.head_fraction - 0.4).abs() < 0.001);
         assert!(state.alpha < 1.0 && state.alpha > 0.0);

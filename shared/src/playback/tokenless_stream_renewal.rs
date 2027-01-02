@@ -1,6 +1,6 @@
 use crate::youtube::playback::default_stream_resolver::PLAYBACK_CLIENT_CATALOG;
 use crate::youtube::playback::playback_event::PlaybackEventKind;
-use crate::youtube::playback::playback_event_log::shared_playback_event_log;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
 use crate::youtube::playback::playback_resource::PlaybackResource;
 use crate::youtube::playback::web_po_token_health::WebPoTokenHealth;
 use std::collections::{BTreeMap, HashSet};
@@ -50,11 +50,15 @@ impl TokenlessStreamRenewal {
         }
     }
 
-    pub fn log_renewal_started(current: &PlaybackResource, position_ms: u64) {
+    pub fn log_renewal_started(
+        event_log: &PlaybackEventLog,
+        current: &PlaybackResource,
+        position_ms: u64,
+    ) {
         let mut details = BTreeMap::new();
         details.insert("positionMs".to_string(), position_ms.to_string());
         details.insert("selection".to_string(), "automatic".to_string());
-        shared_playback_event_log().info(
+        event_log.info(
             PlaybackEventKind::Recovery,
             "Proactive tokenless stream re-resolution started.",
             Some(&current.video_id),

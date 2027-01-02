@@ -1,7 +1,6 @@
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::extract_host;
+use crate::network::http_client_provider::{HttpClientProvider, extract_host};
 use crate::network::http_failure_log::{HttpFailureLogConfig, log_http_failure, log_http_response};
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
 use std::collections::HashSet;
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -139,6 +138,7 @@ fn parse_retry_after_ms(header_val: &str) -> Result<Option<u64>, LyricsHttpStatu
 
 /// Executes `build_request` up to 3 times with 503 retry backoff (5s budget) and 1 MiB body cap.
 pub async fn read_lyrics_text<F>(
+    http: &HttpClientProvider,
     url: &str,
     max_bytes: usize,
     single_attempt: bool,
@@ -148,10 +148,12 @@ where
     F: FnMut() -> RequestBuilder,
 {
     let host = extract_host(url);
-    ensure_allowed_by_offline_mode(host).map_err(|e| LyricsHttpStatusException {
-        status: 0,
-        message: e.to_string(),
-    })?;
+    http.offline_guard()
+        .ensure_allowed(host)
+        .map_err(|e| LyricsHttpStatusException {
+            status: 0,
+            message: e.to_string(),
+        })?;
 
     let expected = expect_missing_lyrics();
     let cfg = HttpFailureLogConfig {
@@ -167,7 +169,7 @@ where
         let resp = match req.send().await {
             Ok(r) => r,
             Err(e) => {
-                log_http_failure(host, &e, e.is_timeout(), &cfg);
+                log_http_failure(http.event_log(), host, &e, e.is_timeout(), &cfg);
                 return Err(LyricsHttpStatusException {
                     status: 0,
                     message: format!("Request failed: {e}"),
@@ -176,7 +178,7 @@ where
         };
 
         let status = resp.status().as_u16();
-        log_http_response(host, status, Some(&expected), &cfg);
+        log_http_response(http.event_log(), host, status, Some(&expected), &cfg);
 
         if status == 404 || status == 204 {
             return Ok(None);

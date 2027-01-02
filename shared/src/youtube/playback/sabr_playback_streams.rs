@@ -1,5 +1,4 @@
-use crate::network::http_client_provider::{extract_host, shared_http};
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::{HttpClientProvider, extract_host};
 use crate::youtube::logging::metrolist_inner_tube_logger::{
     InnerTubeLogEvent, InnerTubeLogLevel, InnerTubeLogger,
 };
@@ -104,6 +103,7 @@ pub type SabrTokenSupplier =
 
 pub fn sabr_audio_playback_chunks(
     bootstrap: SabrBootstrap,
+    http: HttpClientProvider,
     token_supplier: Option<SabrTokenSupplier>,
     on_attestation_pending: Option<Arc<dyn Fn() + Send + Sync>>,
     logger: Arc<dyn InnerTubeLogger>,
@@ -111,6 +111,7 @@ pub fn sabr_audio_playback_chunks(
     sabr_playback_chunks(
         bootstrap,
         false,
+        http,
         token_supplier,
         on_attestation_pending,
         logger,
@@ -119,6 +120,7 @@ pub fn sabr_audio_playback_chunks(
 
 pub fn sabr_video_playback_chunks(
     bootstrap: SabrBootstrap,
+    http: HttpClientProvider,
     token_supplier: Option<SabrTokenSupplier>,
     on_attestation_pending: Option<Arc<dyn Fn() + Send + Sync>>,
     logger: Arc<dyn InnerTubeLogger>,
@@ -126,6 +128,7 @@ pub fn sabr_video_playback_chunks(
     sabr_playback_chunks(
         bootstrap,
         true,
+        http,
         token_supplier,
         on_attestation_pending,
         logger,
@@ -135,6 +138,7 @@ pub fn sabr_video_playback_chunks(
 fn sabr_playback_chunks(
     bootstrap: SabrBootstrap,
     is_video: bool,
+    http: HttpClientProvider,
     token_supplier: Option<SabrTokenSupplier>,
     on_attestation_pending: Option<Arc<dyn Fn() + Send + Sync>>,
     logger: Arc<dyn InnerTubeLogger>,
@@ -149,7 +153,7 @@ fn sabr_playback_chunks(
 
     tokio::spawn(async move {
         let host = extract_host(&bootstrap.server_abr_streaming_url);
-        if ensure_allowed_by_offline_mode(host).is_err() {
+        if http.offline_guard().ensure_allowed(host).is_err() {
             let _ = tx
                 .send(Err(SabrProtocolError::new(
                     SabrFailureKind::Protocol,
@@ -197,7 +201,8 @@ fn sabr_playback_chunks(
             details,
         });
 
-        let mut req = shared_http()
+        let mut req = http
+            .client()
             .post(&bootstrap.server_abr_streaming_url)
             .header("content-type", "application/x-protobuf");
         if let Some(ua) = &bootstrap.request_user_agent {

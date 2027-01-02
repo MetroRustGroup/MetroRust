@@ -329,7 +329,7 @@ pub(crate) fn spawn_event_bridge(
                                     .into(),
                             );
                             ui.set_progress(0.0);
-                            metro_on_song_changed(&ui, &song_id);
+                            metro_on_song_changed(&ui, &st.ctx.metro_easter_egg, &song_id);
 
                             let resolved_url = st.resolve_track_thumbnail_url(
                                 &song_id,

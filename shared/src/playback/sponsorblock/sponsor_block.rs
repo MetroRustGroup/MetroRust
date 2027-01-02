@@ -1,7 +1,6 @@
 use crate::model::models::SongItem;
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -116,18 +115,20 @@ struct CachedSegments {
 }
 
 pub struct SponsorBlockClient {
+    http: HttpClientProvider,
     cache: Mutex<(HashMap<String, CachedSegments>, VecDeque<String>)>,
 }
 
 impl Default for SponsorBlockClient {
     fn default() -> Self {
-        Self::new()
+        Self::new(HttpClientProvider::standalone())
     }
 }
 
 impl SponsorBlockClient {
-    pub fn new() -> Self {
+    pub fn new(http: HttpClientProvider) -> Self {
         Self {
+            http,
             cache: Mutex::new((HashMap::new(), VecDeque::new())),
         }
     }
@@ -176,7 +177,12 @@ impl SponsorBlockClient {
     }
 
     async fn fetch_segments(&self, video_id: &str) -> Vec<SponsorBlockSegment> {
-        if ensure_allowed_by_offline_mode("sponsor.ajay.app").is_err() {
+        if self
+            .http
+            .offline_guard()
+            .ensure_allowed("sponsor.ajay.app")
+            .is_err()
+        {
             return Vec::new();
         }
         let digest = sha256(video_id.as_bytes());
@@ -186,7 +192,7 @@ impl SponsorBlockClient {
         );
         let resp = match tokio::time::timeout(
             Duration::from_secs(5),
-            shared_http().get(&url).send(),
+            self.http.client().get(&url).send(),
         )
         .await
         {

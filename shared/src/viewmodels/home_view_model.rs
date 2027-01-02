@@ -7,7 +7,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const HOME_CACHE_TTL_SECS: u64 = 10 * 60;
@@ -29,11 +29,6 @@ pub struct HomeFeedSnapshot {
     pub primary: Option<HomePageData>,
     #[serde(default)]
     pub chips: HashMap<String, CachedChipPage>,
-}
-
-fn cache_lock() -> &'static Mutex<Option<HomeFeedSnapshot>> {
-    static CACHE: OnceLock<Mutex<Option<HomeFeedSnapshot>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(None))
 }
 
 fn cache_file_path() -> PathBuf {
@@ -68,105 +63,126 @@ pub fn home_cache_session_key(session: Option<&YouTubeAuthSession>) -> String {
     format!("auth:{:016x}", hasher.finish())
 }
 
-fn load_snapshot_for_session(session_key: &str) -> Option<HomeFeedSnapshot> {
-    let guard = cache_lock().lock().ok()?;
-    if let Some(mem) = guard.as_ref() {
-        if mem.session_key == session_key {
-            return Some(mem.clone());
+#[derive(Debug, Default)]
+pub struct HomeFeedCache {
+    memory: Mutex<Option<HomeFeedSnapshot>>,
+}
+
+impl HomeFeedCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn load_snapshot_for_session(&self, session_key: &str) -> Option<HomeFeedSnapshot> {
+        let guard = self.memory.lock().ok()?;
+        if let Some(mem) = guard.as_ref() {
+            if mem.session_key == session_key {
+                return Some(mem.clone());
+            }
+        }
+        drop(guard);
+
+        let path = cache_file_path();
+        let raw = fs::read_to_string(path).ok()?;
+        let parsed: HomeFeedSnapshot = serde_json::from_str(&raw).ok()?;
+        if parsed.session_key != session_key {
+            return None;
+        }
+        if let Ok(mut guard) = self.memory.lock() {
+            *guard = Some(parsed.clone());
+        }
+        Some(parsed)
+    }
+
+    fn save_snapshot(&self, snapshot: &HomeFeedSnapshot) {
+        if let Ok(mut guard) = self.memory.lock() {
+            *guard = Some(snapshot.clone());
+        }
+        let path = cache_file_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string(snapshot) {
+            let tmp = path.with_extension("json.tmp");
+            if fs::write(&tmp, json).is_ok() {
+                let _ = fs::rename(tmp, path);
+            }
         }
     }
-    drop(guard);
 
-    let path = cache_file_path();
-    let raw = fs::read_to_string(path).ok()?;
-    let parsed: HomeFeedSnapshot = serde_json::from_str(&raw).ok()?;
-    if parsed.session_key != session_key {
-        return None;
+    pub fn read_cached_home(&self, session_key: &str) -> Option<(HomePageData, bool)> {
+        let snap = self.load_snapshot_for_session(session_key)?;
+        let page = snap.primary?;
+        if page.sections.is_empty() {
+            return None;
+        }
+        let age = now_secs().saturating_sub(snap.updated_at_secs);
+        let is_stale = age >= HOME_CACHE_TTL_SECS || page.sections.len() < 3;
+        Some((page, is_stale))
     }
-    if let Ok(mut guard) = cache_lock().lock() {
-        *guard = Some(parsed.clone());
-    }
-    Some(parsed)
-}
 
-fn save_snapshot(snapshot: &HomeFeedSnapshot) {
-    if let Ok(mut guard) = cache_lock().lock() {
-        *guard = Some(snapshot.clone());
+    pub fn write_cached_home(&self, session_key: &str, page: &HomePageData) {
+        if page.sections.is_empty() {
+            return;
+        }
+        let mut snap = self
+            .load_snapshot_for_session(session_key)
+            .unwrap_or_else(|| HomeFeedSnapshot {
+                session_key: session_key.to_string(),
+                ..Default::default()
+            });
+        snap.session_key = session_key.to_string();
+        snap.updated_at_secs = now_secs();
+        snap.primary = Some(page.clone());
+        self.save_snapshot(&snap);
     }
-    let path = cache_file_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+
+    pub fn read_cached_chip(&self, session_key: &str, params: &str) -> Option<(HomePageData, bool)> {
+        let snap = self.load_snapshot_for_session(session_key)?;
+        let entry = snap.chips.get(params)?;
+        if entry.page.sections.is_empty() {
+            return None;
+        }
+        let age = now_secs().saturating_sub(entry.updated_at_secs);
+        Some((entry.page.clone(), age >= CHIP_CACHE_TTL_SECS))
     }
-    if let Ok(json) = serde_json::to_string(snapshot) {
-        let tmp = path.with_extension("json.tmp");
-        if fs::write(&tmp, json).is_ok() {
-            let _ = fs::rename(tmp, path);
+
+    pub fn write_cached_chip(&self, session_key: &str, params: &str, page: &HomePageData) {
+        if params.is_empty() || page.sections.is_empty() {
+            return;
+        }
+        let mut snap = self
+            .load_snapshot_for_session(session_key)
+            .unwrap_or_else(|| HomeFeedSnapshot {
+                session_key: session_key.to_string(),
+                ..Default::default()
+            });
+        snap.session_key = session_key.to_string();
+        snap.chips.insert(
+            params.to_string(),
+            CachedChipPage {
+                updated_at_secs: now_secs(),
+                page: page.clone(),
+            },
+        );
+        if snap.chips.len() > MAX_CACHED_CHIPS {
+            if let Some(oldest_key) = snap
+                .chips
+                .iter()
+                .min_by_key(|(_, v)| v.updated_at_secs)
+                .map(|(k, _)| k.clone())
+            {
+                snap.chips.remove(&oldest_key);
+            }
+        }
+        self.save_snapshot(&snap);
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.memory.lock() {
+            *guard = None;
         }
     }
-}
-
-pub fn read_cached_home(session_key: &str) -> Option<(HomePageData, bool)> {
-    let snap = load_snapshot_for_session(session_key)?;
-    let page = snap.primary?;
-    if page.sections.is_empty() {
-        return None;
-    }
-    let age = now_secs().saturating_sub(snap.updated_at_secs);
-    let is_stale = age >= HOME_CACHE_TTL_SECS || page.sections.len() < 3;
-    Some((page, is_stale))
-}
-
-pub fn write_cached_home(session_key: &str, page: &HomePageData) {
-    if page.sections.is_empty() {
-        return;
-    }
-    let mut snap = load_snapshot_for_session(session_key).unwrap_or_else(|| HomeFeedSnapshot {
-        session_key: session_key.to_string(),
-        ..Default::default()
-    });
-    snap.session_key = session_key.to_string();
-    snap.updated_at_secs = now_secs();
-    snap.primary = Some(page.clone());
-    save_snapshot(&snap);
-}
-
-pub fn read_cached_chip(session_key: &str, params: &str) -> Option<(HomePageData, bool)> {
-    let snap = load_snapshot_for_session(session_key)?;
-    let entry = snap.chips.get(params)?;
-    if entry.page.sections.is_empty() {
-        return None;
-    }
-    let age = now_secs().saturating_sub(entry.updated_at_secs);
-    Some((entry.page.clone(), age >= CHIP_CACHE_TTL_SECS))
-}
-
-pub fn write_cached_chip(session_key: &str, params: &str, page: &HomePageData) {
-    if params.is_empty() || page.sections.is_empty() {
-        return;
-    }
-    let mut snap = load_snapshot_for_session(session_key).unwrap_or_else(|| HomeFeedSnapshot {
-        session_key: session_key.to_string(),
-        ..Default::default()
-    });
-    snap.session_key = session_key.to_string();
-    snap.chips.insert(
-        params.to_string(),
-        CachedChipPage {
-            updated_at_secs: now_secs(),
-            page: page.clone(),
-        },
-    );
-    if snap.chips.len() > MAX_CACHED_CHIPS {
-        if let Some(oldest_key) = snap
-            .chips
-            .iter()
-            .min_by_key(|(_, v)| v.updated_at_secs)
-            .map(|(k, _)| k.clone())
-        {
-            snap.chips.remove(&oldest_key);
-        }
-    }
-    save_snapshot(&snap);
 }
 
 #[cfg(test)]

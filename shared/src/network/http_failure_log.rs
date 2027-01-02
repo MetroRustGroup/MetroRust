@@ -1,5 +1,5 @@
 use crate::youtube::playback::playback_event::PlaybackEventKind;
-use crate::youtube::playback::playback_event_log::shared_playback_event_log;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
 use std::collections::HashSet;
 use std::error::Error;
 use std::future::Future;
@@ -72,6 +72,7 @@ pub fn has_http_request_timeout_in_cause_chain(err: &(dyn Error + 'static)) -> b
 
 /// Logs HTTP error responses (`status >= 400`) using only the host name (never full paths/queries).
 pub fn log_http_response(
+    event_log: &PlaybackEventLog,
     host: &str,
     status: u16,
     per_request_expected: Option<&HashSet<u16>>,
@@ -87,12 +88,13 @@ pub fn log_http_response(
     }
     let safe_host = if host.is_empty() { "<unknown>" } else { host };
     let msg = format!("HTTP {status} from {safe_host}");
-    shared_playback_event_log().error(PlaybackEventKind::Network, "HttpClient", &msg, None);
+    event_log.error(PlaybackEventKind::Network, "HttpClient", &msg, None);
     eprintln!("[HttpClient] {msg}");
 }
 
 /// Logs HTTP failures while deduplicating transport errors and ignoring routine cancellations.
 pub fn log_http_failure(
+    event_log: &PlaybackEventLog,
     host: &str,
     err: &(dyn Error + 'static),
     is_cancellation: bool,
@@ -111,7 +113,7 @@ pub fn log_http_failure(
     }
     let safe_host = if host.is_empty() { "<unknown>" } else { host };
     let msg = format!("Request to {safe_host} failed");
-    shared_playback_event_log().error(
+    event_log.error(
         PlaybackEventKind::Network,
         "HttpClient",
         &msg,

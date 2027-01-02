@@ -3,7 +3,7 @@ use crate::auth::youtube_session::{
     YouTubeAuthSession, is_expired_youtube_session_response,
 };
 use crate::model::models::Track;
-use crate::network::http_client_provider::shared_http;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -23,10 +23,14 @@ fn web_remix_context() -> Value {
 }
 
 async fn post_authenticated(
+    http: &HttpClientProvider,
     session: &YouTubeAuthSession,
     endpoint: &str,
     mut body: Value,
 ) -> Result<Value, String> {
+    http.offline_guard()
+        .ensure_allowed("music.youtube.com")
+        .map_err(|e| e.to_string())?;
     let auth_header = session
         .authorization_header(YTM_ORIGIN)
         .ok_or_else(|| "Missing supported YouTube auth cookie".to_string())?;
@@ -35,7 +39,8 @@ async fn post_authenticated(
     }
 
     let url = format!("{YTM_API_BASE}/{endpoint}?prettyPrint=false");
-    let mut req = shared_http()
+    let mut req = http
+        .client()
         .post(&url)
         .header("Cookie", &session.cookie)
         .header("Authorization", auth_header)
@@ -71,28 +76,34 @@ async fn post_authenticated(
         .map_err(|e| format!("Invalid YouTube JSON response: {e}"))
 }
 
-pub async fn fetch_account_info(session: &YouTubeAuthSession) -> Result<AccountProfile, String> {
-    let root = post_authenticated(session, "account/account_menu", json!({})).await?;
+pub async fn fetch_account_info(
+    http: &HttpClientProvider,
+    session: &YouTubeAuthSession,
+) -> Result<AccountProfile, String> {
+    let root = post_authenticated(http, session, "account/account_menu", json!({})).await?;
     parse_account_profile(&root)
         .ok_or_else(|| "Could not parse YouTube account info from response".to_string())
 }
 
 pub async fn fetch_liked_songs(
+    http: &HttpClientProvider,
     session: &YouTubeAuthSession,
     limit: usize,
 ) -> Result<Vec<Track>, String> {
-    let root = post_authenticated(session, "browse", json!({ "browseId": "VLLM" })).await?;
+    let root = post_authenticated(http, session, "browse", json!({ "browseId": "VLLM" })).await?;
     let mut tracks = Vec::new();
     collect_music_list_items(&root, &mut tracks, limit);
     Ok(tracks)
 }
 
 pub async fn fetch_remote_history(
+    http: &HttpClientProvider,
     session: &YouTubeAuthSession,
     limit: usize,
 ) -> Result<Vec<Track>, String> {
     let root =
-        post_authenticated(session, "browse", json!({ "browseId": "FEmusic_history" })).await?;
+        post_authenticated(http, session, "browse", json!({ "browseId": "FEmusic_history" }))
+            .await?;
     let mut tracks = Vec::new();
     collect_music_list_items(&root, &mut tracks, limit);
     Ok(tracks)
@@ -100,22 +111,26 @@ pub async fn fetch_remote_history(
 
 /// Fetches personalized YouTube Music Home suggestions (`FEmusic_home`) for the signed-in account.
 pub async fn fetch_home_feed(
+    http: &HttpClientProvider,
     session: &YouTubeAuthSession,
     limit: usize,
 ) -> Result<Vec<Track>, String> {
-    let root = post_authenticated(session, "browse", json!({ "browseId": "FEmusic_home" })).await?;
+    let root =
+        post_authenticated(http, session, "browse", json!({ "browseId": "FEmusic_home" })).await?;
     let mut tracks = Vec::new();
     collect_music_list_items(&root, &mut tracks, limit);
     Ok(tracks)
 }
 
 pub async fn set_like_status(
+    http: &HttpClientProvider,
     session: &YouTubeAuthSession,
     video_id: &str,
     liked: bool,
 ) -> Result<(), String> {
     let endpoint = if liked { "like/like" } else { "like/removelike" };
     post_authenticated(
+        http,
         session,
         endpoint,
         json!({ "target": { "videoId": video_id } }),

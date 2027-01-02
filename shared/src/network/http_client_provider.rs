@@ -1,12 +1,9 @@
 use crate::network::bounded_response::{DEFAULT_MAX_RESPONSE_BYTES, body_as_bytes_limited};
 use crate::network::http_failure_log::{HttpFailureLogConfig, log_http_failure, log_http_response};
-use crate::network::offline_mode_guard::{
-    end_when_offline_mode_blocks, ensure_allowed_by_offline_mode,
-};
-use std::sync::OnceLock;
+use crate::network::offline_mode_guard::OfflineModeGuard;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
+use std::sync::Arc;
 use stream_download::http::reqwest::Client as ReqwestClient;
-
-static SHARED_HTTP: OnceLock<ReqwestClient> = OnceLock::new();
 
 /// Creates a configured HTTP client for MetroRust shared networking.
 pub fn create_http_client() -> ReqwestClient {
@@ -17,9 +14,77 @@ pub fn create_http_client() -> ReqwestClient {
         .unwrap_or_else(|_| ReqwestClient::new())
 }
 
-/// Returns the shared connection-pooled HTTP client instance.
-pub fn shared_http() -> ReqwestClient {
-    SHARED_HTTP.get_or_init(create_http_client).clone()
+/// Owns the connection-pooled HTTP client alongside the shared offline guard and event log.
+#[derive(Clone)]
+pub struct HttpClientProvider {
+    client: ReqwestClient,
+    offline_guard: Arc<OfflineModeGuard>,
+    event_log: Arc<PlaybackEventLog>,
+}
+
+impl HttpClientProvider {
+    pub fn new(
+        offline_guard: Arc<OfflineModeGuard>,
+        event_log: Arc<PlaybackEventLog>,
+    ) -> Self {
+        Self {
+            client: create_http_client(),
+            offline_guard,
+            event_log,
+        }
+    }
+
+    /// Creates an isolated provider suitable for standalone use and tests.
+    pub fn standalone() -> Self {
+        Self::new(
+            Arc::new(OfflineModeGuard::new()),
+            Arc::new(PlaybackEventLog::new(true)),
+        )
+    }
+
+    pub fn client(&self) -> &ReqwestClient {
+        &self.client
+    }
+
+    pub fn offline_guard(&self) -> &Arc<OfflineModeGuard> {
+        &self.offline_guard
+    }
+
+    pub fn event_log(&self) -> &Arc<PlaybackEventLog> {
+        &self.event_log
+    }
+
+    /// Fetches raw bytes up to `DEFAULT_MAX_RESPONSE_BYTES` (16 MiB), respecting offline mode & failure logging.
+    pub async fn fetch_bytes(&self, url: &str) -> Option<Vec<u8>> {
+        self.fetch_bytes_limited(url, DEFAULT_MAX_RESPONSE_BYTES).await
+    }
+
+    /// Fetches raw bytes up to `max_bytes`, respecting offline mode & failure logging.
+    pub async fn fetch_bytes_limited(&self, url: &str, max_bytes: usize) -> Option<Vec<u8>> {
+        let host = extract_host(url);
+        if self.offline_guard.ensure_allowed(host).is_err() {
+            return None;
+        }
+
+        let cfg = HttpFailureLogConfig::default();
+        let req = self.client.get(url).send();
+        let resp = match self.offline_guard.end_when_blocked(req).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                log_http_failure(&self.event_log, host, &e, e.is_timeout(), &cfg);
+                return None;
+            }
+            Err(_) => return None,
+        };
+
+        let status = resp.status().as_u16();
+        log_http_response(&self.event_log, host, status, None, &cfg);
+        if !resp.status().is_success() {
+            return None;
+        }
+
+        body_as_bytes_limited(resp, max_bytes).await.ok().flatten()
+    }
 }
 
 pub fn extract_host(url: &str) -> &str {
@@ -39,38 +104,6 @@ pub fn extract_host(url: &str) -> &str {
         return host_port;
     }
     host_port.split(':').next().unwrap_or(host_port)
-}
-
-/// Fetches raw bytes up to `DEFAULT_MAX_RESPONSE_BYTES` (16 MiB), respecting offline mode & failure logging.
-pub async fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
-    fetch_bytes_limited(url, DEFAULT_MAX_RESPONSE_BYTES).await
-}
-
-/// Fetches raw bytes up to `max_bytes`, respecting offline mode & failure logging.
-pub async fn fetch_bytes_limited(url: &str, max_bytes: usize) -> Option<Vec<u8>> {
-    let host = extract_host(url);
-    if ensure_allowed_by_offline_mode(host).is_err() {
-        return None;
-    }
-
-    let cfg = HttpFailureLogConfig::default();
-    let req = shared_http().get(url).send();
-    let resp = match end_when_offline_mode_blocks(req).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => {
-            log_http_failure(host, &e, e.is_timeout(), &cfg);
-            return None;
-        }
-        Err(_) => return None,
-    };
-
-    let status = resp.status().as_u16();
-    log_http_response(host, status, None, &cfg);
-    if !resp.status().is_success() {
-        return None;
-    }
-
-    body_as_bytes_limited(resp, max_bytes).await.ok().flatten()
 }
 
 #[cfg(test)]

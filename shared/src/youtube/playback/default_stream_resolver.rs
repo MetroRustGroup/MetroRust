@@ -1,16 +1,13 @@
 use crate::model::models::SongItem;
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::{extract_host, shared_http};
-use crate::network::offline_mode_guard::{
-    end_when_offline_mode_blocks, ensure_allowed_by_offline_mode,
-};
+use crate::network::http_client_provider::{HttpClientProvider, extract_host};
 use crate::playback::playback_failure_category::{
     PlaybackFailureCategory, PlaybackFailureClassifier,
 };
 use crate::youtube::extraction::models::content_hints::{AudioQuality, ContentHints};
 use crate::youtube::logging::yt_logger::YtLogger;
 use crate::youtube::playback::extraction_cooldown::{
-    ExtractionCooldown, is_transient_extraction_http_status, playback_elapsed_ms,
+    ExtractionCooldown, is_transient_extraction_http_status,
 };
 use crate::youtube::playback::local_audio_source::LocalAudioSource;
 use crate::youtube::playback::platform_token_provider::{PoTokenRequest, TokenProvider};
@@ -19,7 +16,6 @@ use crate::youtube::playback::playback_diagnostic_details::{
 };
 use crate::youtube::playback::playback_error_messages::PlaybackErrorMessages;
 use crate::youtube::playback::playback_event::PlaybackEventKind;
-use crate::youtube::playback::playback_event_log::shared_playback_event_log;
 use crate::youtube::playback::playback_network_state::{
     PlaybackNetworkState, PlaybackNetworkStateStore,
 };
@@ -43,7 +39,7 @@ use innertube_rs::models::format::{FormatFilter, FormatType, QualityPreference, 
 use innertube_rs::models::video::GetVideoInfoOptions;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinSet;
 
@@ -266,6 +262,8 @@ impl ResolverState {
 
 pub struct DefaultStreamResolver {
     yt: Arc<Innertube>,
+    http: HttpClientProvider,
+    network_state: Arc<PlaybackNetworkStateStore>,
     token_provider: Option<Arc<dyn TokenProvider>>,
     client_health_tracker: Arc<ClientHealthTracker>,
     player_config_refresh: Option<Arc<dyn Fn() -> ResolveFuture<'static, bool> + Send + Sync>>,
@@ -277,13 +275,17 @@ pub struct DefaultStreamResolver {
 impl DefaultStreamResolver {
     pub fn new(
         yt: Arc<Innertube>,
+        http: HttpClientProvider,
+        network_state: Arc<PlaybackNetworkStateStore>,
         token_provider: Option<Arc<dyn TokenProvider>>,
         client_health_tracker: Arc<ClientHealthTracker>,
         local_audio_source: Option<Arc<dyn LocalAudioSource>>,
     ) -> Self {
-        let initial_scope = PlaybackNetworkStateStore::current().connectivity_scope();
+        let initial_scope = network_state.current().connectivity_scope();
         Self {
             yt,
+            http,
+            network_state,
             token_provider,
             client_health_tracker,
             player_config_refresh: None,
@@ -334,7 +336,7 @@ impl DefaultStreamResolver {
     }
 
     async fn current_extraction_cooldown(&self) -> Arc<ExtractionCooldown> {
-        let scope_state = PlaybackNetworkStateStore::current();
+        let scope_state = self.network_state.current();
         self.invalidate_network_scope(scope_state).await;
         let session_fp = self.session_fingerprint();
         let mut guard = self.state.lock().await;
@@ -390,7 +392,7 @@ impl DefaultStreamResolver {
         prefer_local: bool,
         excluded_profiles: HashSet<String>,
     ) -> Result<PlaybackResource, StreamResolveError> {
-        let net_state = PlaybackNetworkStateStore::current();
+        let net_state = self.network_state.current();
         if prefer_local
             && (!hints.want_video || !net_state.connected)
             && hints.playback_client_override_id.is_none()
@@ -402,7 +404,7 @@ impl DefaultStreamResolver {
             }
         }
 
-        if PlaybackNetworkStateStore::is_blocked() {
+        if self.network_state.is_blocked() {
             return Err(StreamResolveError::new(
                 StreamResolveReason::Network,
                 "Offline mode is enabled.",
@@ -451,12 +453,13 @@ impl DefaultStreamResolver {
                 if let Some(cached) = guard.resource_cache.get(&key).cloned() {
                     if now_ms < cached.expires_at_ms.saturating_sub(CACHE_EXPIRY_SAFETY_WINDOW_MS) {
                         YtLogger::d(
+                            self.http.event_log(),
                             TAG,
                             &format!("resolve cacheHit client={}", cached.resource.client_name),
                         );
                         let mut details = playback_resource_log_details(&cached.resource);
                         details.insert("cacheHit".to_string(), "true".to_string());
-                        shared_playback_event_log().info(
+                        self.http.event_log().info(
                             PlaybackEventKind::Resolve,
                             &format!(
                                 "Reused a cached {} stream from {}.",
@@ -541,14 +544,14 @@ impl DefaultStreamResolver {
                         .await;
                 }
                 if err.reason == StreamResolveReason::NoMusicVideo {
-                    shared_playback_event_log().debug(
+                    self.http.event_log().debug(
                         PlaybackEventKind::Resolve,
                         &PlaybackErrorMessages::describe(err),
                         Some(video_id),
                         content_hints_log_details(&hints),
                     );
                 } else {
-                    shared_playback_event_log().error(
+                    self.http.event_log().error(
                         PlaybackEventKind::Resolve,
                         TAG,
                         &PlaybackErrorMessages::describe(err),
@@ -620,8 +623,8 @@ impl DefaultStreamResolver {
         excluded_profiles: &HashSet<String>,
         cooldown: &Arc<ExtractionCooldown>,
     ) -> Result<PlaybackResource, StreamResolveError> {
-        let start_ms = playback_elapsed_ms();
-        let net_scope = PlaybackNetworkStateStore::current().connectivity_scope();
+        let started_at = Instant::now();
+        let net_scope = self.network_state.current().connectivity_scope();
         let failure_key = FailureKey {
             video_id: video_id.to_string(),
             session_fingerprint: session_fingerprint.to_string(),
@@ -647,6 +650,7 @@ impl DefaultStreamResolver {
         excluded.extend(excluded_profiles.iter().cloned());
 
         YtLogger::d(
+            self.http.event_log(),
             TAG,
             &format!(
                 "resolve start hints={} quality={audio_quality:?}",
@@ -664,7 +668,7 @@ impl DefaultStreamResolver {
         if let Some(tp) = &self.token_provider {
             log_details.extend(token_capabilities_log_details(&tp.capabilities()));
         }
-        shared_playback_event_log().info(
+        self.http.event_log().info(
             PlaybackEventKind::Resolve,
             &format!("Resolving stream for {video_id} at {audio_quality:?}."),
             Some(video_id),
@@ -709,7 +713,7 @@ impl DefaultStreamResolver {
                 )
                 .await
                 {
-                    let elapsed = playback_elapsed_ms().saturating_sub(start_ms);
+                    let elapsed = started_at.elapsed().as_millis() as u64;
                     self.log_resolve_success(video_id, &resource, elapsed, hints);
                     return Ok(resource);
                 }
@@ -746,7 +750,7 @@ impl DefaultStreamResolver {
                             attempts,
                             used_authenticated_watch_page: self.yt.session.cookie.is_some(),
                         });
-                        let elapsed = playback_elapsed_ms().saturating_sub(start_ms);
+                        let elapsed = started_at.elapsed().as_millis() as u64;
                         self.log_resolve_success(video_id, &resource, elapsed, hints);
                         return Ok(resource);
                     }
@@ -796,7 +800,7 @@ impl DefaultStreamResolver {
                         attempts,
                         used_authenticated_watch_page: self.yt.session.cookie.is_some(),
                     });
-                    let elapsed = playback_elapsed_ms().saturating_sub(start_ms);
+                    let elapsed = started_at.elapsed().as_millis() as u64;
                     self.log_resolve_success(video_id, &resource, elapsed, hints);
                     return Ok(resource);
                 }
@@ -816,7 +820,7 @@ impl DefaultStreamResolver {
                     last_error = Some(err);
                 }
                 Err(_) => {
-                    shared_playback_event_log().warn(
+                    self.http.event_log().warn(
                         PlaybackEventKind::Resolve,
                         "Primary stream extraction is still pending; hedging with fallback clients.",
                         Some(video_id),
@@ -879,7 +883,7 @@ impl DefaultStreamResolver {
                                         used_authenticated_watch_page: self.yt.session.cookie.is_some(),
                                     });
                                     set.abort_all();
-                                    let elapsed = playback_elapsed_ms().saturating_sub(start_ms);
+                                    let elapsed = started_at.elapsed().as_millis() as u64;
                                     self.log_resolve_success(video_id, &resource, elapsed, hints);
                                     return Ok(resource);
                                 }
@@ -915,7 +919,7 @@ impl DefaultStreamResolver {
                 attempts,
                 used_authenticated_watch_page: self.yt.session.cookie.is_some(),
             });
-            let elapsed = playback_elapsed_ms().saturating_sub(start_ms);
+            let elapsed = started_at.elapsed().as_millis() as u64;
             self.log_resolve_success(video_id, &hls_resource, elapsed, hints);
             return Ok(hls_resource);
         }
@@ -1042,14 +1046,16 @@ impl DefaultStreamResolver {
         let mut resolved_bitrate = None;
 
         let host = extract_host(hls_url);
-        if ensure_allowed_by_offline_mode(host).is_ok() {
-            let req = shared_http()
+        if self.http.offline_guard().ensure_allowed(host).is_ok() {
+            let req = self
+                .http
+                .client()
                 .get(hls_url)
                 .header("user-agent", clients::ANDROID_USER_AGENT)
                 .send();
             if let Ok(Ok(Ok(resp))) = tokio::time::timeout(
                 Duration::from_millis(4_000),
-                end_when_offline_mode_blocks(req),
+                self.http.offline_guard().end_when_blocked(req),
             )
             .await
             {
@@ -1118,6 +1124,7 @@ impl DefaultStreamResolver {
         hints: &ContentHints,
     ) {
         YtLogger::d(
+            self.http.event_log(),
             TAG,
             &format!(
                 "resolve success client={} profile={} itag={:?} elapsed={}ms",
@@ -1127,7 +1134,7 @@ impl DefaultStreamResolver {
         let mut details = playback_resource_log_details(resource);
         details.insert("elapsedMs".to_string(), elapsed_ms.to_string());
         details.extend(content_hints_log_details(hints));
-        shared_playback_event_log().info(
+        self.http.event_log().info(
             PlaybackEventKind::Resolve,
             &format!(
                 "Resolved a {} stream from {} (profile {}{}) in {}ms.",
@@ -1425,6 +1432,7 @@ impl StreamResolver for DefaultStreamResolver {
     ) -> ResolveFuture<'a, Result<PlaybackResource, StreamResolveError>> {
         Box::pin(async move {
             YtLogger::d(
+                self.http.event_log(),
                 TAG,
                 &format!("refresh requested hints={}", hints.diagnostic_summary()),
             );
@@ -1463,7 +1471,7 @@ impl StreamResolver for DefaultStreamResolver {
 
     fn prewarm<'a>(&'a self, _mint_po_token: bool) -> ResolveFuture<'a, ()> {
         Box::pin(async move {
-            let start = playback_elapsed_ms();
+            let start = Instant::now();
             let cd = self.current_extraction_cooldown().await;
             if cd.before_request().await.is_err() {
                 return;
@@ -1477,11 +1485,9 @@ impl StreamResolver for DefaultStreamResolver {
                 let _ = tp.get_po_token(&req).await;
             }
             YtLogger::d(
+                self.http.event_log(),
                 TAG,
-                &format!(
-                    "prewarm done elapsed={}ms",
-                    playback_elapsed_ms().saturating_sub(start)
-                ),
+                &format!("prewarm done elapsed={}ms", start.elapsed().as_millis()),
             );
         })
     }
@@ -1491,7 +1497,7 @@ impl StreamResolver for DefaultStreamResolver {
             let mut guard = self.state.lock().await;
             guard.failed_profiles.retain(|k, _| k.video_id != video_id);
             guard.invalidate_video(video_id);
-            YtLogger::d(TAG, "playback failure state cleared");
+            YtLogger::d(self.http.event_log(), TAG, "playback failure state cleared");
         })
     }
 
@@ -1604,7 +1610,7 @@ impl StreamResolver for DefaultStreamResolver {
             }
 
             let session_fp = self.session_fingerprint();
-            let net_scope = PlaybackNetworkStateStore::current().connectivity_scope();
+            let net_scope = self.network_state.current().connectivity_scope();
             let expires_at = now_epoch_ms().saturating_add(FAILED_PROFILE_TTL_MS);
 
             {
@@ -1638,7 +1644,7 @@ impl StreamResolver for DefaultStreamResolver {
                 if let Some(code) = response_code {
                     details.insert("http".to_string(), code.to_string());
                 }
-                shared_playback_event_log().warn(
+                self.http.event_log().warn(
                     PlaybackEventKind::Recovery,
                     &format!(
                         "Recorded a playback failure for {video_id} and will skip {joined} for {}s.",

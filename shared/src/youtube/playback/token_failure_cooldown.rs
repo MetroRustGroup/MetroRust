@@ -1,7 +1,8 @@
-use crate::youtube::playback::extraction_cooldown::playback_elapsed_ms;
 use crate::youtube::playback::playback_network_state::{
     PlaybackNetworkState, PlaybackNetworkStateStore,
 };
+use std::sync::Arc;
+use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Scope {
@@ -12,8 +13,10 @@ struct Scope {
 
 /// Exponential cooldown for PO-token minting failures, scoped by session and network.
 pub struct TokenFailureCooldown {
-    elapsed_ms: fn() -> u64,
-    network_state: fn() -> PlaybackNetworkState,
+    started_at: Instant,
+    custom_elapsed_ms: Option<fn() -> u64>,
+    network_store: Arc<PlaybackNetworkStateStore>,
+    custom_network_state: Option<fn() -> PlaybackNetworkState>,
     scope: Option<Scope>,
     until_ms: u64,
     backoff_ms: u64,
@@ -21,7 +24,7 @@ pub struct TokenFailureCooldown {
 
 impl Default for TokenFailureCooldown {
     fn default() -> Self {
-        Self::new()
+        Self::new(Arc::new(PlaybackNetworkStateStore::default()))
     }
 }
 
@@ -29,10 +32,12 @@ impl TokenFailureCooldown {
     const INITIAL_BACKOFF_MS: u64 = 30_000;
     const MAX_BACKOFF_MS: u64 = 120_000;
 
-    pub fn new() -> Self {
+    pub fn new(network_store: Arc<PlaybackNetworkStateStore>) -> Self {
         Self {
-            elapsed_ms: playback_elapsed_ms,
-            network_state: PlaybackNetworkStateStore::current,
+            started_at: Instant::now(),
+            custom_elapsed_ms: None,
+            network_store,
+            custom_network_state: None,
             scope: None,
             until_ms: 0,
             backoff_ms: Self::INITIAL_BACKOFF_MS,
@@ -44,11 +49,27 @@ impl TokenFailureCooldown {
         network_state: fn() -> PlaybackNetworkState,
     ) -> Self {
         Self {
-            elapsed_ms,
-            network_state,
+            started_at: Instant::now(),
+            custom_elapsed_ms: Some(elapsed_ms),
+            network_store: Arc::new(PlaybackNetworkStateStore::default()),
+            custom_network_state: Some(network_state),
             scope: None,
             until_ms: 0,
             backoff_ms: Self::INITIAL_BACKOFF_MS,
+        }
+    }
+
+    fn elapsed_ms(&self) -> u64 {
+        match self.custom_elapsed_ms {
+            Some(f) => f(),
+            None => self.started_at.elapsed().as_millis() as u64,
+        }
+    }
+
+    fn current_network(&self) -> PlaybackNetworkState {
+        match self.custom_network_state {
+            Some(f) => f(),
+            None => self.network_store.current(),
         }
     }
 
@@ -56,7 +77,7 @@ impl TokenFailureCooldown {
         let current = Scope {
             visitor_data: visitor_data.map(ToString::to_string),
             cookie: cookie.map(ToString::to_string),
-            network: (self.network_state)(),
+            network: self.current_network(),
         };
         if let Some(prev) = &self.scope {
             let visitor_changed = match (prev.visitor_data.as_deref(), visitor_data) {
@@ -77,18 +98,18 @@ impl TokenFailureCooldown {
             cookie: current.cookie,
             network: current.network,
         });
-        (self.elapsed_ms)() < self.until_ms
+        self.elapsed_ms() < self.until_ms
     }
 
     pub fn record_failure(&mut self, visitor_data: Option<&str>, cookie: Option<&str>) {
         if let Some(prev) = &self.scope {
-            if prev.network != (self.network_state)() {
+            if prev.network != self.current_network() {
                 self.reset();
                 return;
             }
         }
         self.is_cooling_down(visitor_data, cookie);
-        self.until_ms = (self.elapsed_ms)().saturating_add(self.backoff_ms);
+        self.until_ms = self.elapsed_ms().saturating_add(self.backoff_ms);
         self.backoff_ms = (self.backoff_ms.saturating_mul(2)).min(Self::MAX_BACKOFF_MS);
     }
 

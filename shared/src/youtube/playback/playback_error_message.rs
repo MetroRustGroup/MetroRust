@@ -1,10 +1,13 @@
-use crate::youtube::playback::playback_network_state::PlaybackNetworkStateStore;
 use crate::youtube::playback::stream_resolve_exception::{
     StreamResolveError, StreamResolveReason,
 };
 
-pub fn playback_error_key(error: &StreamResolveError, signed_in: bool) -> &'static str {
-    if PlaybackNetworkStateStore::is_blocked() {
+pub fn playback_error_key(
+    offline_blocked: bool,
+    error: &StreamResolveError,
+    signed_in: bool,
+) -> &'static str {
+    if offline_blocked {
         return "playback_error_offline_mode";
     }
     match error.reason {
@@ -32,8 +35,12 @@ pub fn playback_error_key(error: &StreamResolveError, signed_in: bool) -> &'stat
     }
 }
 
-pub fn playback_error_message(error: &StreamResolveError, signed_in: bool) -> String {
-    match playback_error_key(error, signed_in) {
+pub fn playback_error_message(
+    offline_blocked: bool,
+    error: &StreamResolveError,
+    signed_in: bool,
+) -> String {
+    match playback_error_key(offline_blocked, error, signed_in) {
         "playback_error_offline_mode" => "Offline mode is enabled.".to_string(),
         "playback_error_explicit_signed_in" => {
             "Explicit content is restricted on this account.".to_string()

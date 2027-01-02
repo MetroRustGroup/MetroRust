@@ -4,7 +4,7 @@ use crate::api::lyrics::lyrics_utils::{encode_uri_component, lyrics_timing_kind}
 use crate::model::lyrics::{
     LyricsProviderKind, LyricsResult, LyricsTimingKind, MlxDocument, MlxLine, MlxMetadata,
 };
-use crate::network::http_client_provider::shared_http;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde::Deserialize;
 
 const DURATION_TOLERANCE_SECS: i64 = 8;
@@ -205,6 +205,7 @@ fn decode_base64_utf8(input: &str) -> Option<String> {
 }
 
 pub async fn get_lyrics(
+    http: &HttpClientProvider,
     title: &str,
     artist: &str,
     album: Option<&str>,
@@ -231,11 +232,14 @@ pub async fn get_lyrics(
         encode_uri_component(&keyword),
     ));
 
-    let client = shared_http();
+    let client = http.client();
     let mut chosen: Option<KuGouCandidate> = None;
 
     for url in search_urls {
-        let Some(body) = read_lyrics_text(&url, DEFAULT_LYRICS_MAX_BYTES, false, || client.get(&url))
+        let Some(body) =
+            read_lyrics_text(http, &url, DEFAULT_LYRICS_MAX_BYTES, false, || {
+                client.get(&url)
+            })
             .await
             .map_err(|e| e.to_string())?
         else {
@@ -269,9 +273,11 @@ pub async fn get_lyrics(
         encode_uri_component(&cand.accesskey),
     );
     let Some(dl_body) =
-        read_lyrics_text(&dl_url, DEFAULT_LYRICS_MAX_BYTES, false, || client.get(&dl_url))
-            .await
-            .map_err(|e| e.to_string())?
+        read_lyrics_text(http, &dl_url, DEFAULT_LYRICS_MAX_BYTES, false, || {
+            client.get(&dl_url)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     else {
         return Ok(None);
     };

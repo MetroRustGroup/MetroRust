@@ -2,7 +2,7 @@ use crate::storage::app_cache_dir;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 pub const DEFAULT_FARADAY_PLAYER_CONFIG_URL: &str =
     "https://raw.githubusercontent.com/MetrolistGroup/faraday/main/player_config.json";
@@ -31,8 +31,6 @@ struct PersistedPlayerConfigState {
     cached_etag: String,
 }
 
-static PLAYER_CONFIG_STATE: OnceLock<Mutex<PersistedPlayerConfigState>> = OnceLock::new();
-
 fn config_path() -> PathBuf {
     app_cache_dir().join("player_config_cache.json")
 }
@@ -55,16 +53,26 @@ fn save_state(state: &PersistedPlayerConfigState) {
     }
 }
 
-fn state() -> &'static Mutex<PersistedPlayerConfigState> {
-    PLAYER_CONFIG_STATE.get_or_init(|| Mutex::new(load_state()))
+pub struct MetrolistPlayerConfigRepository {
+    state: Mutex<PersistedPlayerConfigState>,
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct MetrolistPlayerConfigRepository;
+impl Default for MetrolistPlayerConfigRepository {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl MetrolistPlayerConfigRepository {
-    pub fn set_source_url_override(url: Option<String>) {
-        let mut guard = state()
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(load_state()),
+        }
+    }
+
+    pub fn set_source_url_override(&self, url: Option<String>) {
+        let mut guard = self
+            .state
             .lock()
             .expect("PlayerConfigRepository lock poisoned");
         guard.source_url_override = url.filter(|u| !u.trim().is_empty());
@@ -78,7 +86,8 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn source_url(&self) -> String {
-        let guard = state()
+        let guard = self
+            .state
             .lock()
             .expect("PlayerConfigRepository lock poisoned");
         guard
@@ -92,7 +101,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn cached_json(&self) -> String {
-        state()
+        self.state
             .lock()
             .expect("PlayerConfigRepository lock poisoned")
             .cached_json
@@ -100,7 +109,8 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn set_cached_json(&self, value: String) {
-        let mut guard = state()
+        let mut guard = self
+            .state
             .lock()
             .expect("PlayerConfigRepository lock poisoned");
         guard.cached_json = value;
@@ -108,14 +118,15 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn cached_at_ms(&self) -> u64 {
-        state()
+        self.state
             .lock()
             .expect("PlayerConfigRepository lock poisoned")
             .cached_at_ms
     }
 
     fn set_cached_at_ms(&self, value: u64) {
-        let mut guard = state()
+        let mut guard = self
+            .state
             .lock()
             .expect("PlayerConfigRepository lock poisoned");
         guard.cached_at_ms = value;
@@ -123,7 +134,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn cached_source_url(&self) -> String {
-        state()
+        self.state
             .lock()
             .expect("PlayerConfigRepository lock poisoned")
             .cached_source_url
@@ -131,7 +142,8 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn set_cached_source_url(&self, value: String) {
-        let mut guard = state()
+        let mut guard = self
+            .state
             .lock()
             .expect("PlayerConfigRepository lock poisoned");
         guard.cached_source_url = value;
@@ -139,7 +151,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn cached_etag(&self) -> String {
-        state()
+        self.state
             .lock()
             .expect("PlayerConfigRepository lock poisoned")
             .cached_etag
@@ -147,7 +159,8 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     }
 
     fn set_cached_etag(&self, value: String) {
-        let mut guard = state()
+        let mut guard = self
+            .state
             .lock()
             .expect("PlayerConfigRepository lock poisoned");
         guard.cached_etag = value;

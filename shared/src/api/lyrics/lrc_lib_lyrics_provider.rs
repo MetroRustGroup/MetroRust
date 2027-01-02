@@ -8,7 +8,7 @@ use crate::model::lyrics::{
     LyricsProviderKind, LyricsResult, LyricsTimingKind, MlxDocument, MlxLine, MlxMetadata,
     MlxWord,
 };
-use crate::network::http_client_provider::shared_http;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde::Deserialize;
 
 const DURATION_TOLERANCE_MS: i64 = 10_000;
@@ -332,6 +332,7 @@ fn has_lyrics_content(item: &LrcLibSearchItem) -> bool {
 }
 
 async fn search_lrclib(
+    http: &HttpClientProvider,
     title: &str,
     artist: Option<&str>,
     album: Option<&str>,
@@ -352,14 +353,15 @@ async fn search_lrclib(
         url.push_str(&format!("&duration={d}"));
     }
 
-    let client = shared_http();
-    let Some(body) = read_lyrics_text(&url, DEFAULT_LYRICS_MAX_BYTES, single_attempt, || {
-        client
-            .get(&url)
-            .header("User-Agent", format!("MetroRust/{}", env!("CARGO_PKG_VERSION")))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let client = http.client();
+    let Some(body) =
+        read_lyrics_text(http, &url, DEFAULT_LYRICS_MAX_BYTES, single_attempt, || {
+            client
+                .get(&url)
+                .header("User-Agent", format!("MetroRust/{}", env!("CARGO_PKG_VERSION")))
+        })
+        .await
+        .map_err(|e| e.to_string())?
     else {
         return Ok(Vec::new());
     };
@@ -449,6 +451,7 @@ fn select_best_candidate<'a>(
 }
 
 pub async fn get_lyrics(
+    http: &HttpClientProvider,
     title: &str,
     artist: &str,
     album: Option<&str>,
@@ -464,7 +467,8 @@ pub async fn get_lyrics(
         .map(|d| (d as u64 + 500) / 1000);
     let artist_opt = (!artist.trim().is_empty()).then_some(artist.trim());
 
-    let items = search_lrclib(trimmed_title, artist_opt, album, dur_secs, single_attempt).await?;
+    let items =
+        search_lrclib(http, trimmed_title, artist_opt, album, dur_secs, single_attempt).await?;
     let mut matched = if select_best_candidate(&items, trimmed_title, artist, album, duration_ms).is_some() {
         Some(items)
     } else {
@@ -476,8 +480,15 @@ pub async fn get_lyrics(
         let clean_artist = strip_decorators(artist);
         if clean_title != trimmed_title || clean_artist != artist || album.is_some() {
             let retry_artist = (!clean_artist.trim().is_empty()).then_some(clean_artist.as_str());
-            let retry_items =
-                search_lrclib(&clean_title, retry_artist, None, dur_secs, single_attempt).await?;
+            let retry_items = search_lrclib(
+                http,
+                &clean_title,
+                retry_artist,
+                None,
+                dur_secs,
+                single_attempt,
+            )
+            .await?;
             if select_best_candidate(&retry_items, &clean_title, &clean_artist, None, duration_ms)
                 .is_some()
             {

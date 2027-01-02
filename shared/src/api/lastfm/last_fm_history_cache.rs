@@ -1,5 +1,4 @@
 use crate::api::lastfm::last_fm::LastFmListen;
-use std::sync::Mutex;
 
 #[derive(Default)]
 pub struct LastFmHistoryCache {
@@ -37,5 +36,3 @@ impl LastFmHistoryCache {
         self.listens = listens;
     }
 }
-
-pub static SHARED_LASTFM_HISTORY_CACHE: Mutex<Option<LastFmHistoryCache>> = Mutex::new(None);

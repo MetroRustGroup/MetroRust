@@ -1,7 +1,6 @@
 use crate::api::youtube_history_parser::YouTubeHistoryEntry;
 use crate::auth::youtube_session::YouTubeAuthSession;
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde_json::json;
 
 #[derive(Debug, Clone)]
@@ -18,6 +17,7 @@ impl YouTubeHistoryOperations {
     }
 
     pub async fn remove_history_items(
+        http: &HttpClientProvider,
         session: &YouTubeAuthSession,
         feedback_tokens: &[String],
     ) -> Result<(), String> {
@@ -25,7 +25,9 @@ impl YouTubeHistoryOperations {
         if tokens.is_empty() {
             return Ok(());
         }
-        ensure_allowed_by_offline_mode("music.youtube.com").map_err(|e| e.to_string())?;
+        http.offline_guard()
+            .ensure_allowed("music.youtube.com")
+            .map_err(|e| e.to_string())?;
         let auth = session
             .authorization_header("https://music.youtube.com")
             .ok_or_else(|| "Missing SAPISID authorization".to_string())?;
@@ -40,7 +42,8 @@ impl YouTubeHistoryOperations {
         });
         let body_json = serde_json::to_string(&payload)
             .map_err(|e| format!("History payload serialize error: {e}"))?;
-        let resp = shared_http()
+        let resp = http
+            .client()
             .post("https://music.youtube.com/youtubei/v1/feedback")
             .header("authorization", auth)
             .header("cookie", &session.cookie)

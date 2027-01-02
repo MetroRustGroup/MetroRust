@@ -1,4 +1,6 @@
+use crate::youtube::playback::playback_network_state::PlaybackNetworkStateStore;
 use crate::youtube::playback::token_failure_cooldown::TokenFailureCooldown;
+use std::sync::Arc;
 use std::future::Future;
 use std::pin::Pin;
 use tokio::sync::Mutex;
@@ -54,14 +56,17 @@ pub struct PlatformTokenProvider {
 
 impl Default for PlatformTokenProvider {
     fn default() -> Self {
-        Self::new(None)
+        Self::new(None, Arc::new(PlaybackNetworkStateStore::default()))
     }
 }
 
 impl PlatformTokenProvider {
-    pub fn new(initial_po_token: Option<String>) -> Self {
+    pub fn new(
+        initial_po_token: Option<String>,
+        network_state: Arc<PlaybackNetworkStateStore>,
+    ) -> Self {
         Self {
-            cooldown: Mutex::new(TokenFailureCooldown::new()),
+            cooldown: Mutex::new(TokenFailureCooldown::new(network_state)),
             static_po_token: Mutex::new(initial_po_token),
         }
     }

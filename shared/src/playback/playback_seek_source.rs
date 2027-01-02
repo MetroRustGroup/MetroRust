@@ -1,5 +1,5 @@
 use crate::youtube::playback::playback_event::PlaybackEventKind;
-use crate::youtube::playback::playback_event_log::shared_playback_event_log;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,11 +32,17 @@ impl PlaybackSeekSource {
         map
     }
 
-    pub fn record(&self, from_position_ms: u64, to_position_ms: u64, video_id: Option<&str>) {
+    pub fn record(
+        &self,
+        event_log: &PlaybackEventLog,
+        from_position_ms: u64,
+        to_position_ms: u64,
+        video_id: Option<&str>,
+    ) {
         let mut details = self.log_details();
         details.insert("fromPositionMs".to_string(), from_position_ms.to_string());
         details.insert("toPositionMs".to_string(), to_position_ms.to_string());
-        shared_playback_event_log().info(
+        event_log.info(
             PlaybackEventKind::Player,
             "Playback seek requested.",
             video_id,

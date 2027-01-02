@@ -1,4 +1,3 @@
-use std::sync::OnceLock;
 use tokio::sync::broadcast;
 
 #[derive(Debug, Clone)]
@@ -7,27 +6,31 @@ pub enum PlaybackSnackbarEvent {
     ResourceKey(String),
 }
 
-static SNACKBAR_TX: OnceLock<broadcast::Sender<PlaybackSnackbarEvent>> = OnceLock::new();
-
-fn sender() -> &'static broadcast::Sender<PlaybackSnackbarEvent> {
-    SNACKBAR_TX.get_or_init(|| {
-        let (tx, _) = broadcast::channel(16);
-        tx
-    })
+pub struct PlaybackSnackbarEvents {
+    tx: broadcast::Sender<PlaybackSnackbarEvent>,
 }
 
-pub struct PlaybackSnackbarEvents;
+impl Default for PlaybackSnackbarEvents {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl PlaybackSnackbarEvents {
-    pub fn emit_message(message: impl Into<String>) {
-        let _ = sender().send(PlaybackSnackbarEvent::Message(message.into()));
+    pub fn new() -> Self {
+        let (tx, _) = broadcast::channel(16);
+        Self { tx }
     }
 
-    pub fn emit_resource(key: impl Into<String>) {
-        let _ = sender().send(PlaybackSnackbarEvent::ResourceKey(key.into()));
+    pub fn emit_message(&self, message: impl Into<String>) {
+        let _ = self.tx.send(PlaybackSnackbarEvent::Message(message.into()));
     }
 
-    pub fn subscribe() -> broadcast::Receiver<PlaybackSnackbarEvent> {
-        sender().subscribe()
+    pub fn emit_resource(&self, key: impl Into<String>) {
+        let _ = self.tx.send(PlaybackSnackbarEvent::ResourceKey(key.into()));
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<PlaybackSnackbarEvent> {
+        self.tx.subscribe()
     }
 }

@@ -1,14 +1,18 @@
 use crate::api::youtube_json_decoder::decode_youtube_json;
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 const LABEL_FIELDS: &str = "currentVideoEndpoint/watchEndpoint/videoId,playerOverlays/playerOverlayRenderer/subtitleBadges/musicInlineBadgeRenderer/onTap/elementsCommand/showActionSheetCommand/listOption/type/componentType/model/musicInfoPanelDetailsModel/infoPanelDetailsViewModel/bodyText/commandRuns/onTap/innertubeCommand/urlEndpoint/url";
 
-pub async fn fetch_youtube_ai_label(video_id: &str, hl: &str, gl: &str) -> Option<bool> {
-    if ensure_allowed_by_offline_mode("music.youtube.com").is_err() {
+pub async fn fetch_youtube_ai_label(
+    http: &HttpClientProvider,
+    video_id: &str,
+    hl: &str,
+    gl: &str,
+) -> Option<bool> {
+    if http.offline_guard().ensure_allowed("music.youtube.com").is_err() {
         return None;
     }
     let mut client = serde_json::Map::new();
@@ -30,7 +34,7 @@ pub async fn fetch_youtube_ai_label(video_id: &str, hl: &str, gl: &str) -> Optio
     let body_json = serde_json::to_string(&body).ok()?;
     let resp = tokio::time::timeout(
         Duration::from_secs(5),
-        shared_http()
+        http.client()
             .post(&url)
             .header("content-type", "application/json")
             .body(body_json)

@@ -14,11 +14,13 @@ use crate::metro_slider::metro_init_ui;
 use crate::ui_callbacks::register_ui_callbacks;
 use crate::utils::system_media_manager as mpris;
 use crate::web::desktop_web_view;
-use metrolist_shared::auth::youtube_session;
+use metrolist_shared::app_context::AppContext;
+use metrolist_shared::auth::youtube_session::WebLoginHooks;
 use metrolist_shared::model::models::Command;
 use metrolist_shared::playback::player_session as engine;
 use slint::ComponentHandle;
 use std::error::Error;
+use std::sync::Arc;
 use std::time::Duration;
 
 slint::include_modules!();
@@ -26,19 +28,19 @@ slint::include_modules!();
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() -> Result<(), Box<dyn Error>> {
-    youtube_session::register_web_login_hooks(
+    let ctx = Arc::new(AppContext::with_web_login_hooks(WebLoginHooks::new(
         desktop_web_view::launch_webview_login,
         desktop_web_view::clear_webview_data,
-    );
+    )));
     let rt = tokio::runtime::Runtime::new()?;
     let _guard = rt.enter();
-    let handle = engine::start()?;
+    let handle = engine::start_with(Arc::clone(&ctx))?;
     mpris::start(handle.cmd_tx.clone(), handle.subscribe());
 
     let ui = AppWindow::new()?;
     metro_init_ui(&ui);
 
-    let store = AppStore::new();
+    let store = AppStore::new(ctx);
     register_ui_callbacks(&ui, &store, &handle.cmd_tx, rt.handle());
     spawn_event_bridge(ui.as_weak(), store, handle.subscribe(), &rt);
 

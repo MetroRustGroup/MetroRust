@@ -1,8 +1,5 @@
 use crate::model::models::SongItem;
-use crate::youtube::playback::playback_bandwidth_meter::PlaybackBandwidthMeter;
-use crate::youtube::playback::playback_network_state::{
-    PlaybackNetworkState, PlaybackNetworkStateStore,
-};
+use crate::youtube::playback::playback_network_state::PlaybackNetworkState;
 use serde::{Deserialize, Serialize};
 
 pub const AUTOMATIC_CLIENT_ID: &str = "automatic";
@@ -47,6 +44,8 @@ impl ContentHints {
         want_video: Option<bool>,
         devtools_playback_client: Option<&str>,
         max_video_height_override: Option<u32>,
+        network_state: &PlaybackNetworkState,
+        bandwidth_bps: u64,
     ) -> Self {
         let client_override = devtools_playback_client
             .filter(|&id| id != AUTOMATIC_CLIENT_ID && id != SABR_FIRST_CLIENT_ID && !id.is_empty())
@@ -65,8 +64,8 @@ impl ContentHints {
             max_video_height: Some(
                 max_video_height_override.unwrap_or_else(|| {
                     automatic_video_max_height(
-                        &PlaybackNetworkStateStore::current(),
-                        PlaybackBandwidthMeter::estimated_bandwidth_bps(),
+                        network_state,
+                        bandwidth_bps,
                         DEFAULT_DESKTOP_MAX_VIDEO_HEIGHT,
                     )
                 }),

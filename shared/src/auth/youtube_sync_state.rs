@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncFailure {
@@ -48,9 +48,4 @@ impl YouTubeSyncState {
             guard.clear();
         }
     }
-}
-
-pub fn shared_youtube_sync_state() -> &'static Arc<YouTubeSyncState> {
-    static STATE: OnceLock<Arc<YouTubeSyncState>> = OnceLock::new();
-    STATE.get_or_init(|| Arc::new(YouTubeSyncState::new()))
 }

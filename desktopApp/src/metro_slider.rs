@@ -1,7 +1,7 @@
 use crate::AppWindow;
 use crate::cover_art::rgba_to_slint_image;
 use metrolist_shared::viewmodels::player_view_model::{
-    MetroProgressTransitionState, apply_metro_edge_fade_rgba,
+    MetroEasterEggState, MetroProgressTransitionState, apply_metro_edge_fade_rgba,
 };
 use slint::{ComponentHandle, Image, Timer, TimerMode};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -42,7 +42,7 @@ impl MetroUiRuntime {
         });
         Self {
             asset,
-            state: RefCell::new(MetroProgressTransitionState::new()),
+            state: RefCell::new(MetroProgressTransitionState::new(0)),
             is_dragging: Cell::new(false),
             last_was_masked: Cell::new(false),
             timer: Timer::default(),
@@ -84,7 +84,11 @@ pub(crate) fn metro_init_ui(ui: &AppWindow) {
     });
 }
 
-pub(crate) fn metro_on_song_changed(ui: &AppWindow, song_id: &str) {
+pub(crate) fn metro_on_song_changed(
+    ui: &AppWindow,
+    easter_egg: &MetroEasterEggState,
+    song_id: &str,
+) {
     let ui_weak = ui.as_weak();
     let animate = ui.get_show_fullscreen_player() && ui.get_slider_style() == 1;
     with_metro(|rt| {
@@ -92,8 +96,14 @@ pub(crate) fn metro_on_song_changed(ui: &AppWindow, song_id: &str) {
         let aspect = rt.asset.as_ref().map_or(3.5, |a| a.aspect_ratio);
         let (running, head, alpha, width_px) = {
             let mut s = rt.state.borrow_mut();
-            let running =
-                s.on_song_changed(song_id, rt.is_dragging.get(), animate, aspect, Instant::now());
+            let running = s.on_song_changed(
+                song_id,
+                easter_egg,
+                rt.is_dragging.get(),
+                animate,
+                aspect,
+                Instant::now(),
+            );
             (running, s.head_fraction, s.alpha, s.track_width_px)
         };
         ui.set_metro_transition_active(running);

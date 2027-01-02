@@ -6,7 +6,7 @@ use crate::model::lyrics::{
     LyricsProviderKind, LyricsResult, LyricsTimingKind, MlxAgent, MlxDocument, MlxLine,
     MlxMetadata, MlxWord,
 };
-use crate::network::http_client_provider::shared_http;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -472,6 +472,7 @@ pub fn parse_ttml_to_mlx(raw: &str, source: &str) -> Result<MlxDocument, String>
 }
 
 pub async fn get_better_lyrics(
+    http: &HttpClientProvider,
     title: &str,
     artist: &str,
     album: Option<&str>,
@@ -495,9 +496,12 @@ pub async fn get_better_lyrics(
     }
     urls.push(base);
 
-    let client = shared_http();
+    let client = http.client();
     for url in urls {
-        let Some(body) = read_lyrics_text(&url, DEFAULT_LYRICS_MAX_BYTES, false, || client.get(&url))
+        let Some(body) =
+            read_lyrics_text(http, &url, DEFAULT_LYRICS_MAX_BYTES, false, || {
+                client.get(&url)
+            })
             .await
             .map_err(|e| e.to_string())?
         else {
@@ -532,6 +536,7 @@ pub async fn get_better_lyrics(
 }
 
 pub async fn get_unison_lyrics(
+    http: &HttpClientProvider,
     video_id: Option<&str>,
     title: &str,
     artist: &str,
@@ -564,9 +569,12 @@ pub async fn get_unison_lyrics(
         urls.push((meta_url, false));
     }
 
-    let client = shared_http();
+    let client = http.client();
     for (url, ignore_retiming) in urls {
-        let Some(body) = read_lyrics_text(&url, DEFAULT_LYRICS_MAX_BYTES, false, || client.get(&url))
+        let Some(body) =
+            read_lyrics_text(http, &url, DEFAULT_LYRICS_MAX_BYTES, false, || {
+                client.get(&url)
+            })
             .await
             .map_err(|e| e.to_string())?
         else {

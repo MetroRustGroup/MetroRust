@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 pub const REPORT_EVERY_LAUNCHES: u32 = 5;
 
@@ -15,8 +15,6 @@ struct PersistedClientStats {
     launches: u32,
     counts: HashMap<String, HashMap<String, u64>>,
 }
-
-static CLIENT_STATS: OnceLock<Mutex<PersistedClientStats>> = OnceLock::new();
 
 fn stats_path() -> PathBuf {
     app_cache_dir().join("playback_client_stats.json")
@@ -39,18 +37,31 @@ fn save_stats(stats: &PersistedClientStats) {
     }
 }
 
-fn stats() -> &'static Mutex<PersistedClientStats> {
-    CLIENT_STATS.get_or_init(|| Mutex::new(load_stats()))
+pub struct PlaybackClientStats {
+    inner: Mutex<PersistedClientStats>,
 }
 
-pub struct PlaybackClientStats;
+impl Default for PlaybackClientStats {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl PlaybackClientStats {
-    pub fn record_attempts(diagnostics: Option<&StreamDiagnostics>) {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(load_stats()),
+        }
+    }
+
+    pub fn record_attempts(&self, diagnostics: Option<&StreamDiagnostics>) {
         let Some(diag) = diagnostics else {
             return;
         };
-        let mut guard = stats().lock().expect("PlaybackClientStats lock poisoned");
+        let mut guard = self
+            .inner
+            .lock()
+            .expect("PlaybackClientStats lock poisoned");
         let mut changed = false;
         for attempt in &diag.attempts {
             let Some(bucket) = attempt_bucket(&attempt.outcome) else {
@@ -68,11 +79,18 @@ impl PlaybackClientStats {
         }
     }
 
-    pub fn record_playback(profile_id: Option<&str>, failure: Option<PlaybackFailureCategory>) {
+    pub fn record_playback(
+        &self,
+        profile_id: Option<&str>,
+        failure: Option<PlaybackFailureCategory>,
+    ) {
         let Some(profile) = profile_id.filter(|s| !s.is_empty()) else {
             return;
         };
-        let mut guard = stats().lock().expect("PlaybackClientStats lock poisoned");
+        let mut guard = self
+            .inner
+            .lock()
+            .expect("PlaybackClientStats lock poisoned");
         let counter = match failure {
             Some(cat) => format!("play.fail.{}", cat.as_str().to_ascii_lowercase()),
             None => "play.ok".to_string(),
@@ -82,8 +100,11 @@ impl PlaybackClientStats {
         save_stats(&guard);
     }
 
-    pub fn take_report_on_launch() -> Option<HashMap<String, HashMap<String, u64>>> {
-        let mut guard = stats().lock().expect("PlaybackClientStats lock poisoned");
+    pub fn take_report_on_launch(&self) -> Option<HashMap<String, HashMap<String, u64>>> {
+        let mut guard = self
+            .inner
+            .lock()
+            .expect("PlaybackClientStats lock poisoned");
         guard.launches = guard.launches.saturating_add(1);
         if guard.launches < REPORT_EVERY_LAUNCHES {
             save_stats(&guard);

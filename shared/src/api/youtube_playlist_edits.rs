@@ -1,19 +1,21 @@
 use crate::auth::youtube_session::YouTubeAuthSession;
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde_json::{Value, json};
 
 pub struct YouTubePlaylistEdits;
 
 impl YouTubePlaylistEdits {
     pub async fn create_playlist(
+        http: &HttpClientProvider,
         session: &YouTubeAuthSession,
         title: &str,
         privacy_status: &str,
         video_ids: &[String],
     ) -> Result<String, String> {
-        ensure_allowed_by_offline_mode("music.youtube.com").map_err(|e| e.to_string())?;
+        http.offline_guard()
+            .ensure_allowed("music.youtube.com")
+            .map_err(|e| e.to_string())?;
         let auth = session
             .authorization_header("https://music.youtube.com")
             .ok_or_else(|| "Missing SAPISID authorization".to_string())?;
@@ -30,7 +32,8 @@ impl YouTubePlaylistEdits {
         });
         let payload_json = serde_json::to_string(&payload)
             .map_err(|e| format!("Create playlist serialize error: {e}"))?;
-        let resp = shared_http()
+        let resp = http
+            .client()
             .post("https://music.youtube.com/youtubei/v1/playlist/create")
             .header("authorization", auth)
             .header("cookie", &session.cookie)
@@ -56,6 +59,7 @@ impl YouTubePlaylistEdits {
     }
 
     pub async fn add_to_playlist(
+        http: &HttpClientProvider,
         session: &YouTubeAuthSession,
         playlist_id: &str,
         video_ids: &[String],
@@ -69,10 +73,11 @@ impl YouTubePlaylistEdits {
                 })
             })
             .collect();
-        Self::edit_playlist(session, playlist_id, actions).await
+        Self::edit_playlist(http, session, playlist_id, actions).await
     }
 
     pub async fn remove_from_playlist(
+        http: &HttpClientProvider,
         session: &YouTubeAuthSession,
         playlist_id: &str,
         video_id: &str,
@@ -83,10 +88,11 @@ impl YouTubePlaylistEdits {
             "removedVideoId": video_id,
             "setVideoId": set_video_id,
         })];
-        Self::edit_playlist(session, playlist_id, actions).await
+        Self::edit_playlist(http, session, playlist_id, actions).await
     }
 
     pub async fn move_in_playlist(
+        http: &HttpClientProvider,
         session: &YouTubeAuthSession,
         playlist_id: &str,
         set_video_id: &str,
@@ -98,10 +104,11 @@ impl YouTubePlaylistEdits {
         if let Some(before) = moved_before_set_video_id {
             action.insert("movedVideoBeforeSetVideoId".to_string(), json!(before));
         }
-        Self::edit_playlist(session, playlist_id, vec![Value::Object(action)]).await
+        Self::edit_playlist(http, session, playlist_id, vec![Value::Object(action)]).await
     }
 
     pub async fn edit_playlist(
+        http: &HttpClientProvider,
         session: &YouTubeAuthSession,
         playlist_id: &str,
         actions: Vec<Value>,
@@ -109,7 +116,9 @@ impl YouTubePlaylistEdits {
         if actions.is_empty() {
             return Ok(());
         }
-        ensure_allowed_by_offline_mode("music.youtube.com").map_err(|e| e.to_string())?;
+        http.offline_guard()
+            .ensure_allowed("music.youtube.com")
+            .map_err(|e| e.to_string())?;
         let auth = session
             .authorization_header("https://music.youtube.com")
             .ok_or_else(|| "Missing SAPISID authorization".to_string())?;
@@ -126,7 +135,8 @@ impl YouTubePlaylistEdits {
         });
         let payload_json = serde_json::to_string(&payload)
             .map_err(|e| format!("Edit playlist serialize error: {e}"))?;
-        let resp = shared_http()
+        let resp = http
+            .client()
             .post("https://music.youtube.com/youtubei/v1/browse/edit_playlist")
             .header("authorization", auth)
             .header("cookie", &session.cookie)

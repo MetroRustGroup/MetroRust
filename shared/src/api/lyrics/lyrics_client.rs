@@ -3,6 +3,7 @@ use crate::api::lyrics::{
     simp_music_lyrics_provider, youtube_lyrics_provider,
 };
 use crate::model::lyrics::{LyricsProviderKind, LyricsResult};
+use crate::network::http_client_provider::HttpClientProvider;
 use crate::network::http_failure_log::with_quiet_http_failures;
 use innertube_rs::Innertube;
 
@@ -19,13 +20,15 @@ pub struct LyricsQuery {
 
 pub struct LyricsClient<'a> {
     pub yt: Option<&'a Innertube>,
+    pub http: &'a HttpClientProvider,
     pub has_lyprio: bool,
 }
 
 impl<'a> LyricsClient<'a> {
-    pub fn new(yt: Option<&'a Innertube>) -> Self {
+    pub fn new(yt: Option<&'a Innertube>, http: &'a HttpClientProvider) -> Self {
         Self {
             yt,
+            http,
             has_lyprio: false,
         }
     }
@@ -41,6 +44,7 @@ impl<'a> LyricsClient<'a> {
                 LyricsProviderKind::Auto | LyricsProviderKind::User => Ok(None),
                 LyricsProviderKind::BetterLyrics => {
                     better_lyrics_provider::get_better_lyrics(
+                        self.http,
                         &query.title,
                         &query.artist,
                         query.album.as_deref(),
@@ -50,6 +54,7 @@ impl<'a> LyricsClient<'a> {
                 }
                 LyricsProviderKind::Unison => {
                     better_lyrics_provider::get_unison_lyrics(
+                        self.http,
                         query.video_id.as_deref(),
                         &query.title,
                         &query.artist,
@@ -61,6 +66,7 @@ impl<'a> LyricsClient<'a> {
                 }
                 LyricsProviderKind::LrcLib => {
                     lrc_lib_lyrics_provider::get_lyrics(
+                        self.http,
                         &query.title,
                         &query.artist,
                         query.album.as_deref(),
@@ -73,10 +79,11 @@ impl<'a> LyricsClient<'a> {
                     let Some(vid) = query.video_id.as_deref().filter(|v| !v.is_empty()) else {
                         return Ok(None);
                     };
-                    simp_music_lyrics_provider::get_lyrics(vid, query.duration_ms).await
+                    simp_music_lyrics_provider::get_lyrics(self.http, vid, query.duration_ms).await
                 }
                 LyricsProviderKind::KuGou => {
                     ku_gou_lyrics_provider::get_lyrics(
+                        self.http,
                         &query.title,
                         &query.artist,
                         query.album.as_deref(),
@@ -88,7 +95,7 @@ impl<'a> LyricsClient<'a> {
                     let Some(vid) = query.video_id.as_deref().filter(|v| !v.is_empty()) else {
                         return Ok(None);
                     };
-                    youtube_lyrics_provider::get_lyrics(self.yt, vid).await
+                    youtube_lyrics_provider::get_lyrics(self.http, self.yt, vid).await
                 }
                 LyricsProviderKind::Lyprio => {
                     if !self.has_lyprio {

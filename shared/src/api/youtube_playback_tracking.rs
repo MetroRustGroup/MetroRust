@@ -1,6 +1,5 @@
 use crate::auth::youtube_session::YouTubeAuthSession;
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use crate::youtube::playback::playback_tracking_data::PlaybackTrackingData;
 use innertube_rs::Innertube;
 use innertube_rs::models::video::GetVideoInfoOptions;
@@ -60,7 +59,11 @@ impl YouTubePlaybackTracking {
         }
     }
 
-    pub async fn send_tracking_ping(session: &YouTubeAuthSession, url: &str) -> bool {
+    pub async fn send_tracking_ping(
+        http: &HttpClientProvider,
+        session: &YouTubeAuthSession,
+        url: &str,
+    ) -> bool {
         let Some(valid_url) = Self::normalize_playback_stats_url(url) else {
             return false;
         };
@@ -69,10 +72,11 @@ impl YouTubePlaybackTracking {
         } else {
             "s.youtube.com"
         };
-        if ensure_allowed_by_offline_mode(host).is_err() {
+        if http.offline_guard().ensure_allowed(host).is_err() {
             return false;
         }
-        let mut req = shared_http()
+        let mut req = http
+            .client()
             .get(valid_url)
             .header("cookie", &session.cookie)
             .header("origin", "https://music.youtube.com");

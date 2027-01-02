@@ -1,3 +1,4 @@
+use crate::network::http_client_provider::HttpClientProvider;
 use crate::youtube::logging::metrolist_inner_tube_logger::NoopInnerTubeLogger;
 use crate::youtube::playback::playback_resource::PlaybackResource;
 use crate::youtube::playback::sabr_playback_streams::{SabrChunk, sabr_audio_playback_chunks};
@@ -30,6 +31,7 @@ impl fmt::Display for IncompleteAudioDownloadError {
 impl std::error::Error for IncompleteAudioDownloadError {}
 
 pub async fn fetch_sabr_audio<F>(
+    http: HttpClientProvider,
     resource: &PlaybackResource,
     max_bytes: u64,
     mut write: F,
@@ -45,6 +47,7 @@ where
     let expected_duration_ms = Some(bootstrap.duration_ms);
     let rx = sabr_audio_playback_chunks(
         bootstrap,
+        http,
         resource.sabr_token_supplier.clone(),
         resource.on_sabr_attestation_pending.clone(),
         Arc::new(NoopInnerTubeLogger),

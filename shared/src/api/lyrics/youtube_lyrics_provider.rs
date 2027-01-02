@@ -4,8 +4,7 @@ use crate::model::lyrics::{
     LyricsProviderKind, LyricsResult, LyricsTimingKind, MlxDocument, MlxLine,
 };
 use crate::network::bounded_response::{DEFAULT_MAX_RESPONSE_BYTES, body_as_bytes_limited};
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use innertube_rs::Innertube;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -38,10 +37,17 @@ fn android_music_lyrics_context() -> Value {
     })
 }
 
-async fn post_youtubei(endpoint: &str, body: Value) -> Result<Value, String> {
-    ensure_allowed_by_offline_mode("music.youtube.com").map_err(|e| e.to_string())?;
+async fn post_youtubei(
+    http: &HttpClientProvider,
+    endpoint: &str,
+    body: Value,
+) -> Result<Value, String> {
+    http.offline_guard()
+        .ensure_allowed("music.youtube.com")
+        .map_err(|e| e.to_string())?;
     let url = format!("{YOUTUBE_MUSIC_API}/{endpoint}?prettyPrint=false");
-    let resp = shared_http()
+    let resp = http
+        .client()
         .post(&url)
         .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
         .header("Origin", "https://music.youtube.com")
@@ -280,7 +286,7 @@ pub fn extract_songwriters(val: &Value) -> Vec<String> {
     out
 }
 
-pub async fn get_songwriters(video_id: &str) -> Vec<String> {
+pub async fn get_songwriters(http: &HttpClientProvider, video_id: &str) -> Vec<String> {
     if video_id.trim().is_empty() {
         return Vec::new();
     }
@@ -288,13 +294,14 @@ pub async fn get_songwriters(video_id: &str) -> Vec<String> {
         "context": web_remix_context(),
         "browseId": format!("MPTC{video_id}")
     });
-    match post_youtubei("browse", body).await {
+    match post_youtubei(http, "browse", body).await {
         Ok(val) => extract_songwriters(&val),
         Err(_) => Vec::new(),
     }
 }
 
 pub async fn get_lyrics(
+    http: &HttpClientProvider,
     yt: Option<&Innertube>,
     video_id: &str,
 ) -> Result<Option<LyricsResult>, String> {
@@ -308,20 +315,21 @@ pub async fn get_lyrics(
         "videoId": video_id,
         "isAudioOnly": true
     });
-    let browse_id = match post_youtubei("next", next_body).await {
+    let browse_id = match post_youtubei(http, "next", next_body).await {
         Ok(next_val) => find_lyrics_browse_id(&next_val),
         Err(_) => None,
     };
 
     if let Some(ref lyrics_id) = browse_id {
         let android_fut = post_youtubei(
+            http,
             "browse",
             json!({
                 "context": android_music_lyrics_context(),
                 "browseId": lyrics_id
             }),
         );
-        let writers_fut = get_songwriters(video_id);
+        let writers_fut = get_songwriters(http, video_id);
         let (android_res, songwriters) = tokio::join!(android_fut, writers_fut);
 
         if let Ok(ref android_val) = android_res {
@@ -356,6 +364,7 @@ pub async fn get_lyrics(
 
         // Fallback to default WEB_REMIX browse
         if let Ok(web_val) = post_youtubei(
+            http,
             "browse",
             json!({
                 "context": web_remix_context(),
@@ -381,7 +390,7 @@ pub async fn get_lyrics(
     if let Some(client) = yt {
         match client.music().get_lyrics(video_id).await {
             Ok(yt_lyrics) if !yt_lyrics.lyrics_text.trim().is_empty() => {
-                let songwriters = get_songwriters(video_id).await;
+                let songwriters = get_songwriters(http, video_id).await;
                 return Ok(Some(build_plain_youtube_result(
                     yt_lyrics.lyrics_text,
                     songwriters,

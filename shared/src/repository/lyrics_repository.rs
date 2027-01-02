@@ -2,7 +2,7 @@ use crate::api::lyrics::lyrics_client::{LyricsClient, LyricsQuery};
 use crate::api::lyrics::lyrics_utils;
 use crate::model::lyrics::{LyricsProviderKind, LyricsResult, LyricsTimingKind, MlxDocument};
 use crate::model::models::{LyricLine, LyricsData, Track};
-use crate::network::offline_mode_guard::is_offline_blocked;
+use crate::network::http_client_provider::HttpClientProvider;
 use innertube_rs::Innertube;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -54,6 +54,7 @@ impl Default for RepositoryConfig {
 }
 
 pub struct LyricsRepository {
+    http: HttpClientProvider,
     cache: RwLock<HashMap<String, CacheEntry>>,
     user_stashed: RwLock<HashMap<String, LyricsResult>>,
     songwriters_cache: RwLock<(VecDeque<String>, HashMap<String, Vec<String>>)>,
@@ -61,13 +62,14 @@ pub struct LyricsRepository {
 
 impl Default for LyricsRepository {
     fn default() -> Self {
-        Self::new()
+        Self::new(HttpClientProvider::standalone())
     }
 }
 
 impl LyricsRepository {
-    pub fn new() -> Self {
+    pub fn new(http: HttpClientProvider) -> Self {
         Self {
+            http,
             cache: RwLock::new(HashMap::new()),
             user_stashed: RwLock::new(HashMap::new()),
             songwriters_cache: RwLock::new((VecDeque::new(), HashMap::new())),
@@ -169,7 +171,7 @@ impl LyricsRepository {
                     CacheEntry::Hit {
                         result,
                         lookup_key: key,
-                    } if key == lookup_key || is_offline_blocked() => {
+                    } if key == lookup_key || self.http.offline_guard().is_blocked() => {
                         return Ok(Some(result));
                     }
                     CacheEntry::Miss {
@@ -188,7 +190,7 @@ impl LyricsRepository {
             }
         }
 
-        if is_offline_blocked() {
+        if self.http.offline_guard().is_blocked() {
             return Ok(None);
         }
 
@@ -207,7 +209,7 @@ impl LyricsRepository {
             single_attempt: false,
         };
 
-        let client = LyricsClient::new(yt);
+        let client = LyricsClient::new(yt, &self.http);
         let mut best: Option<LyricsResult> = None;
         let mut had_failure = false;
 
@@ -302,8 +304,9 @@ impl LyricsRepository {
         for provider in providers {
             let permit = Arc::clone(&sem);
             let q = Arc::clone(&query);
-            let client = LyricsClient::new(yt);
+            let http = self.http.clone();
             handles.push(async move {
+                let client = LyricsClient::new(yt, &http);
                 let _guard = permit.acquire().await.ok()?;
                 tokio::time::timeout(
                     Duration::from_millis(PROVIDER_TIMEOUT_MS),

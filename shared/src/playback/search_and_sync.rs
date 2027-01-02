@@ -1,4 +1,5 @@
 use crate::api::youtube_repository::YouTubeSource;
+use crate::app_context::AppContext;
 use crate::auth::auth_manager;
 use crate::auth::youtube_session::YouTubeAuthSession;
 use crate::playback::player_session::{InternalEvent, SearchAction};
@@ -79,14 +80,16 @@ pub(crate) fn spawn_suggestions(
 }
 
 pub(crate) fn spawn_youtube_sync(
+    ctx: &Arc<AppContext>,
     session: YouTubeAuthSession,
     internal_tx: mpsc::UnboundedSender<InternalEvent>,
 ) {
+    let http = ctx.http.clone();
     tokio::spawn(async move {
         let (acc_res, liked_res, hist_res) = tokio::join!(
-            auth_manager::fetch_account_info(&session),
-            auth_manager::fetch_liked_songs(&session, 200),
-            auth_manager::fetch_remote_history(&session, 100),
+            auth_manager::fetch_account_info(&http, &session),
+            auth_manager::fetch_liked_songs(&http, &session, 200),
+            auth_manager::fetch_remote_history(&http, &session, 100),
         );
 
         let mut errs = Vec::new();

@@ -1,10 +1,9 @@
 use crate::auth::account_selection::{AccountProfile, sanitize_auth_user, sanitize_data_sync_id};
-use crate::auth::youtube_sync_state::shared_youtube_sync_state;
+use crate::auth::youtube_sync_state::YouTubeSyncState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -18,28 +17,35 @@ pub struct WebLoginPayload {
     pub auth_user: String,
 }
 
-type LaunchWebLoginFn = fn() -> Result<WebLoginPayload, String>;
-type ClearWebViewDataFn = fn();
+pub type LaunchWebLoginFn = fn() -> Result<WebLoginPayload, String>;
+pub type ClearWebViewDataFn = fn();
 
-static LAUNCH_WEB_LOGIN_HOOK: OnceLock<LaunchWebLoginFn> = OnceLock::new();
-static CLEAR_WEBVIEW_DATA_HOOK: OnceLock<ClearWebViewDataFn> = OnceLock::new();
-
-pub fn register_web_login_hooks(launch: LaunchWebLoginFn, clear: ClearWebViewDataFn) {
-    let _ = LAUNCH_WEB_LOGIN_HOOK.set(launch);
-    let _ = CLEAR_WEBVIEW_DATA_HOOK.set(clear);
+#[derive(Clone, Default)]
+pub struct WebLoginHooks {
+    launch: Option<LaunchWebLoginFn>,
+    clear: Option<ClearWebViewDataFn>,
 }
 
-pub fn launch_webview_login() -> Result<WebLoginPayload, String> {
-    if let Some(hook) = LAUNCH_WEB_LOGIN_HOOK.get() {
-        hook()
-    } else {
-        Err("In-app Google WebView sign-in is not registered on this platform; paste your cookie manually".to_string())
+impl WebLoginHooks {
+    pub fn new(launch: LaunchWebLoginFn, clear: ClearWebViewDataFn) -> Self {
+        Self {
+            launch: Some(launch),
+            clear: Some(clear),
+        }
     }
-}
 
-pub fn clear_webview_data() {
-    if let Some(hook) = CLEAR_WEBVIEW_DATA_HOOK.get() {
-        hook();
+    pub fn launch_webview_login(&self) -> Result<WebLoginPayload, String> {
+        if let Some(hook) = self.launch {
+            hook()
+        } else {
+            Err("In-app Google WebView sign-in is not registered on this platform; paste your cookie manually".to_string())
+        }
+    }
+
+    pub fn clear_webview_data(&self) {
+        if let Some(hook) = self.clear {
+            hook();
+        }
     }
 }
 
@@ -204,9 +210,9 @@ impl YouTubeAuthSession {
         Ok(())
     }
 
-    pub fn clear() {
-        shared_youtube_sync_state().clear();
-        clear_webview_data();
+    pub fn clear(hooks: &WebLoginHooks, sync_state: &YouTubeSyncState) {
+        sync_state.clear();
+        hooks.clear_webview_data();
         let _ = fs::remove_file(auth_file_path());
     }
 }

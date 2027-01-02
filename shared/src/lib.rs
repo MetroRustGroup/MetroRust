@@ -1,4 +1,5 @@
 pub mod api;
+pub mod app_context;
 pub mod auth;
 pub mod constants;
 pub mod db;

@@ -9,8 +9,7 @@ use crate::model::models::{
     AlbumPage, ArtistPageResult, BrowsePageData, HomePageData, PodcastPage, SongItem, YTItem,
 };
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde_json::{Map, Value, json};
 
 const MAX_BROWSE_BYTES: usize = 8 * 1024 * 1024;
@@ -27,22 +26,26 @@ impl YouTubeBrowseOperations {
     }
 
     pub async fn browse_raw(
+        http: &HttpClientProvider,
         browse_id: Option<&str>,
         params: Option<&str>,
         continuation: Option<&str>,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<Map<String, Value>, String> {
-        Self::browse_raw_with_visitor(browse_id, params, continuation, None, session).await
+        Self::browse_raw_with_visitor(http, browse_id, params, continuation, None, session).await
     }
 
     pub async fn browse_raw_with_visitor(
+        http: &HttpClientProvider,
         browse_id: Option<&str>,
         params: Option<&str>,
         continuation: Option<&str>,
         visitor_data: Option<&str>,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<Map<String, Value>, String> {
-        ensure_allowed_by_offline_mode("music.youtube.com").map_err(|e| e.to_string())?;
+        http.offline_guard()
+            .ensure_allowed("music.youtube.com")
+            .map_err(|e| e.to_string())?;
         let effective_visitor = visitor_data
             .filter(|s| !s.is_empty())
             .or_else(|| {
@@ -80,7 +83,8 @@ impl YouTubeBrowseOperations {
 
         let mut last_err = String::new();
         for attempt in 0..2 {
-            let mut req = shared_http()
+            let mut req = http
+                .client()
                 .post(&url)
                 .header("origin", "https://music.youtube.com")
                 .header("x-origin", "https://music.youtube.com")
@@ -127,6 +131,7 @@ impl YouTubeBrowseOperations {
     }
 
     pub async fn get_home_page(
+        http: &HttpClientProvider,
         params: Option<&str>,
         continuation: Option<&str>,
         visitor_data: Option<&str>,
@@ -138,6 +143,7 @@ impl YouTubeBrowseOperations {
             Some("FEmusic_home")
         };
         let raw = Self::browse_raw_with_visitor(
+            http,
             browse_id,
             params,
             continuation,
@@ -151,19 +157,21 @@ impl YouTubeBrowseOperations {
     }
 
     pub async fn get_home(
+        http: &HttpClientProvider,
         params: Option<&str>,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<HomePageData, String> {
-        let (page, _) = Self::get_home_page(params, None, None, session).await?;
+        let (page, _) = Self::get_home_page(http, params, None, None, session).await?;
         Ok(page)
     }
 
     pub async fn get_browse(
+        http: &HttpClientProvider,
         browse_id: &str,
         params: Option<&str>,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<BrowsePageData, String> {
-        let raw = Self::browse_raw(Some(browse_id), params, None, session).await?;
+        let raw = Self::browse_raw(http, Some(browse_id), params, None, session).await?;
         let home = YouTubeResponseParser::parse_home_page(&raw);
         Ok(BrowsePageData {
             title: YouTubeResponseParser::page_title(&raw),
@@ -174,10 +182,11 @@ impl YouTubeBrowseOperations {
     }
 
     pub async fn get_album(
+        http: &HttpClientProvider,
         album_id: &str,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<AlbumPage, String> {
-        let raw = Self::browse_raw(Some(album_id), None, None, session).await?;
+        let raw = Self::browse_raw(http, Some(album_id), None, None, session).await?;
         let header = YouTubeAlbumParser::parse_album_header(&raw, album_id)
             .ok_or_else(|| "Failed to parse album header".to_string())?;
         let parsed = YouTubeResponseParser::parse_browse_response(&raw, None);
@@ -205,14 +214,16 @@ impl YouTubeBrowseOperations {
     }
 
     pub async fn get_artist(
+        http: &HttpClientProvider,
         channel_id: &str,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<ArtistPageResult, String> {
-        let raw = Self::browse_raw(Some(channel_id), None, None, session).await?;
+        let raw = Self::browse_raw(http, Some(channel_id), None, None, session).await?;
         Ok(YouTubeArtistParser::parse_artist(&raw, channel_id))
     }
 
     pub async fn get_playlist_sections(
+        http: &HttpClientProvider,
         playlist_id: &str,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<Vec<(String, Vec<YTItem>)>, String> {
@@ -221,7 +232,7 @@ impl YouTubeBrowseOperations {
         } else {
             format!("VL{playlist_id}")
         };
-        let raw = Self::browse_raw(Some(&browse_id), None, None, session).await?;
+        let raw = Self::browse_raw(http, Some(&browse_id), None, None, session).await?;
         let parsed = YouTubeResponseParser::parse_browse_response(&raw, Some("Songs"));
         Ok(YouTubePlaylistParser::parse_playlist_sections(
             &raw,
@@ -231,10 +242,11 @@ impl YouTubeBrowseOperations {
     }
 
     pub async fn get_podcast(
+        http: &HttpClientProvider,
         podcast_id: &str,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<PodcastPage, String> {
-        let raw = Self::browse_raw(Some(podcast_id), None, None, session).await?;
+        let raw = Self::browse_raw(http, Some(podcast_id), None, None, session).await?;
         YouTubePodcastParser::parse_podcast(&raw, podcast_id, &[])
             .ok_or_else(|| "Podcast response has no content".to_string())
     }

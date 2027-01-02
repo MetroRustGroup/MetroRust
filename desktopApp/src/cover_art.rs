@@ -1,17 +1,16 @@
 use crate::app_store::AppStore;
 use crate::{AppWindow, HomeCardUi, HomeShelfUi, Theme, TrackItem};
 use metrolist_shared::model::models::Track;
-use metrolist_shared::network::http_client_provider;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 pub(crate) type DecodedRgba = (u32, u32, Vec<u8>);
 
 const MAX_COVER_CACHE_ENTRIES: usize = 512;
 const MAX_COVER_DECODE_PX: u32 = 512;
-const COVER_FETCH_CONCURRENCY: usize = 12;
+pub(crate) const COVER_FETCH_CONCURRENCY: usize = 12;
 
 #[derive(Clone, Copy)]
 pub(crate) struct DynamicPalette {
@@ -103,29 +102,24 @@ fn cover_disk_path(url: &str) -> PathBuf {
         .join(format!("{hash:016x}.img"))
 }
 
-fn cover_in_flight() -> &'static Mutex<HashMap<String, Vec<String>>> {
-    static IN_FLIGHT: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
-    IN_FLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
+struct InFlightGuard {
+    store: Arc<AppStore>,
+    url: Option<String>,
 }
 
-fn cover_semaphore() -> &'static Arc<tokio::sync::Semaphore> {
-    static SEM: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
-    SEM.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(COVER_FETCH_CONCURRENCY)))
-}
-
-struct InFlightGuard(Option<String>);
 impl InFlightGuard {
     fn take_waiters(&mut self) -> Vec<String> {
-        self.0
+        self.url
             .take()
-            .and_then(|url| cover_in_flight().lock().ok()?.remove(&url))
+            .and_then(|url| self.store.cover_in_flight.lock().ok()?.remove(&url))
             .unwrap_or_default()
     }
 }
+
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
-        if let Some(url) = self.0.take()
-            && let Ok(mut g) = cover_in_flight().lock()
+        if let Some(url) = self.url.take()
+            && let Ok(mut g) = self.store.cover_in_flight.lock()
         {
             g.remove(&url);
         }
@@ -281,7 +275,7 @@ pub(crate) fn spawn_cover_fetch(
         return;
     }
     {
-        let Ok(mut in_flight) = cover_in_flight().lock() else {
+        let Ok(mut in_flight) = store.cover_in_flight.lock() else {
             return;
         };
         if let Some(waiters) = in_flight.get_mut(&url) {
@@ -294,7 +288,10 @@ pub(crate) fn spawn_cover_fetch(
     }
 
     rt.spawn(async move {
-        let mut guard = InFlightGuard(Some(url.clone()));
+        let mut guard = InFlightGuard {
+            store: Arc::clone(&store),
+            url: Some(url.clone()),
+        };
         let disk_path = cover_disk_path(&url);
         let mut from_disk = false;
 
@@ -304,10 +301,10 @@ pub(crate) fn spawn_cover_fetch(
                 cached
             }
             _ => {
-                let Ok(_permit) = cover_semaphore().clone().acquire_owned().await else {
+                let Ok(_permit) = store.cover_semaphore.clone().acquire_owned().await else {
                     return;
                 };
-                let Some(fetched) = http_client_provider::fetch_bytes(&url).await else {
+                let Some(fetched) = store.ctx.http.fetch_bytes(&url).await else {
                     return;
                 };
                 let save_path = disk_path.clone();

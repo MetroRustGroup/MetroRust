@@ -3,8 +3,7 @@ use crate::api::youtube_search_parser::YouTubeSearchParser;
 use crate::auth::youtube_session::YouTubeAuthSession;
 use crate::model::models::{SearchContinuation, SearchFilter, SearchResultPage};
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde_json::{Value, json};
 
 const MAX_SEARCH_BYTES: usize = 8 * 1024 * 1024;
@@ -13,11 +12,14 @@ pub struct YouTubeSearchOperations;
 
 impl YouTubeSearchOperations {
     pub async fn search(
+        http: &HttpClientProvider,
         query: &str,
         filter: Option<SearchFilter>,
         session: Option<&YouTubeAuthSession>,
     ) -> Result<SearchResultPage, String> {
-        ensure_allowed_by_offline_mode("music.youtube.com").map_err(|e| e.to_string())?;
+        http.offline_guard()
+            .ensure_allowed("music.youtube.com")
+            .map_err(|e| e.to_string())?;
         let mut body = serde_json::Map::new();
         body.insert(
             "context".to_string(),
@@ -35,7 +37,8 @@ impl YouTubeSearchOperations {
 
         let body_json = serde_json::to_string(&Value::Object(body))
             .map_err(|e| format!("Search serialize error: {e}"))?;
-        let mut req = shared_http()
+        let mut req = http
+            .client()
             .post("https://music.youtube.com/youtubei/v1/search")
             .header("origin", "https://music.youtube.com")
             .header("content-type", "application/json")

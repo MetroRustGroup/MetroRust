@@ -1,8 +1,7 @@
 use crate::api::scrobble_api_exception::{ScrobbleApiError, ScrobbleFailureDisposition};
 use crate::api::scrobble_http::{parse_retry_after, scrobble_status_disposition};
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::{extract_host, shared_http};
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::{HttpClientProvider, extract_host};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -35,6 +34,7 @@ impl ListenBrainz {
     }
 
     pub async fn validate_token(
+        http: &HttpClientProvider,
         token: &str,
         api_root: Option<&str>,
     ) -> Result<ListenBrainzUser, ScrobbleApiError> {
@@ -50,16 +50,19 @@ impl ListenBrainz {
         let root = api_root
             .and_then(Self::normalize_api_root)
             .unwrap_or_else(|| DEFAULT_API_ROOT.to_string());
-        ensure_allowed_by_offline_mode(extract_host(&root)).map_err(|e| {
-            ScrobbleApiError::new(
-                e.to_string(),
-                ScrobbleFailureDisposition::Retry,
-                None,
-                None,
-                None,
-            )
-        })?;
-        let resp = shared_http()
+        http.offline_guard()
+            .ensure_allowed(extract_host(&root))
+            .map_err(|e| {
+                ScrobbleApiError::new(
+                    e.to_string(),
+                    ScrobbleFailureDisposition::Retry,
+                    None,
+                    None,
+                    None,
+                )
+            })?;
+        let resp = http
+            .client()
             .get(format!("{root}/validate-token"))
             .header("authorization", format!("Token {token}"))
             .send()
@@ -115,6 +118,7 @@ impl ListenBrainz {
     }
 
     pub async fn update_now_playing(
+        http: &HttpClientProvider,
         token: &str,
         artist: &str,
         track: &str,
@@ -123,6 +127,7 @@ impl ListenBrainz {
         api_root: Option<&str>,
     ) -> Result<(), ScrobbleApiError> {
         Self::submit(
+            http,
             token,
             "playing_now",
             artist,
@@ -137,6 +142,7 @@ impl ListenBrainz {
 
     #[allow(clippy::too_many_arguments)]
     pub async fn scrobble(
+        http: &HttpClientProvider,
         token: &str,
         artist: &str,
         track: &str,
@@ -146,6 +152,7 @@ impl ListenBrainz {
         api_root: Option<&str>,
     ) -> Result<(), ScrobbleApiError> {
         Self::submit(
+            http,
             token,
             "single",
             artist,
@@ -160,6 +167,7 @@ impl ListenBrainz {
 
     #[allow(clippy::too_many_arguments)]
     async fn submit(
+        http: &HttpClientProvider,
         token: &str,
         listen_type: &str,
         artist: &str,
@@ -181,15 +189,17 @@ impl ListenBrainz {
         let root = api_root
             .and_then(Self::normalize_api_root)
             .unwrap_or_else(|| DEFAULT_API_ROOT.to_string());
-        ensure_allowed_by_offline_mode(extract_host(&root)).map_err(|e| {
-            ScrobbleApiError::new(
-                e.to_string(),
-                ScrobbleFailureDisposition::Retry,
-                None,
-                None,
-                None,
-            )
-        })?;
+        http.offline_guard()
+            .ensure_allowed(extract_host(&root))
+            .map_err(|e| {
+                ScrobbleApiError::new(
+                    e.to_string(),
+                    ScrobbleFailureDisposition::Retry,
+                    None,
+                    None,
+                    None,
+                )
+            })?;
 
         let mut metadata = serde_json::Map::new();
         metadata.insert("artist_name".to_string(), json!(artist));
@@ -226,7 +236,8 @@ impl ListenBrainz {
                 None,
             )
         })?;
-        let resp = shared_http()
+        let resp = http
+            .client()
             .post(format!("{root}/submit-listens"))
             .header("authorization", format!("Token {token}"))
             .header("content-type", "application/json")

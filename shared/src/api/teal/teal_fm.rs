@@ -1,8 +1,7 @@
 use crate::api::scrobble_api_exception::{ScrobbleApiError, ScrobbleFailureDisposition};
 use crate::api::scrobble_http::{percent_encode, scrobble_status_disposition};
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::{extract_host, shared_http};
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::{HttpClientProvider, extract_host};
 use crate::youtube::playback::playback_event::format_epoch_ms_iso_utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,12 +21,21 @@ pub struct TealSession {
     pub pds_url: String,
 }
 
-static TOKEN_CACHE: Mutex<Option<(String, String)>> = Mutex::new(None);
-
-pub struct TealFm;
+pub struct TealFm {
+    http: HttpClientProvider,
+    token_cache: Mutex<Option<(String, String)>>,
+}
 
 impl TealFm {
+    pub fn new(http: HttpClientProvider) -> Self {
+        Self {
+            http,
+            token_cache: Mutex::new(None),
+        }
+    }
+
     pub async fn login(
+        &self,
         identifier: &str,
         app_password: &str,
     ) -> Result<TealSession, ScrobbleApiError> {
@@ -44,12 +52,12 @@ impl TealFm {
         let did = if input.starts_with("did:") {
             input.to_string()
         } else {
-            Self::resolve_handle(input).await?
+            self.resolve_handle(input).await?
         };
-        let pds_url = Self::resolve_pds(&did).await?;
-        let (jwt, handle) = Self::create_session(&pds_url, &did, app_password).await?;
+        let pds_url = self.resolve_pds(&did).await?;
+        let (jwt, handle) = self.create_session(&pds_url, &did, app_password).await?;
         let key = format!("{did}:{app_password}");
-        if let Ok(mut guard) = TOKEN_CACHE.lock() {
+        if let Ok(mut guard) = self.token_cache.lock() {
             *guard = Some((key, jwt));
         }
         Ok(TealSession {
@@ -60,6 +68,7 @@ impl TealFm {
     }
 
     pub async fn scrobble(
+        &self,
         session: &TealSession,
         app_password: &str,
         artist: &str,
@@ -78,7 +87,7 @@ impl TealFm {
             album,
             duration_secs,
         )?;
-        Self::put_record(
+        self.put_record(
             session,
             app_password,
             json!({
@@ -92,6 +101,7 @@ impl TealFm {
     }
 
     pub async fn update_now_playing(
+        &self,
         session: &TealSession,
         app_password: &str,
         artist: &str,
@@ -105,7 +115,7 @@ impl TealFm {
         let exp_secs = now_secs.saturating_add(remaining_secs.filter(|&s| s > 0).unwrap_or(600));
         let exp_iso = format_epoch_ms_iso_utc(exp_secs.saturating_mul(1_000));
         let item = Self::play_record(None, artist, track, &now_iso, album, duration_secs)?;
-        Self::put_record(
+        self.put_record(
             session,
             app_password,
             json!({
@@ -168,12 +178,17 @@ impl TealFm {
         Ok(Value::Object(obj))
     }
 
-    async fn resolve_handle(handle: &str) -> Result<String, ScrobbleApiError> {
-        ensure_allowed_by_offline_mode(extract_host(HANDLE_RESOLVER)).map_err(|e| {
-            ScrobbleApiError::new(e.to_string(), ScrobbleFailureDisposition::Retry, None, None, None)
-        })?;
+    async fn resolve_handle(&self, handle: &str) -> Result<String, ScrobbleApiError> {
+        self.http
+            .offline_guard()
+            .ensure_allowed(extract_host(HANDLE_RESOLVER))
+            .map_err(|e| {
+                ScrobbleApiError::new(e.to_string(), ScrobbleFailureDisposition::Retry, None, None, None)
+            })?;
         let url = format!("{HANDLE_RESOLVER}?handle={}", percent_encode(handle));
-        let resp = shared_http()
+        let resp = self
+            .http
+            .client()
             .get(&url)
             .send()
             .await
@@ -210,12 +225,15 @@ impl TealFm {
             })
     }
 
-    async fn resolve_pds(did: &str) -> Result<String, ScrobbleApiError> {
-        ensure_allowed_by_offline_mode(extract_host(PLC_DIRECTORY)).map_err(|e| {
-            ScrobbleApiError::new(e.to_string(), ScrobbleFailureDisposition::Retry, None, None, None)
-        })?;
+    async fn resolve_pds(&self, did: &str) -> Result<String, ScrobbleApiError> {
+        self.http
+            .offline_guard()
+            .ensure_allowed(extract_host(PLC_DIRECTORY))
+            .map_err(|e| {
+                ScrobbleApiError::new(e.to_string(), ScrobbleFailureDisposition::Retry, None, None, None)
+            })?;
         let url = format!("{PLC_DIRECTORY}/{did}");
-        let resp = shared_http().get(&url).send().await.map_err(|e| {
+        let resp = self.http.client().get(&url).send().await.map_err(|e| {
             ScrobbleApiError::new(e.to_string(), ScrobbleFailureDisposition::Retry, None, None, None)
         })?;
         let status = resp.status().as_u16();
@@ -259,13 +277,17 @@ impl TealFm {
     }
 
     async fn create_session(
+        &self,
         pds_url: &str,
         did: &str,
         app_password: &str,
     ) -> Result<(String, Option<String>), ScrobbleApiError> {
-        ensure_allowed_by_offline_mode(extract_host(pds_url)).map_err(|e| {
-            ScrobbleApiError::new(e.to_string(), ScrobbleFailureDisposition::Retry, None, None, None)
-        })?;
+        self.http
+            .offline_guard()
+            .ensure_allowed(extract_host(pds_url))
+            .map_err(|e| {
+                ScrobbleApiError::new(e.to_string(), ScrobbleFailureDisposition::Retry, None, None, None)
+            })?;
         let url = format!("{pds_url}/xrpc/com.atproto.server.createSession");
         let login_body =
             serde_json::to_string(&json!({ "identifier": did, "password": app_password })).map_err(
@@ -279,7 +301,9 @@ impl TealFm {
                     )
                 },
             )?;
-        let resp = shared_http()
+        let resp = self
+            .http
+            .client()
             .post(&url)
             .header("content-type", "application/json")
             .body(login_body)
@@ -325,29 +349,35 @@ impl TealFm {
     }
 
     async fn put_record(
+        &self,
         session: &TealSession,
         app_password: &str,
         body: Value,
     ) -> Result<(), ScrobbleApiError> {
         let key = format!("{}:{app_password}", session.did);
-        let cached = TOKEN_CACHE
+        let cached = self
+            .token_cache
             .lock()
             .ok()
             .and_then(|g| g.as_ref().filter(|(k, _)| k == &key).map(|(_, t)| t.clone()));
         let jwt = match cached {
             Some(t) => t,
             None => {
-                let (fresh, _) =
-                    Self::create_session(&session.pds_url, &session.did, app_password).await?;
-                if let Ok(mut g) = TOKEN_CACHE.lock() {
+                let (fresh, _) = self
+                    .create_session(&session.pds_url, &session.did, app_password)
+                    .await?;
+                if let Ok(mut g) = self.token_cache.lock() {
                     *g = Some((key, fresh.clone()));
                 }
                 fresh
             }
         };
-        ensure_allowed_by_offline_mode(extract_host(&session.pds_url)).map_err(|e| {
-            ScrobbleApiError::new(e.to_string(), ScrobbleFailureDisposition::Retry, None, None, None)
-        })?;
+        self.http
+            .offline_guard()
+            .ensure_allowed(extract_host(&session.pds_url))
+            .map_err(|e| {
+                ScrobbleApiError::new(e.to_string(), ScrobbleFailureDisposition::Retry, None, None, None)
+            })?;
         let url = format!("{}/xrpc/com.atproto.repo.putRecord", session.pds_url);
         let body_json = serde_json::to_string(&body).map_err(|e| {
             ScrobbleApiError::new(
@@ -358,7 +388,9 @@ impl TealFm {
                 None,
             )
         })?;
-        let resp = shared_http()
+        let resp = self
+            .http
+            .client()
             .post(&url)
             .header("authorization", format!("Bearer {jwt}"))
             .header("content-type", "application/json")

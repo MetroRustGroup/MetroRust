@@ -1,6 +1,6 @@
-use crate::network::offline_mode_guard::set_offline_blocked;
+use crate::network::offline_mode_guard::OfflineModeGuard;
 use serde::{Deserialize, Serialize};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -72,29 +72,37 @@ struct StoreInner {
     blocked_tx: watch::Sender<bool>,
 }
 
-static NETWORK_STORE: OnceLock<Mutex<StoreInner>> = OnceLock::new();
+/// The network the app may use. While `OfflineMode` forbids the device's network, `current()`
+/// reports it as disconnected while `is_blocked()` distinguishes user-configured offline mode.
+pub struct PlaybackNetworkStateStore {
+    inner: Mutex<StoreInner>,
+    offline: Arc<OfflineModeGuard>,
+}
 
-fn store() -> &'static Mutex<StoreInner> {
-    NETWORK_STORE.get_or_init(|| {
+impl Default for PlaybackNetworkStateStore {
+    fn default() -> Self {
+        Self::new(Arc::new(OfflineModeGuard::new()))
+    }
+}
+
+impl PlaybackNetworkStateStore {
+    pub fn new(offline: Arc<OfflineModeGuard>) -> Self {
         let initial = PlaybackNetworkState::default();
         let (state_tx, _) = watch::channel(initial.clone());
         let (blocked_tx, _) = watch::channel(false);
-        Mutex::new(StoreInner {
-            device: initial,
-            offline_mode: OfflineMode::Off,
-            state_tx,
-            blocked_tx,
-        })
-    })
-}
+        Self {
+            inner: Mutex::new(StoreInner {
+                device: initial,
+                offline_mode: OfflineMode::Off,
+                state_tx,
+                blocked_tx,
+            }),
+            offline,
+        }
+    }
 
-/// The network the app may use. While `OfflineMode` forbids the device's network, `current()`
-/// reports it as disconnected while `is_blocked()` distinguishes user-configured offline mode.
-pub struct PlaybackNetworkStateStore;
-
-impl PlaybackNetworkStateStore {
-    pub fn current() -> PlaybackNetworkState {
-        store()
+    pub fn current(&self) -> PlaybackNetworkState {
+        self.inner
             .lock()
             .expect("PlaybackNetworkStateStore lock poisoned")
             .state_tx
@@ -102,49 +110,52 @@ impl PlaybackNetworkStateStore {
             .clone()
     }
 
-    pub fn is_blocked() -> bool {
-        *store()
+    pub fn is_blocked(&self) -> bool {
+        *self
+            .inner
             .lock()
             .expect("PlaybackNetworkStateStore lock poisoned")
             .blocked_tx
             .borrow()
     }
 
-    pub fn subscribe() -> watch::Receiver<PlaybackNetworkState> {
-        store()
+    pub fn subscribe(&self) -> watch::Receiver<PlaybackNetworkState> {
+        self.inner
             .lock()
             .expect("PlaybackNetworkStateStore lock poisoned")
             .state_tx
             .subscribe()
     }
 
-    pub fn subscribe_blocked() -> watch::Receiver<bool> {
-        store()
+    pub fn subscribe_blocked(&self) -> watch::Receiver<bool> {
+        self.inner
             .lock()
             .expect("PlaybackNetworkStateStore lock poisoned")
             .blocked_tx
             .subscribe()
     }
 
-    pub fn publish(state: PlaybackNetworkState) {
-        let mut guard = store()
+    pub fn publish(&self, state: PlaybackNetworkState) {
+        let mut guard = self
+            .inner
             .lock()
             .expect("PlaybackNetworkStateStore lock poisoned");
         guard.device = state;
-        Self::update_locked(&mut guard);
+        self.update_locked(&mut guard);
     }
 
-    pub fn set_offline_mode(mode: OfflineMode) {
-        let mut guard = store()
+    pub fn set_offline_mode(&self, mode: OfflineMode) {
+        let mut guard = self
+            .inner
             .lock()
             .expect("PlaybackNetworkStateStore lock poisoned");
         guard.offline_mode = mode;
-        Self::update_locked(&mut guard);
+        self.update_locked(&mut guard);
     }
 
-    fn update_locked(guard: &mut StoreInner) {
+    fn update_locked(&self, guard: &mut StoreInner) {
         let blocked = guard.offline_mode.blocks(&guard.device);
-        set_offline_blocked(blocked);
+        self.offline.set_blocked(blocked);
         let _ = guard.blocked_tx.send_if_modified(|cur| {
             if *cur != blocked {
                 *cur = blocked;

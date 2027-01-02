@@ -1,9 +1,9 @@
 use crate::network::bounded_response::{DEFAULT_MAX_RESPONSE_BYTES, body_as_text_limited};
 use crate::network::http_client_provider::extract_host;
 use crate::network::http_failure_log::{HttpFailureLogConfig, log_http_failure, log_http_response};
-use crate::network::offline_mode_guard::{
-    end_when_offline_mode_blocks, ensure_allowed_by_offline_mode,
-};
+use crate::network::offline_mode_guard::OfflineModeGuard;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
+use std::sync::Arc;
 use std::time::Duration;
 use stream_download::http::reqwest::{Client as ReqwestClient, redirect::Policy};
 
@@ -12,16 +12,24 @@ use stream_download::http::reqwest::{Client as ReqwestClient, redirect::Policy};
 #[derive(Clone)]
 pub struct PageAttestationHttpClient {
     client: ReqwestClient,
+    offline_guard: Arc<OfflineModeGuard>,
+    event_log: Arc<PlaybackEventLog>,
 }
 
 impl Default for PageAttestationHttpClient {
     fn default() -> Self {
-        Self::new()
+        Self::new(
+            Arc::new(OfflineModeGuard::new()),
+            Arc::new(PlaybackEventLog::new(true)),
+        )
     }
 }
 
 impl PageAttestationHttpClient {
-    pub fn new() -> Self {
+    pub fn new(
+        offline_guard: Arc<OfflineModeGuard>,
+        event_log: Arc<PlaybackEventLog>,
+    ) -> Self {
         let client = ReqwestClient::builder()
             .redirect(Policy::none())
             .timeout(Duration::from_secs(10))
@@ -29,12 +37,16 @@ impl PageAttestationHttpClient {
             .tcp_nodelay(true)
             .build()
             .unwrap_or_else(|_| ReqwestClient::new());
-        Self { client }
+        Self {
+            client,
+            offline_guard,
+            event_log,
+        }
     }
 
     pub async fn get_text(&self, url: &str, user_agent: Option<&str>) -> Option<(u16, String)> {
         let host = extract_host(url);
-        if ensure_allowed_by_offline_mode(host).is_err() {
+        if self.offline_guard.ensure_allowed(host).is_err() {
             return None;
         }
         let cfg = HttpFailureLogConfig::default();
@@ -42,16 +54,16 @@ impl PageAttestationHttpClient {
         if let Some(ua) = user_agent {
             req = req.header("user-agent", ua);
         }
-        let resp = match end_when_offline_mode_blocks(req.send()).await {
+        let resp = match self.offline_guard.end_when_blocked(req.send()).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
-                log_http_failure(host, &e, e.is_timeout(), &cfg);
+                log_http_failure(&self.event_log, host, &e, e.is_timeout(), &cfg);
                 return None;
             }
             Err(_) => return None,
         };
         let status = resp.status().as_u16();
-        log_http_response(host, status, None, &cfg);
+        log_http_response(&self.event_log, host, status, None, &cfg);
         let text = body_as_text_limited(resp, DEFAULT_MAX_RESPONSE_BYTES)
             .await
             .ok()

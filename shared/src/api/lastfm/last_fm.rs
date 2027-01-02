@@ -1,8 +1,7 @@
 use crate::api::scrobble_api_exception::{ScrobbleApiError, ScrobbleFailureDisposition};
 use crate::api::scrobble_http::{encode_form_params, scrobble_status_disposition};
 use crate::network::bounded_response::body_as_text_limited;
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -43,6 +42,7 @@ impl LastFM {
     }
 
     pub async fn get_mobile_session(
+        http: &HttpClientProvider,
         api_key: &str,
         secret: &str,
         username: &str,
@@ -57,7 +57,7 @@ impl LastFM {
         params.insert("api_sig".to_string(), api_sig);
         params.insert("format".to_string(), "json".to_string());
 
-        let val = Self::post_form(&params).await?;
+        let val = Self::post_form(http, &params).await?;
         let sess = val.get("session").ok_or_else(|| {
             let code = val.get("error").and_then(Value::as_i64).map(|c| c as i32);
             let msg = val
@@ -91,6 +91,7 @@ impl LastFM {
     }
 
     pub async fn update_now_playing(
+        http: &HttpClientProvider,
         api_key: &str,
         secret: &str,
         session_key: &str,
@@ -114,11 +115,12 @@ impl LastFM {
         let api_sig = Self::sign_params(&params, secret);
         params.insert("api_sig".to_string(), api_sig);
         params.insert("format".to_string(), "json".to_string());
-        Self::post_form(&params).await.map(|_| ())
+        Self::post_form(http, &params).await.map(|_| ())
     }
 
     #[allow(clippy::too_many_arguments)]
     pub async fn scrobble(
+        http: &HttpClientProvider,
         api_key: &str,
         secret: &str,
         session_key: &str,
@@ -144,21 +146,27 @@ impl LastFM {
         let api_sig = Self::sign_params(&params, secret);
         params.insert("api_sig".to_string(), api_sig);
         params.insert("format".to_string(), "json".to_string());
-        Self::post_form(&params).await.map(|_| ())
+        Self::post_form(http, &params).await.map(|_| ())
     }
 
-    async fn post_form(params: &BTreeMap<String, String>) -> Result<Value, ScrobbleApiError> {
-        ensure_allowed_by_offline_mode("ws.audioscrobbler.com").map_err(|e| {
-            ScrobbleApiError::new(
-                e.to_string(),
-                ScrobbleFailureDisposition::Retry,
-                None,
-                None,
-                None,
-            )
-        })?;
+    async fn post_form(
+        http: &HttpClientProvider,
+        params: &BTreeMap<String, String>,
+    ) -> Result<Value, ScrobbleApiError> {
+        http.offline_guard()
+            .ensure_allowed("ws.audioscrobbler.com")
+            .map_err(|e| {
+                ScrobbleApiError::new(
+                    e.to_string(),
+                    ScrobbleFailureDisposition::Retry,
+                    None,
+                    None,
+                    None,
+                )
+            })?;
         let encoded_form = encode_form_params(params);
-        let resp = shared_http()
+        let resp = http
+            .client()
             .post(LASTFM_API_ROOT)
             .header("content-type", "application/x-www-form-urlencoded")
             .body(encoded_form)

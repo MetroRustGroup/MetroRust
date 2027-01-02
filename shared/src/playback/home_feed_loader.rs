@@ -1,5 +1,6 @@
 use crate::api::youtube_browse_operations::YouTubeBrowseOperations;
 use crate::api::youtube_repository::YouTubeSource;
+use crate::app_context::AppContext;
 use crate::auth::auth_manager;
 use crate::auth::youtube_session::YouTubeAuthSession;
 use crate::db::history_store::LocalLibrary;
@@ -8,7 +9,7 @@ use crate::model::home_section_policy::{
 };
 use crate::model::models::{Chip, HomePageData, HomeSection, SongItem, Track, YTItem};
 use crate::playback::player_session::InternalEvent;
-use crate::viewmodels::home_view_model as home_cache;
+use crate::viewmodels::home_view_model::home_cache_session_key;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,6 +56,7 @@ fn home_section_tracks(sections: &[HomeSection]) -> Vec<Track> {
 }
 
 pub(crate) fn spawn_home_load(
+    ctx: &Arc<AppContext>,
     source: &Arc<YouTubeSource>,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
     force_refresh: bool,
@@ -64,16 +66,17 @@ pub(crate) fn spawn_home_load(
 ) {
     let generation = home_counter.fetch_add(1, Ordering::AcqRel) + 1;
     let home_counter = Arc::clone(home_counter);
+    let ctx = Arc::clone(ctx);
     let source = Arc::clone(source);
     let internal_tx = internal_tx.clone();
     tokio::spawn(async move {
         let is_current = || home_counter.load(Ordering::Acquire) == generation;
         let signed_in = auth_session.is_some();
-        let session_key = home_cache::home_cache_session_key(auth_session.as_ref());
+        let session_key = home_cache_session_key(auth_session.as_ref());
 
         // 1. Instant persistent disk/memory cache hit (<5ms startup, works offline)
         let mut had_cached = false;
-        if let Some((cached_page, is_stale)) = home_cache::read_cached_home(&session_key) {
+        if let Some((cached_page, is_stale)) = ctx.home_cache.read_cached_home(&session_key) {
             let cached_sections = normalize_home_sections(cached_page.sections.clone(), signed_in);
             if !cached_sections.is_empty() && is_current() {
                 had_cached = true;
@@ -94,8 +97,10 @@ pub(crate) fn spawn_home_load(
 
         // 2. Launch Explore concurrently so we don't pay serial latency if needed
         let auth_exp = auth_session.clone();
+        let http_exp = ctx.http.clone();
         let explore_handle = tokio::spawn(async move {
-            YouTubeBrowseOperations::get_browse("FEmusic_explore", None, auth_exp.as_ref()).await
+            YouTubeBrowseOperations::get_browse(&http_exp, "FEmusic_explore", None, auth_exp.as_ref())
+                .await
         });
 
         // 3. Fetch FEmusic_home page 1 immediately
@@ -105,7 +110,14 @@ pub(crate) fn spawn_home_load(
         let mut visitor_data: Option<String> = None;
         let mut home_ok = false;
 
-        match YouTubeBrowseOperations::get_home_page(None, None, None, auth_session.as_ref()).await
+        match YouTubeBrowseOperations::get_home_page(
+            &ctx.http,
+            None,
+            None,
+            None,
+            auth_session.as_ref(),
+        )
+        .await
         {
             Ok((page, visitor)) => {
                 home_ok = true;
@@ -127,7 +139,7 @@ pub(crate) fn spawn_home_load(
                     if !tracks.is_empty() {
                         let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
                     }
-                    home_cache::write_cached_home(
+                    ctx.home_cache.write_cached_home(
                         &session_key,
                         &HomePageData {
                             chips: chips.clone(),
@@ -151,6 +163,7 @@ pub(crate) fn spawn_home_load(
                 return;
             }
             match YouTubeBrowseOperations::get_home_page(
+                &ctx.http,
                 None,
                 Some(&tok),
                 visitor_data.as_deref(),
@@ -176,7 +189,7 @@ pub(crate) fn spawn_home_load(
                         if !tracks.is_empty() {
                             let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
                         }
-                        home_cache::write_cached_home(
+                        ctx.home_cache.write_cached_home(
                             &session_key,
                             &HomePageData {
                                 chips: chips.clone(),
@@ -212,7 +225,7 @@ pub(crate) fn spawn_home_load(
                     if !tracks.is_empty() {
                         let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
                     }
-                    home_cache::write_cached_home(
+                    ctx.home_cache.write_cached_home(
                         &session_key,
                         &HomePageData {
                             chips: chips.clone(),
@@ -232,7 +245,7 @@ pub(crate) fn spawn_home_load(
         let section_tracks = home_section_tracks(&all_sections);
         if section_tracks.is_empty() && !had_cached {
             let fallback = if let Some(session) = auth_session.as_ref()
-                && let Ok(tracks) = auth_manager::fetch_home_feed(session, 60).await
+                && let Ok(tracks) = auth_manager::fetch_home_feed(&ctx.http, session, 60).await
                 && !tracks.is_empty()
             {
                 Ok(tracks)
@@ -261,6 +274,7 @@ pub(crate) fn spawn_home_load(
 }
 
 pub(crate) fn spawn_home_chip_load(
+    ctx: &Arc<AppContext>,
     source: &Arc<YouTubeSource>,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
     chip_title: Option<String>,
@@ -274,22 +288,32 @@ pub(crate) fn spawn_home_chip_load(
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
     if clean_params.is_none() && chip_title.is_none() {
-        spawn_home_load(source, internal_tx, false, Vec::new(), auth_session, home_counter);
+        spawn_home_load(
+            ctx,
+            source,
+            internal_tx,
+            false,
+            Vec::new(),
+            auth_session,
+            home_counter,
+        );
         return;
     }
 
     let generation = home_counter.fetch_add(1, Ordering::AcqRel) + 1;
     let home_counter = Arc::clone(home_counter);
+    let ctx = Arc::clone(ctx);
     let source = Arc::clone(source);
     let internal_tx = internal_tx.clone();
     tokio::spawn(async move {
         let is_current = || home_counter.load(Ordering::Acquire) == generation;
         let signed_in = auth_session.is_some();
-        let session_key = home_cache::home_cache_session_key(auth_session.as_ref());
+        let session_key = home_cache_session_key(auth_session.as_ref());
 
         if let Some(p) = clean_params.as_deref() {
             let mut had_cached = false;
-            if let Some((cached_page, is_stale)) = home_cache::read_cached_chip(&session_key, p) {
+            if let Some((cached_page, is_stale)) = ctx.home_cache.read_cached_chip(&session_key, p)
+            {
                 let cached_sections =
                     normalize_home_sections(cached_page.sections.clone(), signed_in);
                 if !cached_sections.is_empty() && is_current() {
@@ -309,8 +333,14 @@ pub(crate) fn spawn_home_chip_load(
                 }
             }
 
-            match YouTubeBrowseOperations::get_home_page(Some(p), None, None, auth_session.as_ref())
-                .await
+            match YouTubeBrowseOperations::get_home_page(
+                &ctx.http,
+                Some(p),
+                None,
+                None,
+                auth_session.as_ref(),
+            )
+            .await
             {
                 Ok((page, mut visitor_data)) => {
                     if !is_current() {
@@ -334,6 +364,7 @@ pub(crate) fn spawn_home_chip_load(
 
                     if let Some(tok) = cont.take() {
                         if let Ok((next_page, next_vis)) = YouTubeBrowseOperations::get_home_page(
+                            &ctx.http,
                             None,
                             Some(&tok),
                             visitor_data.as_deref(),
@@ -361,7 +392,7 @@ pub(crate) fn spawn_home_chip_load(
                     }
 
                     if !all_sections.is_empty() {
-                        home_cache::write_cached_chip(
+                        ctx.home_cache.write_cached_chip(
                             &session_key,
                             p,
                             &HomePageData {
@@ -406,6 +437,7 @@ pub(crate) fn spawn_home_chip_load(
 }
 
 pub(crate) fn spawn_open_home_item(
+    ctx: &Arc<AppContext>,
     source: &Arc<YouTubeSource>,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
     kind: String,
@@ -414,6 +446,7 @@ pub(crate) fn spawn_open_home_item(
     title: String,
     auth_session: Option<YouTubeAuthSession>,
 ) {
+    let ctx = Arc::clone(ctx);
     let source = Arc::clone(source);
     let internal_tx = internal_tx.clone();
     tokio::spawn(async move {
@@ -421,14 +454,19 @@ pub(crate) fn spawn_open_home_item(
         match kind.as_str() {
             "album" => {
                 if let Ok(page) =
-                    YouTubeBrowseOperations::get_album(&id, auth_session.as_ref()).await
+                    YouTubeBrowseOperations::get_album(&ctx.http, &id, auth_session.as_ref())
+                        .await
                 {
                     tracks = page.songs.iter().map(SongItem::to_track).collect();
                 }
             }
             "playlist" => {
-                if let Ok(sections) =
-                    YouTubeBrowseOperations::get_playlist_sections(&id, auth_session.as_ref()).await
+                if let Ok(sections) = YouTubeBrowseOperations::get_playlist_sections(
+                    &ctx.http,
+                    &id,
+                    auth_session.as_ref(),
+                )
+                .await
                 {
                     for (_, items) in sections {
                         for it in items {
@@ -443,7 +481,8 @@ pub(crate) fn spawn_open_home_item(
                 if let Ok((radio_tracks, _)) = source.get_radio_tracks(&id, None, 20).await {
                     tracks = radio_tracks;
                 } else if let Ok(artist) =
-                    YouTubeBrowseOperations::get_artist(&id, auth_session.as_ref()).await
+                    YouTubeBrowseOperations::get_artist(&ctx.http, &id, auth_session.as_ref())
+                        .await
                 {
                     for (_, items) in artist.sections {
                         for it in items {
@@ -456,7 +495,8 @@ pub(crate) fn spawn_open_home_item(
             }
             "podcast" => {
                 if let Ok(page) =
-                    YouTubeBrowseOperations::get_podcast(&id, auth_session.as_ref()).await
+                    YouTubeBrowseOperations::get_podcast(&ctx.http, &id, auth_session.as_ref())
+                        .await
                 {
                     for ep in page.episodes {
                         tracks.push(Track {
@@ -471,6 +511,7 @@ pub(crate) fn spawn_open_home_item(
             }
             _ => {
                 if let Ok(page) = YouTubeBrowseOperations::get_browse(
+                    &ctx.http,
                     &id,
                     params.as_deref(),
                     auth_session.as_ref(),

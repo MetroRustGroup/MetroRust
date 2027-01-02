@@ -2,7 +2,7 @@ use crate::model::models::Track;
 use crate::playback::playback_failure_category::PlaybackFailureCategory;
 use crate::youtube::playback::extraction_cooldown::YouTubeRefusedNetworkError;
 use crate::youtube::playback::playback_event::PlaybackEventKind;
-use crate::youtube::playback::playback_event_log::shared_playback_event_log;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -129,6 +129,7 @@ pub struct PlaybackErrorContext {
 }
 
 pub fn should_report_playback_failure(
+    event_log: &PlaybackEventLog,
     error: &StreamResolveError,
     context: &PlaybackErrorContext,
     track: Option<&Track>,
@@ -148,7 +149,7 @@ pub fn should_report_playback_failure(
         if let Some(t) = track {
             details.insert("title".to_string(), t.title.clone());
         }
-        shared_playback_event_log().debug(
+        event_log.debug(
             PlaybackEventKind::Recovery,
             "Playback failure recovered.",
             context.video_id.as_deref(),

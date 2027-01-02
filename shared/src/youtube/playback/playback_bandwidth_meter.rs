@@ -1,6 +1,6 @@
 use crate::youtube::playback::playback_network_state::PlaybackNetworkStateStore;
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const DEFAULT_BROADBAND_BPS: u64 = 20 * 1_000_000;
@@ -33,22 +33,33 @@ impl Default for MeterState {
     }
 }
 
-static BANDWIDTH_METER: OnceLock<Mutex<MeterState>> = OnceLock::new();
-
-fn meter() -> &'static Mutex<MeterState> {
-    BANDWIDTH_METER.get_or_init(|| Mutex::new(MeterState::default()))
+/// Estimates throughput in bits per second using an exponential moving average.
+pub struct PlaybackBandwidthMeter {
+    inner: Mutex<MeterState>,
+    network_state: Arc<PlaybackNetworkStateStore>,
 }
 
-/// Estimates throughput in bits per second using an exponential moving average.
-pub struct PlaybackBandwidthMeter;
+impl Default for PlaybackBandwidthMeter {
+    fn default() -> Self {
+        Self::new(Arc::new(PlaybackNetworkStateStore::default()))
+    }
+}
 
 impl PlaybackBandwidthMeter {
-    pub fn estimated_bandwidth_bps() -> u64 {
-        let guard = meter()
+    pub fn new(network_state: Arc<PlaybackNetworkStateStore>) -> Self {
+        Self {
+            inner: Mutex::new(MeterState::default()),
+            network_state,
+        }
+    }
+
+    pub fn estimated_bandwidth_bps(&self) -> u64 {
+        let guard = self
+            .inner
             .lock()
             .expect("PlaybackBandwidthMeter lock poisoned");
         if guard.sample_count == 0 {
-            let network = PlaybackNetworkStateStore::current();
+            let network = self.network_state.current();
             if network.is_cellular
                 || network.scope.to_ascii_lowercase().contains("cell")
                 || !network.connected
@@ -62,7 +73,7 @@ impl PlaybackBandwidthMeter {
         }
     }
 
-    pub fn record_sample(bytes: u64, duration_ms: u64) {
+    pub fn record_sample(&self, bytes: u64, duration_ms: u64) {
         if bytes < MIN_SAMPLE_BYTES || duration_ms < MIN_SAMPLE_DURATION_MS {
             return;
         }
@@ -70,7 +81,8 @@ impl PlaybackBandwidthMeter {
             .round()
             .max(100_000.0) as u64;
 
-        let mut guard = meter()
+        let mut guard = self
+            .inner
             .lock()
             .expect("PlaybackBandwidthMeter lock poisoned");
         if guard.sample_count == 0 {
@@ -92,8 +104,9 @@ impl PlaybackBandwidthMeter {
     }
 
     /// Returns `None` with less than one second of transfer time; unlike EMA, drops stale fast samples.
-    pub fn recent_bandwidth_bps(window: Duration) -> Option<u64> {
-        let guard = meter()
+    pub fn recent_bandwidth_bps(&self, window: Duration) -> Option<u64> {
+        let guard = self
+            .inner
             .lock()
             .expect("PlaybackBandwidthMeter lock poisoned");
         let now = Instant::now();
@@ -112,8 +125,9 @@ impl PlaybackBandwidthMeter {
         }
     }
 
-    pub fn reset(initial_estimate_bps: Option<u64>) {
-        let mut guard = meter()
+    pub fn reset(&self, initial_estimate_bps: Option<u64>) {
+        let mut guard = self
+            .inner
             .lock()
             .expect("PlaybackBandwidthMeter lock poisoned");
         guard.sample_count = u64::from(initial_estimate_bps.is_some());
@@ -128,12 +142,13 @@ mod tests {
 
     #[test]
     fn records_ema_and_recent_samples() {
-        PlaybackBandwidthMeter::reset(None);
-        PlaybackBandwidthMeter::record_sample(1_000_000, 1_000);
-        let est = PlaybackBandwidthMeter::estimated_bandwidth_bps();
+        let meter = PlaybackBandwidthMeter::default();
+        meter.reset(None);
+        meter.record_sample(1_000_000, 1_000);
+        let est = meter.estimated_bandwidth_bps();
         assert_eq!(est, 8_000_000);
         assert_eq!(
-            PlaybackBandwidthMeter::recent_bandwidth_bps(Duration::from_secs(30)),
+            meter.recent_bandwidth_bps(Duration::from_secs(30)),
             Some(8_000_000)
         );
     }

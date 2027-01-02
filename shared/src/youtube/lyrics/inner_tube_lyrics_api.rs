@@ -1,4 +1,4 @@
-use crate::network::http_client_provider::shared_http;
+use crate::network::http_client_provider::HttpClientProvider;
 use innertube_rs::Innertube;
 use serde_json::Value;
 use std::sync::Arc;
@@ -12,11 +12,12 @@ pub struct YouTubeTranscriptCue {
 
 pub struct InnerTubeLyricsApi {
     yt: Arc<Innertube>,
+    http: HttpClientProvider,
 }
 
 impl InnerTubeLyricsApi {
-    pub fn new(yt: Arc<Innertube>) -> Self {
-        Self { yt }
+    pub fn new(yt: Arc<Innertube>, http: HttpClientProvider) -> Self {
+        Self { yt, http }
     }
 
     pub async fn player(&self, video_id: &str) -> Result<Value, String> {
@@ -59,7 +60,9 @@ impl InnerTubeLyricsApi {
     }
 
     pub async fn get_text(&self, url: &str) -> Result<String, String> {
-        let resp = shared_http()
+        let resp = self
+            .http
+            .client()
             .get(url)
             .send()
             .await

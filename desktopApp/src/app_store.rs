@@ -1,20 +1,22 @@
 use crate::cover_art::{
-    CachedCover, CoverLru, DynamicPalette, apply_palette, ensure_cover_effects, rgba_to_slint_image,
+    COVER_FETCH_CONCURRENCY, CachedCover, CoverLru, DynamicPalette, apply_palette,
+    ensure_cover_effects, rgba_to_slint_image,
 };
 use crate::{AppWindow, HomeCardUi, HomeShelfUi, TrackItem};
+use metrolist_shared::app_context::AppContext;
 use metrolist_shared::model::home_section_layout::{HomeSectionLayout, home_section_layout};
 use metrolist_shared::model::models::{
     Command, EpisodeItem, HomeSection, SongItem, Track, YTItem,
 };
 use slint::{Model, ModelRc, VecModel};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-#[derive(Default)]
 pub(crate) struct AppStore {
+    pub ctx: Arc<AppContext>,
     pub speed_dial: Mutex<Vec<Track>>,
     pub home: Mutex<Vec<Track>>,
     pub home_sections: Mutex<Vec<HomeSection>>,
@@ -28,6 +30,8 @@ pub(crate) struct AppStore {
     pub queue: Mutex<Vec<Track>>,
     pub liked_ids: Mutex<HashSet<String>>,
     pub covers: Mutex<CoverLru>,
+    pub cover_in_flight: Mutex<HashMap<String, Vec<String>>>,
+    pub cover_semaphore: Arc<tokio::sync::Semaphore>,
     pub duration: Mutex<Option<Duration>>,
     pub lyric_timestamps: Mutex<Vec<u64>>,
     pub recent_rolls: Mutex<Vec<String>>,
@@ -36,11 +40,29 @@ pub(crate) struct AppStore {
 }
 
 impl AppStore {
-    pub fn new() -> std::sync::Arc<Self> {
-        std::sync::Arc::new(Self {
+    pub fn new(ctx: Arc<AppContext>) -> Arc<Self> {
+        Arc::new(Self {
+            ctx,
+            speed_dial: Mutex::new(Vec::new()),
+            home: Mutex::new(Vec::new()),
+            home_sections: Mutex::new(Vec::new()),
+            section_raw: Mutex::new(Vec::new()),
+            section_songs: Mutex::new(Vec::new()),
+            section_req_id: AtomicU64::new(0),
+            liked: Mutex::new(Vec::new()),
+            history: Mutex::new(Vec::new()),
+            stats: Mutex::new(Vec::new()),
+            search: Mutex::new(Vec::new()),
+            queue: Mutex::new(Vec::new()),
+            liked_ids: Mutex::new(HashSet::new()),
+            covers: Mutex::new(CoverLru::default()),
+            cover_in_flight: Mutex::new(HashMap::new()),
+            cover_semaphore: Arc::new(tokio::sync::Semaphore::new(COVER_FETCH_CONCURRENCY)),
+            duration: Mutex::new(None),
+            lyric_timestamps: Mutex::new(Vec::new()),
+            recent_rolls: Mutex::new(Vec::new()),
             last_elapsed_sec: AtomicU64::new(u64::MAX),
             last_duration_sec: AtomicI64::new(-1),
-            ..Self::default()
         })
     }
 

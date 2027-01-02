@@ -1,6 +1,7 @@
 use crate::youtube::playback::playback_event::{PlaybackEventKind, PlaybackEventLevel};
-use crate::youtube::playback::playback_event_log::shared_playback_event_log;
+use crate::youtube::playback::playback_event_log::PlaybackEventLog;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InnerTubeLogLevel {
@@ -30,12 +31,26 @@ impl InnerTubeLogger for NoopInnerTubeLogger {
     fn log(&self, _event: InnerTubeLogEvent) {}
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct MetrolistInnerTubeLogger;
+#[derive(Clone)]
+pub struct MetrolistInnerTubeLogger {
+    event_log: Arc<PlaybackEventLog>,
+}
+
+impl Default for MetrolistInnerTubeLogger {
+    fn default() -> Self {
+        Self::new(Arc::new(PlaybackEventLog::new(true)))
+    }
+}
+
+impl MetrolistInnerTubeLogger {
+    pub fn new(event_log: Arc<PlaybackEventLog>) -> Self {
+        Self { event_log }
+    }
+}
 
 impl InnerTubeLogger for MetrolistInnerTubeLogger {
     fn log(&self, event: InnerTubeLogEvent) {
-        let log = shared_playback_event_log();
+        let log = &self.event_log;
         if event.tag.to_ascii_lowercase().contains("sabr") {
             let level = match event.level {
                 InnerTubeLogLevel::Debug => PlaybackEventLevel::Debug,

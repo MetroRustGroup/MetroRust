@@ -1,17 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
-
-fn time_origin() -> Instant {
-    static ORIGIN: OnceLock<Instant> = OnceLock::new();
-    *ORIGIN.get_or_init(Instant::now)
-}
-
-pub fn playback_elapsed_ms() -> u64 {
-    time_origin().elapsed().as_millis() as u64
-}
 
 fn wall_time_ms() -> u64 {
     SystemTime::now()
@@ -86,7 +76,8 @@ impl Default for CooldownState {
 
 pub struct ExtractionCooldown {
     state: Mutex<CooldownState>,
-    elapsed_ms: fn() -> u64,
+    started_at: Instant,
+    custom_elapsed_ms: Option<fn() -> u64>,
     wall_ms: fn() -> u64,
 }
 
@@ -102,7 +93,8 @@ impl ExtractionCooldown {
     pub fn new() -> Self {
         Self {
             state: Mutex::new(CooldownState::default()),
-            elapsed_ms: playback_elapsed_ms,
+            started_at: Instant::now(),
+            custom_elapsed_ms: None,
             wall_ms: wall_time_ms,
         }
     }
@@ -110,8 +102,16 @@ impl ExtractionCooldown {
     pub fn with_clocks(elapsed_ms: fn() -> u64, wall_ms: fn() -> u64) -> Self {
         Self {
             state: Mutex::new(CooldownState::default()),
-            elapsed_ms,
+            started_at: Instant::now(),
+            custom_elapsed_ms: Some(elapsed_ms),
             wall_ms,
+        }
+    }
+
+    pub fn elapsed_ms(&self) -> u64 {
+        match self.custom_elapsed_ms {
+            Some(f) => f(),
+            None => self.started_at.elapsed().as_millis() as u64,
         }
     }
 
@@ -140,7 +140,7 @@ impl ExtractionCooldown {
         if guard.revision != started_revision {
             return;
         }
-        let now = (self.elapsed_ms)();
+        let now = self.elapsed_ms();
         if now.saturating_sub(guard.last_resolve_failure_ms) >= 120_000 {
             guard.resolve_failures = 0;
         }
@@ -182,7 +182,7 @@ impl ExtractionCooldown {
 
         if matches!(status, 408 | 500 | 502 | 503 | 504) {
             if let Some(client_name) = client {
-                let now = (self.elapsed_ms)();
+                let now = self.elapsed_ms();
                 guard
                     .failed_clients
                     .retain(|_, ts| now.saturating_sub(*ts) < 30_000);
@@ -218,7 +218,7 @@ impl ExtractionCooldown {
         reason: Option<String>,
         minimum_ms: Option<u64>,
     ) {
-        let now = (self.elapsed_ms)();
+        let now = self.elapsed_ms();
         let delay = guard.backoff_ms.max(minimum_ms.unwrap_or(0));
         guard.paused_status = status;
         guard.paused_reason = reason;
@@ -230,7 +230,7 @@ impl ExtractionCooldown {
     }
 
     fn check_allowed(&self, guard: &CooldownState) -> Result<(), ExtractionDeferredError> {
-        if (self.elapsed_ms)() < guard.until_ms {
+        if self.elapsed_ms() < guard.until_ms {
             Err(self.deferred(guard))
         } else {
             Ok(())

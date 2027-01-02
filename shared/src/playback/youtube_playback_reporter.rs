@@ -1,5 +1,4 @@
-use crate::network::http_client_provider::shared_http;
-use crate::network::offline_mode_guard::ensure_allowed_by_offline_mode;
+use crate::network::http_client_provider::HttpClientProvider;
 use crate::playback::pending_youtube_playback_report_store::{
     PendingYouTubePlaybackPing, PendingYouTubePlaybackReport, PendingYouTubePlaybackReportStore,
 };
@@ -9,6 +8,7 @@ use crate::youtube::playback::playback_network_state::PlaybackNetworkStateStore;
 use crate::youtube::playback::playback_resource::PlaybackResource;
 use crate::youtube::playback::playback_tracking_data::generate_client_playback_nonce;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const REAL_SEEK_MIN_MS: u64 = 1_500;
@@ -46,19 +46,35 @@ impl ReporterSession {
 }
 
 pub struct YouTubePlaybackReporter {
+    http: HttpClientProvider,
+    network_state: Arc<PlaybackNetworkStateStore>,
+    report_store: Arc<PendingYouTubePlaybackReportStore>,
     enabled: bool,
     session: Option<ReporterSession>,
 }
 
 impl Default for YouTubePlaybackReporter {
     fn default() -> Self {
-        Self::new(true)
+        let http = HttpClientProvider::standalone();
+        let network_state = Arc::new(PlaybackNetworkStateStore::new(Arc::clone(
+            http.offline_guard(),
+        )));
+        let report_store = Arc::new(PendingYouTubePlaybackReportStore::new());
+        Self::new(true, http, network_state, report_store)
     }
 }
 
 impl YouTubePlaybackReporter {
-    pub fn new(enabled: bool) -> Self {
+    pub fn new(
+        enabled: bool,
+        http: HttpClientProvider,
+        network_state: Arc<PlaybackNetworkStateStore>,
+        report_store: Arc<PendingYouTubePlaybackReportStore>,
+    ) -> Self {
         Self {
+            http,
+            network_state,
+            report_store,
             enabled,
             session: None,
         }
@@ -128,19 +144,19 @@ impl YouTubePlaybackReporter {
                 started_at: Instant::now(),
                 segments: WatchTimeSegments::new(),
                 schedule: WatchTimeSchedule::new(Some(&[5, 10, 20, 40]), Some(40)),
-                deferred: !PlaybackNetworkStateStore::current().connected,
+                deferred: !self.network_state.current().connected,
                 last_checkpoint_ms: 0,
                 next_scheduled_flush: 0,
                 accumulating: true,
                 was_rendering: true,
-                pending_generation: PendingYouTubePlaybackReportStore::generation(),
+                pending_generation: self.report_store.generation(),
             };
             new_sess.segments.on_play(position_ms);
             let start_ping = PendingYouTubePlaybackPing::Start {
                 offset_ms: 0,
                 current_media_time_ms: position_ms,
             };
-            Self::persist_ping(&new_sess, start_ping.clone());
+            self.persist_ping(&new_sess, start_ping.clone());
             emitted.push(start_ping);
             self.session = Some(new_sess);
         }
@@ -150,7 +166,7 @@ impl YouTubePlaybackReporter {
         };
 
         if !wants_playback || !is_rendering {
-            if let Some(ping) = Self::interrupt_session(active, position_ms) {
+            if let Some(ping) = Self::interrupt_session(active, &self.report_store, position_ms) {
                 emitted.push(ping);
             }
             return emitted;
@@ -167,7 +183,8 @@ impl YouTubePlaybackReporter {
         }
         active.was_rendering = true;
 
-        if let Some(ping) = Self::flush_scheduled_watchtime(active, position_ms) {
+        if let Some(ping) = Self::flush_scheduled_watchtime(active, &self.report_store, position_ms)
+        {
             emitted.push(ping);
         }
         emitted
@@ -188,7 +205,7 @@ impl YouTubePlaybackReporter {
         active.segments.on_seek(from_position_ms, to_position_ms, keep);
         active.accumulating = keep;
         if to_position_ms.abs_diff(from_position_ms) >= REAL_SEEK_MIN_MS {
-            return Self::enqueue_watchtime(active, to_position_ms, false);
+            return Self::enqueue_watchtime(active, &self.report_store, to_position_ms, false);
         }
         None
     }
@@ -217,14 +234,19 @@ impl YouTubePlaybackReporter {
     }
 
     pub async fn dispatch_pending_pings(&self) {
-        if ensure_allowed_by_offline_mode("s.youtube.com").is_err() {
+        if self
+            .http
+            .offline_guard()
+            .ensure_allowed("s.youtube.com")
+            .is_err()
+        {
             return;
         }
         let Some(active) = &self.session else {
             return;
         };
         let report_id = active.pending_id();
-        let reports = PendingYouTubePlaybackReportStore::all();
+        let reports = self.report_store.all();
         for report in reports {
             if report.id != report_id {
                 continue;
@@ -235,15 +257,15 @@ impl YouTubePlaybackReporter {
                     PendingYouTubePlaybackPing::Watchtime { .. } => active.watchtime_url.as_deref(),
                 };
                 let Some(base_url) = target_url else {
-                    PendingYouTubePlaybackReportStore::remove_ping(&report.id, ping, true);
+                    self.report_store.remove_ping(&report.id, ping, true);
                     continue;
                 };
                 let url = build_tracking_url(base_url, &report, ping);
-                if let Ok(resp) = shared_http().get(&url).send().await {
+                if let Ok(resp) = self.http.client().get(&url).send().await {
                     if resp.status().is_success() {
-                        PendingYouTubePlaybackReportStore::remove_ping(&report.id, ping, true);
+                        self.report_store.remove_ping(&report.id, ping, true);
                     } else {
-                        PendingYouTubePlaybackReportStore::mark_retry(&report.id, now_ms());
+                        self.report_store.mark_retry(&report.id, now_ms());
                         break;
                     }
                 }
@@ -257,7 +279,7 @@ impl YouTubePlaybackReporter {
         };
         let pos = end_position_ms.unwrap_or_else(|| sess.segments.last_known_position_ms());
         let mut out = Vec::new();
-        if let Some(ping) = Self::enqueue_watchtime(&mut sess, pos, true) {
+        if let Some(ping) = Self::enqueue_watchtime(&mut sess, &self.report_store, pos, true) {
             out.push(ping);
         }
         out
@@ -265,12 +287,13 @@ impl YouTubePlaybackReporter {
 
     fn interrupt_session(
         active: &mut ReporterSession,
+        report_store: &PendingYouTubePlaybackReportStore,
         position_ms: u64,
     ) -> Option<PendingYouTubePlaybackPing> {
         let ping = if active.accumulating {
             active.segments.on_pause(position_ms);
             active.accumulating = false;
-            Self::enqueue_watchtime(active, position_ms, false)
+            Self::enqueue_watchtime(active, report_store, position_ms, false)
         } else {
             None
         };
@@ -280,13 +303,14 @@ impl YouTubePlaybackReporter {
 
     fn flush_scheduled_watchtime(
         active: &mut ReporterSession,
+        report_store: &PendingYouTubePlaybackReportStore,
         position_ms: u64,
     ) -> Option<PendingYouTubePlaybackPing> {
         let real_ms = active.real_time_ms();
         if active.deferred {
             if real_ms.saturating_sub(active.last_checkpoint_ms) >= OFFLINE_CHECKPOINT_MS {
                 active.last_checkpoint_ms = real_ms;
-                return Self::enqueue_watchtime(active, position_ms, false);
+                return Self::enqueue_watchtime(active, report_store, position_ms, false);
             }
             return None;
         }
@@ -295,7 +319,7 @@ impl YouTubePlaybackReporter {
             return None;
         }
         active.next_scheduled_flush += 1;
-        Self::enqueue_watchtime(active, position_ms, false)
+        Self::enqueue_watchtime(active, report_store, position_ms, false)
     }
 
     fn skip_overdue_flushes(active: &mut ReporterSession) {
@@ -310,6 +334,7 @@ impl YouTubePlaybackReporter {
 
     fn enqueue_watchtime(
         active: &mut ReporterSession,
+        report_store: &PendingYouTubePlaybackReportStore,
         position_ms: u64,
         is_final: bool,
     ) -> Option<PendingYouTubePlaybackPing> {
@@ -328,11 +353,19 @@ impl YouTubePlaybackReporter {
             is_final,
             segments,
         };
-        Self::persist_ping(active, ping.clone());
+        Self::persist_ping_with(report_store, active, ping.clone());
         Some(ping)
     }
 
-    fn persist_ping(active: &ReporterSession, ping: PendingYouTubePlaybackPing) {
+    fn persist_ping(&self, active: &ReporterSession, ping: PendingYouTubePlaybackPing) {
+        Self::persist_ping_with(&self.report_store, active, ping);
+    }
+
+    fn persist_ping_with(
+        report_store: &PendingYouTubePlaybackReportStore,
+        active: &ReporterSession,
+        ping: PendingYouTubePlaybackPing,
+    ) {
         let report = PendingYouTubePlaybackReport {
             id: active.pending_id(),
             account_key: active.account_key.clone(),
@@ -344,7 +377,7 @@ impl YouTubePlaybackReporter {
             attempt_count: 0,
             next_attempt_at_ms: 0,
         };
-        PendingYouTubePlaybackReportStore::append(
+        report_store.append(
             report,
             ping,
             active.pending_generation,

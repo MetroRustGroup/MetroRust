@@ -4,18 +4,12 @@ use crate::youtube::playback::playback_event::{
 use crate::youtube::playback::playback_event_buffer::PlaybackEventBuffer;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::error::Error;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_EVENTS: usize = 500;
 const DEDUP_WINDOW_MS: u64 = 1_000;
-
-static SHARED_LOG: OnceLock<PlaybackEventLog> = OnceLock::new();
-
-pub fn shared_playback_event_log() -> &'static PlaybackEventLog {
-    SHARED_LOG.get_or_init(|| PlaybackEventLog::new(true))
-}
 
 #[derive(Clone)]
 struct LastStructuredFailure {

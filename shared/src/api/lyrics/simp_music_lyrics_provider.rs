@@ -2,7 +2,7 @@ use crate::api::lyrics::ku_gou_lyrics_provider::lrc_to_mlx;
 use crate::api::lyrics::lyrics_response::{DEFAULT_LYRICS_MAX_BYTES, read_lyrics_text};
 use crate::api::lyrics::lyrics_utils::{encode_uri_component, lyrics_timing_kind};
 use crate::model::lyrics::{LyricsProviderKind, LyricsResult, LyricsTimingKind};
-use crate::network::http_client_provider::shared_http;
+use crate::network::http_client_provider::HttpClientProvider;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -32,6 +32,7 @@ fn strip_noob_credit(raw: &str) -> String {
 }
 
 pub async fn get_lyrics(
+    http: &HttpClientProvider,
     video_id: &str,
     duration_ms: Option<i64>,
 ) -> Result<Option<LyricsResult>, String> {
@@ -43,8 +44,8 @@ pub async fn get_lyrics(
         "https://api-lyrics.simpmusic.org/v1/{}",
         encode_uri_component(video_id)
     );
-    let client = shared_http();
-    let Some(body) = read_lyrics_text(&url, DEFAULT_LYRICS_MAX_BYTES, false, || {
+    let client = http.client();
+    let Some(body) = read_lyrics_text(http, &url, DEFAULT_LYRICS_MAX_BYTES, false, || {
         client
             .get(&url)
             .header("User-Agent", "SimpMusicLyrics/1.0")
