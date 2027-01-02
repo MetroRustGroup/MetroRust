@@ -604,7 +604,7 @@ impl YouTubeSource {
         let mut req = self
             .deps
             .http
-            .client()
+            .streaming_client()
             .get(stream_url)
             .header("range", "bytes=0-");
         for (k, v) in &resource.headers {

@@ -1,10 +1,11 @@
 use crate::network::bounded_response::body_as_text_limited;
 use crate::network::http_client_provider::{HttpClientProvider, extract_host};
 use crate::network::http_failure_log::{HttpFailureLogConfig, log_http_failure, log_http_response};
+use reqwest::RequestBuilder;
+use reqwest::header::RETRY_AFTER;
 use std::collections::HashSet;
 use std::fmt;
 use std::time::{Duration, Instant};
-use stream_download::http::reqwest::RequestBuilder;
 
 pub const DEFAULT_LYRICS_MAX_BYTES: usize = 1024 * 1024; // 1 MiB
 const MAX_RETRY_DELAY_SECS: u64 = 5;
@@ -193,7 +194,7 @@ where
             }
             let retry_after_ms = resp
                 .headers()
-                .get(stream_download::http::reqwest::header::RETRY_AFTER)
+                .get(RETRY_AFTER)
                 .and_then(|v| v.to_str().ok())
                 .map(parse_retry_after_ms)
                 .transpose()?

@@ -1,6 +1,6 @@
 use crate::network::network_error::NetworkError;
-use stream_download::http::reqwest::header::HeaderMap;
-use stream_download::http::reqwest::{RequestBuilder, Response};
+use reqwest::header::{CONTENT_LENGTH, HeaderMap};
+use reqwest::{RequestBuilder, Response};
 
 /// Default upper cap for bounded HTTP responses (16 MiB).
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
@@ -27,7 +27,7 @@ pub async fn body_as_bytes_limited(
 
     if let Some(len) = response
         .headers()
-        .get(stream_download::http::reqwest::header::CONTENT_LENGTH)
+        .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.trim().parse::<usize>().ok())
     {

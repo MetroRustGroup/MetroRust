@@ -6,5 +6,5 @@ pub enum NetworkError {
     #[error("Response size cap (max_bytes) must be positive")]
     InvalidBufferLimit,
     #[error("HTTP request failed: {0}")]
-    Transport(#[from] stream_download::http::reqwest::Error),
+    Transport(#[from] reqwest::Error),
 }

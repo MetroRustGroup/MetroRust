@@ -4,22 +4,48 @@ use crate::network::http_failure_log::{
     log_http_response,
 };
 use crate::network::offline_mode_guard::OfflineModeGuard;
+use reqwest::{Client as ReqwestClient, ClientBuilder};
 use std::sync::Arc;
-use stream_download::http::reqwest::Client as ReqwestClient;
+use std::time::Duration;
 
-/// Creates a configured HTTP client for MetroRust shared networking.
-pub fn create_http_client() -> ReqwestClient {
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(20);
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub const DEFAULT_STREAM_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Returns a preconfigured HTTP client builder with connect/read timeouts and connection pooling.
+pub fn http_client_builder(max_idle_per_host: usize, read_timeout: Duration) -> ClientBuilder {
     ReqwestClient::builder()
-        .pool_max_idle_per_host(6)
+        .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+        .read_timeout(read_timeout)
+        .pool_max_idle_per_host(max_idle_per_host)
         .tcp_nodelay(true)
-        .build()
-        .unwrap_or_else(|_| ReqwestClient::new())
 }
 
-/// Owns the connection-pooled HTTP client alongside the shared offline guard and event logger.
+pub fn build_http_client(builder: ClientBuilder) -> ReqwestClient {
+    builder.build().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "Failed to build configured ReqwestClient, using default");
+        ReqwestClient::new()
+    })
+}
+
+/// Creates a configured HTTP client for MetroRust API/metadata networking.
+pub fn create_http_client() -> ReqwestClient {
+    build_http_client(
+        http_client_builder(6, DEFAULT_READ_TIMEOUT).timeout(DEFAULT_REQUEST_TIMEOUT),
+    )
+}
+
+/// Creates a configured HTTP client for long-lived audio stream downloads (chunk read timeout, no short total deadline).
+pub fn create_streaming_http_client() -> ReqwestClient {
+    build_http_client(http_client_builder(6, DEFAULT_STREAM_READ_TIMEOUT))
+}
+
+/// Owns the connection-pooled HTTP clients alongside the shared offline guard and event logger.
 #[derive(Clone)]
 pub struct HttpClientProvider {
     client: ReqwestClient,
+    streaming_client: ReqwestClient,
     offline_guard: Arc<OfflineModeGuard>,
     event_logger: Arc<dyn HttpEventLogger>,
 }
@@ -31,6 +57,7 @@ impl HttpClientProvider {
     ) -> Self {
         Self {
             client: create_http_client(),
+            streaming_client: create_streaming_http_client(),
             offline_guard,
             event_logger,
         }
@@ -46,6 +73,10 @@ impl HttpClientProvider {
 
     pub fn client(&self) -> &ReqwestClient {
         &self.client
+    }
+
+    pub fn streaming_client(&self) -> &ReqwestClient {
+        &self.streaming_client
     }
 
     pub fn offline_guard(&self) -> &Arc<OfflineModeGuard> {

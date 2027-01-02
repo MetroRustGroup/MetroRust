@@ -7,10 +7,10 @@ description = "Shared Metrolist core engine, YouTube extraction, playback, model
 
 [dependencies]
 innertube-rs = "0.15.0"
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "cookies", "gzip", "brotli", "rustls-tls", "http2"] }
 rodio = "0.23"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-stream-download = "0.25.2"
 thiserror = "2.0.27"
 tokio = { version = "1.55.1", features = ["full"] }
 tracing = "0.1.45"

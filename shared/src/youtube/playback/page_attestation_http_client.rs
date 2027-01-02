@@ -1,11 +1,11 @@
 use crate::network::bounded_response::{DEFAULT_MAX_RESPONSE_BYTES, body_as_text_limited};
-use crate::network::http_client_provider::extract_host;
+use crate::network::http_client_provider::{build_http_client, extract_host, http_client_builder};
 use crate::network::http_failure_log::{HttpFailureLogConfig, log_http_failure, log_http_response};
 use crate::network::offline_mode_guard::OfflineModeGuard;
 use crate::youtube::playback::playback_event_log::PlaybackEventLog;
+use reqwest::{Client as ReqwestClient, redirect::Policy};
 use std::sync::Arc;
 use std::time::Duration;
-use stream_download::http::reqwest::{Client as ReqwestClient, redirect::Policy};
 
 /// Cookie-less HTTP client for page attestation requests, respecting offline mode
 /// and failure logging without following redirects.
@@ -30,13 +30,12 @@ impl PageAttestationHttpClient {
         offline_guard: Arc<OfflineModeGuard>,
         event_log: Arc<PlaybackEventLog>,
     ) -> Self {
-        let client = ReqwestClient::builder()
-            .redirect(Policy::none())
-            .timeout(Duration::from_secs(10))
-            .pool_max_idle_per_host(4)
-            .tcp_nodelay(true)
-            .build()
-            .unwrap_or_else(|_| ReqwestClient::new());
+        let attestation_timeout = Duration::from_secs(10);
+        let client = build_http_client(
+            http_client_builder(4, attestation_timeout)
+                .redirect(Policy::none())
+                .timeout(attestation_timeout),
+        );
         Self {
             client,
             offline_guard,
