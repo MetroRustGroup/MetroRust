@@ -1,0 +1,539 @@
+use crate::cover_art::{
+    CachedCover, CoverLru, DynamicPalette, apply_palette, ensure_cover_effects, rgba_to_slint_image,
+};
+use crate::{AppWindow, HomeCardUi, HomeShelfUi, TrackItem};
+use metrolist_shared::model::home_section_layout::{HomeSectionLayout, home_section_layout};
+use metrolist_shared::model::models::{
+    Command, EpisodeItem, HomeSection, SongItem, Track, YTItem,
+};
+use slint::{Model, ModelRc, VecModel};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+#[derive(Default)]
+pub(crate) struct AppStore {
+    pub speed_dial: Mutex<Vec<Track>>,
+    pub home: Mutex<Vec<Track>>,
+    pub home_sections: Mutex<Vec<HomeSection>>,
+    pub section_raw: Mutex<Vec<YTItem>>,
+    pub section_songs: Mutex<Vec<Track>>,
+    pub section_req_id: AtomicU64,
+    pub liked: Mutex<Vec<Track>>,
+    pub history: Mutex<Vec<Track>>,
+    pub stats: Mutex<Vec<Track>>,
+    pub search: Mutex<Vec<Track>>,
+    pub queue: Mutex<Vec<Track>>,
+    pub liked_ids: Mutex<HashSet<String>>,
+    pub covers: Mutex<CoverLru>,
+    pub duration: Mutex<Option<Duration>>,
+    pub lyric_timestamps: Mutex<Vec<u64>>,
+    pub recent_rolls: Mutex<Vec<String>>,
+    pub last_elapsed_sec: AtomicU64,
+    pub last_duration_sec: AtomicI64,
+}
+
+impl AppStore {
+    pub fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            last_elapsed_sec: AtomicU64::new(u64::MAX),
+            last_duration_sec: AtomicI64::new(-1),
+            ..Self::default()
+        })
+    }
+
+    pub fn next_section_req(&self) -> u64 {
+        self.section_req_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn find_track(&self, video_id: &str) -> Option<Track> {
+        for list in [
+            &self.speed_dial,
+            &self.home,
+            &self.liked,
+            &self.history,
+            &self.search,
+            &self.queue,
+            &self.stats,
+            &self.section_songs,
+        ] {
+            if let Ok(g) = list.lock()
+                && let Some(t) = g.iter().find(|t| t.video_id == video_id)
+            {
+                return Some(t.clone());
+            }
+        }
+        if let Ok(sections) = self.home_sections.lock() {
+            for sec in sections.iter() {
+                for it in &sec.items {
+                    match it {
+                        YTItem::Song(s) if s.id == video_id => return Some(s.to_track()),
+                        YTItem::Episode(ep) if ep.id == video_id => {
+                            return Some(episode_to_track(ep));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn find_thumbnail_url(&self, id: &str) -> Option<String> {
+        if id.is_empty() {
+            return None;
+        }
+        if let Ok(g) = self.covers.lock()
+            && let Some(u) = g.url_for_id(id)
+        {
+            return Some(u.to_string());
+        }
+        if let Ok(sections) = self.home_sections.lock() {
+            for sec in sections.iter() {
+                for it in &sec.items {
+                    let (item_id, thumb) = yt_item_id_and_thumb(it);
+                    if item_id == id
+                        && let Some(u) = thumb.filter(|u| u.trim().starts_with("http"))
+                    {
+                        return Some(u.to_string());
+                    }
+                }
+            }
+        }
+        if let Ok(raw) = self.section_raw.lock() {
+            for it in raw.iter() {
+                let (item_id, thumb) = yt_item_id_and_thumb(it);
+                if item_id == id
+                    && let Some(u) = thumb.filter(|u| u.trim().starts_with("http"))
+                {
+                    return Some(u.to_string());
+                }
+            }
+        }
+        for list in [
+            &self.speed_dial,
+            &self.home,
+            &self.liked,
+            &self.history,
+            &self.search,
+            &self.queue,
+            &self.stats,
+            &self.section_songs,
+        ] {
+            if let Ok(g) = list.lock()
+                && let Some(u) = g
+                    .iter()
+                    .find(|t| t.video_id == id)
+                    .and_then(|t| t.thumbnail_url.as_deref())
+                    .filter(|u| u.trim().starts_with("http"))
+            {
+                return Some(u.to_string());
+            }
+        }
+        None
+    }
+
+    pub fn resolve_track_thumbnail_url(&self, video_id: &str, url: Option<&str>) -> Option<String> {
+        if let Some(u) = url.map(str::trim).filter(|u| u.starts_with("http")) {
+            return Some(u.to_string());
+        }
+        if let Some(found) = self.find_thumbnail_url(video_id) {
+            return Some(found);
+        }
+        (!video_id.is_empty()).then(|| format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"))
+    }
+}
+
+pub(crate) fn format_duration(d: Duration) -> String {
+    let secs = d.as_secs();
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+pub(crate) fn yt_item_id_and_thumb(it: &YTItem) -> (&str, Option<&str>) {
+    match it {
+        YTItem::Song(s) => (&s.id, s.thumbnail_url.as_deref()),
+        YTItem::Album(a) => (&a.id, a.thumbnail.as_deref()),
+        YTItem::Artist(ar) => (&ar.id, ar.thumbnail.as_deref()),
+        YTItem::Playlist(p) => (&p.id, p.thumbnail.as_deref()),
+        YTItem::Podcast(pod) => (&pod.id, pod.thumbnail.as_deref()),
+        YTItem::Episode(ep) => (&ep.id, ep.thumbnail.as_deref()),
+        YTItem::Browse(b) => (&b.id, b.thumbnail.as_deref()),
+    }
+}
+
+pub(crate) fn shelf_key(idx: usize, sec: &HomeSection) -> String {
+    sec.header_browse_id
+        .clone()
+        .unwrap_or_else(|| format!("shelf:{idx}:{}", sec.title))
+}
+
+pub(crate) fn episode_to_track(ep: &EpisodeItem) -> Track {
+    Track {
+        video_id: ep.id.clone(),
+        title: ep.title.clone(),
+        artist: ep
+            .author
+            .as_ref()
+            .map(|a| a.name.clone())
+            .or_else(|| ep.subtitle.clone())
+            .unwrap_or_default(),
+        duration: ep.duration.map(Duration::from_secs),
+        thumbnail_url: ep.thumbnail.clone(),
+    }
+}
+
+pub(crate) fn to_ui_items(tracks: &[Track], store: &AppStore) -> Vec<TrackItem> {
+    let covers = store.covers.lock().ok();
+    let liked = store.liked_ids.lock().ok();
+    tracks
+        .iter()
+        .map(|t| {
+            let cover = t
+                .thumbnail_url
+                .as_deref()
+                .and_then(|u| covers.as_ref()?.get(u))
+                .map(|c| rgba_to_slint_image(&c.rgba));
+            TrackItem {
+                video_id: t.video_id.clone().into(),
+                title: t.title.clone().into(),
+                artist: t.artist.clone().into(),
+                duration: t.duration.map(format_duration).unwrap_or_default().into(),
+                has_cover: cover.is_some(),
+                cover: cover.unwrap_or_default(),
+                is_liked: liked.as_ref().is_some_and(|s| s.contains(&t.video_id)),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn yt_items_to_cards(
+    items: &[YTItem],
+    store: &AppStore,
+) -> (Vec<HomeCardUi>, Vec<(String, String)>) {
+    let covers = store.covers.lock().ok();
+    let liked = store.liked_ids.lock().ok();
+    let mut cover_requests = Vec::new();
+    let mut cards = Vec::with_capacity(items.len());
+
+    for it in items {
+        let (id, title, subtitle, kind, params, thumb, is_explicit) = match it {
+            YTItem::Song(s) => (
+                s.id.as_str(),
+                s.title.as_str(),
+                s.artist.clone(),
+                if s.is_video_song() { "video" } else { "song" },
+                s.endpoint_params.as_deref().unwrap_or(""),
+                s.thumbnail_url.as_deref(),
+                s.is_explicit,
+            ),
+            YTItem::Album(a) => (
+                a.id.as_str(),
+                a.title.as_str(),
+                a.artists
+                    .iter()
+                    .map(|ar| ar.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                "album",
+                "",
+                a.thumbnail.as_deref(),
+                a.is_explicit,
+            ),
+            YTItem::Artist(ar) => (
+                ar.id.as_str(),
+                ar.title.as_str(),
+                ar.monthly_listeners.clone().unwrap_or_default(),
+                "artist",
+                "",
+                ar.thumbnail.as_deref(),
+                false,
+            ),
+            YTItem::Playlist(p) => (
+                p.id.as_str(),
+                p.title.as_str(),
+                p.author
+                    .clone()
+                    .or_else(|| p.song_count.clone())
+                    .unwrap_or_default(),
+                "playlist",
+                "",
+                p.thumbnail.as_deref(),
+                false,
+            ),
+            YTItem::Podcast(pod) => (
+                pod.id.as_str(),
+                pod.title.as_str(),
+                pod.author.clone().unwrap_or_default(),
+                "podcast",
+                "",
+                pod.thumbnail.as_deref(),
+                false,
+            ),
+            YTItem::Episode(ep) => (
+                ep.id.as_str(),
+                ep.title.as_str(),
+                ep.subtitle.clone().unwrap_or_default(),
+                "episode",
+                "",
+                ep.thumbnail.as_deref(),
+                false,
+            ),
+            YTItem::Browse(b) => (
+                b.id.as_str(),
+                b.title.as_str(),
+                b.subtitle.clone().unwrap_or_default(),
+                "browse",
+                b.params.as_deref().unwrap_or(""),
+                b.thumbnail.as_deref(),
+                false,
+            ),
+        };
+
+        let cover = thumb
+            .and_then(|u| covers.as_ref()?.get(u))
+            .map(|c| rgba_to_slint_image(&c.rgba));
+        if cover.is_none()
+            && let Some(url) = thumb
+        {
+            cover_requests.push((id.to_string(), url.to_string()));
+        }
+
+        cards.push(HomeCardUi {
+            id: id.into(),
+            title: title.into(),
+            subtitle: subtitle.into(),
+            kind: kind.into(),
+            params: params.into(),
+            has_cover: cover.is_some(),
+            cover: cover.unwrap_or_default(),
+            is_liked: liked.as_ref().is_some_and(|s| s.contains(id)),
+            is_explicit,
+        });
+    }
+    (cards, cover_requests)
+}
+
+pub(crate) fn yt_items_to_tracks(items: &[YTItem]) -> Vec<Track> {
+    items
+        .iter()
+        .filter_map(|it| match it {
+            YTItem::Song(s) => Some(s.to_track()),
+            YTItem::Episode(ep) => Some(episode_to_track(ep)),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn apply_home_section_yt_items(
+    ui: &AppWindow,
+    title: &str,
+    items: &[YTItem],
+    store: &AppStore,
+) -> Vec<(String, String)> {
+    let layout = if !items.is_empty() && items.iter().all(|it| matches!(it, YTItem::Browse(_))) {
+        3
+    } else {
+        match home_section_layout(items) {
+            HomeSectionLayout::List => 0,
+            HomeSectionLayout::Grid => 1,
+            HomeSectionLayout::Videos => 2,
+        }
+    };
+    let tracks = yt_items_to_tracks(items);
+    let show_play_shuffle = !tracks.is_empty()
+        && items
+            .iter()
+            .all(|it| matches!(it, YTItem::Song(_) | YTItem::Episode(_)));
+    let ui_tracks = to_ui_items(&tracks, store);
+    let (cards, cover_requests) = yt_items_to_cards(items, store);
+
+    if let Ok(mut g) = store.section_raw.lock() {
+        *g = items.to_vec();
+    }
+    if let Ok(mut g) = store.section_songs.lock() {
+        *g = tracks;
+    }
+
+    ui.set_home_section_title(title.into());
+    ui.set_home_section_layout(layout);
+    ui.set_home_section_show_play_shuffle(show_play_shuffle);
+    ui.set_home_section_tracks(ModelRc::new(VecModel::from(ui_tracks)));
+    ui.set_home_section_cards(ModelRc::new(VecModel::from(cards)));
+    ui.set_home_section_open(true);
+    cover_requests
+}
+
+pub(crate) fn apply_home_section_tracks(
+    ui: &AppWindow,
+    title: &str,
+    tracks: &[Track],
+    store: &AppStore,
+) {
+    let raw_items: Vec<YTItem> = tracks
+        .iter()
+        .map(|t| YTItem::Song(SongItem::from_track(t)))
+        .collect();
+    let ui_tracks = to_ui_items(tracks, store);
+    if let Ok(mut g) = store.section_raw.lock() {
+        *g = raw_items;
+    }
+    if let Ok(mut g) = store.section_songs.lock() {
+        *g = tracks.to_vec();
+    }
+    ui.set_home_section_title(title.into());
+    ui.set_home_section_layout(0);
+    ui.set_home_section_show_play_shuffle(!tracks.is_empty());
+    ui.set_home_section_loading(false);
+    ui.set_home_section_tracks(ModelRc::new(VecModel::from(ui_tracks)));
+    ui.set_home_section_cards(ModelRc::new(VecModel::from(Vec::<HomeCardUi>::new())));
+    ui.set_home_section_open(true);
+}
+
+/// Maps parsed `HomeSection`s to `HomeShelfUi` matching Metrolist's `HomeShelfBuilder.kt` 1:1.
+pub(crate) fn to_home_shelf_ui(sections: &[HomeSection], store: &AppStore) -> Vec<HomeShelfUi> {
+    let mut shelves_ui = Vec::with_capacity(sections.len());
+    for (idx, sec) in sections.iter().enumerate() {
+        let all_browse = sec.items.iter().all(|it| matches!(it, YTItem::Browse(_)));
+        let all_videos = sec
+            .items
+            .iter()
+            .all(|it| matches!(it, YTItem::Song(s) if s.is_video_song()));
+        let is_forgotten = sec
+            .browse_id
+            .as_deref()
+            .is_some_and(|b| b.starts_with("FEmusic_forgotten_favorites"))
+            || sec.title.eq_ignore_ascii_case("forgotten favorites");
+        let is_quick_picks = sec.title.eq_ignore_ascii_case("quick picks");
+        let rows = sec.num_items_per_column.unwrap_or(if is_quick_picks {
+            4
+        } else if sec.is_multi_row {
+            2
+        } else {
+            1
+        });
+        let use_two_row_cards = rows == 2 && !sec.is_responsive_list;
+
+        let style = if all_browse {
+            3 // Moods & Genres 4-row pills
+        } else if !sec.is_responsive_list && all_videos {
+            2 // 16:9 Video Shelf
+        } else if is_forgotten {
+            0 // Forgotten Favorites -> square carousel
+        } else if sec.is_responsive_list
+            || is_quick_picks
+            || (sec.is_multi_row && !use_two_row_cards)
+        {
+            1 // Horizontal 4-row compact Song Gallery
+        } else if sec.is_list_style {
+            4 // Vertical Song List (musicShelfRenderer)
+        } else {
+            0 // Standard / Similar / Album Carousel
+        };
+
+        let header_art = sec
+            .thumbnail
+            .as_deref()
+            .and_then(|u| store.covers.lock().ok()?.get(u).map(|c| rgba_to_slint_image(&c.rgba)));
+        let (cards, _) = yt_items_to_cards(&sec.items, store);
+
+        shelves_ui.push(HomeShelfUi {
+            key: shelf_key(idx, sec).into(),
+            title: sec.title.clone().into(),
+            label: sec.subtitle.clone().unwrap_or_default().into(),
+            browse_id: sec.browse_id.clone().unwrap_or_default().into(),
+            params: sec.params.clone().unwrap_or_default().into(),
+            style,
+            has_header_art: header_art.is_some(),
+            header_art: header_art.unwrap_or_default(),
+            header_artist: sec
+                .header_browse_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("UC")),
+            can_play_all: is_quick_picks,
+            items: ModelRc::new(VecModel::from(cards)),
+        });
+    }
+    shelves_ui
+}
+
+pub(crate) fn patch_tracks_liked(model_rc: ModelRc<TrackItem>, liked: &HashSet<String>) {
+    let Some(model) = model_rc.as_any().downcast_ref::<VecModel<TrackItem>>() else {
+        return;
+    };
+    for i in 0..model.row_count() {
+        if let Some(mut item) = model.row_data(i) {
+            let should_like = liked.contains(item.video_id.as_str());
+            if item.is_liked != should_like {
+                item.is_liked = should_like;
+                model.set_row_data(i, item);
+            }
+        }
+    }
+}
+
+pub(crate) fn patch_cards_liked(model_rc: ModelRc<HomeCardUi>, liked: &HashSet<String>) {
+    let Some(cards) = model_rc.as_any().downcast_ref::<VecModel<HomeCardUi>>() else {
+        return;
+    };
+    for c in 0..cards.row_count() {
+        if let Some(mut card) = cards.row_data(c) {
+            let should_like = liked.contains(card.id.as_str());
+            if card.is_liked != should_like {
+                card.is_liked = should_like;
+                cards.set_row_data(c, card);
+            }
+        }
+    }
+}
+
+pub(crate) fn patch_home_shelves_liked(model_rc: ModelRc<HomeShelfUi>, liked: &HashSet<String>) {
+    let Some(shelves) = model_rc.as_any().downcast_ref::<VecModel<HomeShelfUi>>() else {
+        return;
+    };
+    for s in 0..shelves.row_count() {
+        if let Some(shelf) = shelves.row_data(s) {
+            patch_cards_liked(shelf.items, liked);
+        }
+    }
+}
+
+pub(crate) fn apply_now_playing_cover_from_cache(
+    ui: &AppWindow,
+    store: &AppStore,
+    song_id: &str,
+    resolved_url: Option<&str>,
+) {
+    let cached = store.covers.lock().ok().and_then(|g| {
+        resolved_url
+            .and_then(|u| g.get(u).cloned().map(|c| (u.to_string(), c)))
+            .or_else(|| g.get_by_id(song_id).map(|(u, c)| (u.to_string(), c.clone())))
+    });
+    if let Some((cache_key, cover)) = cached {
+        let (blurred, palette): (std::sync::Arc<_>, DynamicPalette) =
+            ensure_cover_effects(store, Some(&cache_key), cover.clone());
+        let cover_ref: &CachedCover = &cover;
+        ui.set_now_playing_cover(rgba_to_slint_image(&cover_ref.rgba));
+        ui.set_now_playing_blurred_cover(rgba_to_slint_image(&blurred));
+        ui.set_has_now_playing_cover(true);
+        apply_palette(ui, palette);
+    } else {
+        ui.set_has_now_playing_cover(false);
+        apply_palette(ui, DynamicPalette::default());
+    }
+}
+
+pub(crate) fn send_indexed_track(
+    list: &Mutex<Vec<Track>>,
+    idx: i32,
+    tx: &mpsc::UnboundedSender<Command>,
+    make_cmd: fn(Track) -> Command,
+) {
+    if let Ok(i) = usize::try_from(idx)
+        && let Ok(g) = list.lock()
+        && let Some(t) = g.get(i).cloned()
+    {
+        let _ = tx.send(make_cmd(t));
+    }
+}

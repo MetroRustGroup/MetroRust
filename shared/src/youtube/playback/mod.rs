@@ -1,6 +1,7 @@
 pub mod cached_playback_metadata;
 pub mod default_stream_resolver;
 pub mod extraction_cooldown;
+pub mod hls_playlist;
 pub mod local_audio_source;
 pub mod metrolist_player_config_repository;
 pub mod page_attestation_http_client;

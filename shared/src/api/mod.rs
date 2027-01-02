@@ -4,6 +4,7 @@ pub mod lyrics;
 pub mod musicvideo;
 pub mod teal;
 pub mod artist_songs;
+pub mod audio_stream_cache;
 pub mod browse_continuation_pager;
 pub mod browse_page_loader;
 pub mod continuation_pager;
