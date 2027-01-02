@@ -898,7 +898,11 @@ async fn engine_loop(
                     }
                     Command::Quit => {
                         state.stop_playback(&audio, false);
-                        let _ = tokio::task::spawn_blocking(|| {
+                        let writer = state.library.take_writer();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Some(w) = writer {
+                                w.flush(Duration::from_secs(2));
+                            }
                             crate::storage::flush_pending_writes(Duration::from_secs(2));
                         })
                         .await;
@@ -1738,7 +1742,11 @@ async fn engine_loop(
                     }
                     Command::Quit => {
                         state.stop_playback(&audio, false);
-                        let _ = tokio::task::spawn_blocking(|| {
+                        let writer = state.library.take_writer();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Some(w) = writer {
+                                w.flush(Duration::from_secs(2));
+                            }
                             crate::storage::flush_pending_writes(Duration::from_secs(2));
                         })
                         .await;

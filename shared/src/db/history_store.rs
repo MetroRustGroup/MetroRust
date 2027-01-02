@@ -1,20 +1,13 @@
+use crate::db::library_db::{
+    DbMutation, HistoryEntry, LoadedLibraryState, SqliteWriter, StoredTrack,
+    legacy_library_json_path, library_db_path, open_and_load,
+};
 use crate::model::models::Track;
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const MAX_STORED_HISTORY: usize = 200;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct StoredTrack {
-    video_id: String,
-    title: String,
-    artist: String,
-    duration_ms: Option<u64>,
-    thumbnail_url: Option<String>,
-}
+pub use crate::model::stats::{ArtistStat, LibraryStats, StatisticsPeriod, TrackStat};
 
 impl From<&Track> for StoredTrack {
     fn from(t: &Track) -> Self {
@@ -64,45 +57,53 @@ impl StoredTrack {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct HistoryEntry {
-    track: StoredTrack,
-    played_at_secs: u64,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct LibraryData {
-    #[serde(default)]
-    liked: Vec<StoredTrack>,
-    #[serde(default)]
-    history: Vec<HistoryEntry>,
-    #[serde(default)]
-    play_counts: HashMap<String, u32>,
-    #[serde(default)]
-    tracks: HashMap<String, StoredTrack>,
-}
-
 pub struct LocalLibrary {
-    path: PathBuf,
-    data: LibraryData,
+    data: LoadedLibraryState,
+    writer: Option<SqliteWriter>,
 }
 
 impl LocalLibrary {
+    /// Opens `library.db` (migrating any legacy `library.json` once) and loads indexed state.
     pub fn load() -> Self {
-        let path = library_file_path();
-        let data = fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<LibraryData>(&raw).ok())
-            .unwrap_or_default();
-
-        Self { path, data }
+        Self::load_at(&library_db_path(), Some(&legacy_library_json_path()))
     }
 
-    fn save(&self) {
-        let Ok(json) = serde_json::to_vec_pretty(&self.data) else {
-            return;
-        };
-        crate::storage::enqueue_atomic_write(self.path.clone(), json);
+    /// Opens a specific SQLite library database path, optionally importing a legacy JSON file.
+    pub fn load_at(db_path: &Path, legacy_json_path: Option<&Path>) -> Self {
+        match open_and_load(db_path, legacy_json_path) {
+            Ok((data, conn)) => Self {
+                data,
+                writer: Some(SqliteWriter::spawn(conn)),
+            },
+            Err(err) => {
+                tracing::error!(
+                    error = %err,
+                    path = %db_path.display(),
+                    "Failed to open SQLite library; falling back to in-memory library"
+                );
+                Self {
+                    data: LoadedLibraryState::default(),
+                    writer: None,
+                }
+            }
+        }
+    }
+
+    /// Waits up to `timeout` for queued SQLite writes to commit.
+    pub fn flush(&self, timeout: Duration) {
+        if let Some(writer) = &self.writer {
+            writer.flush(timeout);
+        }
+    }
+
+    pub(crate) fn take_writer(&mut self) -> Option<SqliteWriter> {
+        self.writer.take()
+    }
+
+    fn emit_mutation(&self, mutation: DbMutation) {
+        if let Some(writer) = &self.writer {
+            writer.send(mutation);
+        }
     }
 
     fn upsert_track(&mut self, track: &Track) -> bool {
@@ -136,27 +137,38 @@ impl LocalLibrary {
             .cloned()
             .unwrap_or_else(|| StoredTrack::from(track));
 
-        // Avoid spamming consecutive duplicates when restarting the same song
-        if let Some(first) = self.data.history.first_mut() {
-            if first.track.video_id == track.video_id {
-                first.track = stored;
-                first.played_at_secs = now;
-                self.save();
-                return;
-            }
+        // Avoid spamming consecutive duplicates when restarting the same song.
+        if let Some(first) = self.data.history.first_mut()
+            && first.track.video_id == track.video_id
+        {
+            let sort_order = first.sort_order;
+            first.track = stored.clone();
+            first.played_at_secs = now;
+            self.emit_mutation(DbMutation::RecordPlay {
+                track: stored,
+                played_at_secs: now,
+                sort_order,
+                replace_head: true,
+            });
+            return;
         }
 
+        self.data.min_history_order -= 1;
+        let sort_order = self.data.min_history_order;
         self.data.history.insert(
             0,
             HistoryEntry {
-                track: stored,
+                track: stored.clone(),
                 played_at_secs: now,
+                sort_order,
             },
         );
-        if self.data.history.len() > MAX_STORED_HISTORY {
-            self.data.history.truncate(MAX_STORED_HISTORY);
-        }
-        self.save();
+        self.emit_mutation(DbMutation::RecordPlay {
+            track: stored,
+            played_at_secs: now,
+            sort_order,
+            replace_head: false,
+        });
     }
 
     pub fn update_track_metadata(&mut self, track: &Track) -> bool {
@@ -175,7 +187,13 @@ impl LocalLibrary {
             }
         }
         if changed {
-            self.save();
+            let stored = self
+                .data
+                .tracks
+                .get(&track.video_id)
+                .cloned()
+                .unwrap_or_else(|| StoredTrack::from(track));
+            self.emit_mutation(DbMutation::UpdateTrackMetadata { track: stored });
         }
         changed
     }
@@ -187,8 +205,12 @@ impl LocalLibrary {
             .iter()
             .position(|t| t.video_id == track.video_id)
         {
-            self.data.liked.remove(pos);
-            self.save();
+            let removed = self.data.liked.remove(pos);
+            self.emit_mutation(DbMutation::SetLiked {
+                track: removed,
+                liked: false,
+                sort_order: None,
+            });
             false
         } else {
             self.upsert_track(track);
@@ -198,8 +220,14 @@ impl LocalLibrary {
                 .get(&track.video_id)
                 .cloned()
                 .unwrap_or_else(|| StoredTrack::from(track));
-            self.data.liked.insert(0, stored);
-            self.save();
+            self.data.min_liked_order -= 1;
+            let sort_order = self.data.min_liked_order;
+            self.data.liked.insert(0, stored.clone());
+            self.emit_mutation(DbMutation::SetLiked {
+                track: stored,
+                liked: true,
+                sort_order: Some(sort_order),
+            });
             true
         }
     }
@@ -207,7 +235,9 @@ impl LocalLibrary {
     pub fn clear_history(&mut self) {
         if !self.data.history.is_empty() {
             self.data.history.clear();
-            self.save();
+            self.data.min_history_order = 0;
+            self.data.max_history_order = 0;
+            self.emit_mutation(DbMutation::ClearHistory);
         }
     }
 
@@ -227,12 +257,21 @@ impl LocalLibrary {
             }
         }
         if !new_items.is_empty() {
+            let count = new_items.len() as i64;
+            let base_order = self.data.min_liked_order - count;
+            self.data.min_liked_order = base_order;
+            let db_entries: Vec<(StoredTrack, i64)> = new_items
+                .iter()
+                .enumerate()
+                .map(|(idx, t)| (t.clone(), base_order + idx as i64))
+                .collect();
+
             let mut merged = new_items;
             merged.extend(self.data.liked.drain(..));
             self.data.liked = merged;
-        }
-        if added > 0 {
-            self.save();
+            self.emit_mutation(DbMutation::MergeRemoteLiked {
+                entries: db_entries,
+            });
         }
         added
     }
@@ -247,24 +286,33 @@ impl LocalLibrary {
             .collect();
         let base_ts = now_unix_secs();
         let mut added = 0usize;
+        let mut upserts = Vec::new();
+        let mut db_entries = Vec::new();
         for (i, track) in remote.iter().enumerate() {
             if track.video_id.is_empty() {
                 continue;
             }
             self.upsert_track(track);
+            let stored = StoredTrack::from(track);
             if !existing.contains(&track.video_id) {
-                self.data.history.push(HistoryEntry {
-                    track: StoredTrack::from(track),
+                self.data.max_history_order += 1;
+                let entry = HistoryEntry {
+                    track: stored.clone(),
                     played_at_secs: base_ts.saturating_sub((i as u64 + 1) * 60),
-                });
+                    sort_order: self.data.max_history_order,
+                };
+                self.data.history.push(entry.clone());
+                db_entries.push(entry);
                 added += 1;
+            } else {
+                upserts.push(stored);
             }
         }
-        if self.data.history.len() > MAX_STORED_HISTORY {
-            self.data.history.truncate(MAX_STORED_HISTORY);
-        }
-        if added > 0 {
-            self.save();
+        if added > 0 || !upserts.is_empty() {
+            self.emit_mutation(DbMutation::MergeRemoteHistory {
+                upserts,
+                entries: db_entries,
+            });
         }
         added
     }
@@ -365,7 +413,7 @@ impl LocalLibrary {
                 }
             }
         } else {
-            // ALL time uses cumulative play_counts so older plays beyond MAX_STORED_HISTORY still count.
+            // ALL time uses cumulative play_counts so older plays beyond history remain accurate.
             for (id, &plays) in &self.data.play_counts {
                 if plays == 0 {
                     continue;
@@ -431,12 +479,6 @@ impl LocalLibrary {
     }
 }
 
-pub use crate::model::stats::{ArtistStat, LibraryStats, StatisticsPeriod, TrackStat};
-
-fn library_file_path() -> PathBuf {
-    crate::storage::app_data_dir().join("library.json")
-}
-
 fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -447,6 +489,22 @@ fn now_unix_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn unique_temp_dir(label: &str) -> std::path::PathBuf {
+        static NONCE: AtomicU64 = AtomicU64::new(1);
+        let id = NONCE.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "metrorust_sqlite_test_{}_{}_{}",
+            label,
+            std::process::id(),
+            id
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn compute_stats_aggregates_all_time_and_recent_periods() {
@@ -458,16 +516,17 @@ mod tests {
             duration_ms: Some(180_000),
             thumbnail_url: None,
         };
-        let mut data = LibraryData::default();
+        let mut data = LoadedLibraryState::default();
         data.tracks.insert("v1".into(), t1.clone());
         data.play_counts.insert("v1".into(), 5);
         data.history.push(HistoryEntry {
             track: t1,
             played_at_secs: now - 60,
+            sort_order: 0,
         });
         let lib = LocalLibrary {
-            path: std::env::temp_dir().join("metrorust_stats_test.json"),
             data,
+            writer: None,
         };
 
         let week = lib.compute_stats(StatisticsPeriod::Week);
@@ -478,5 +537,81 @@ mod tests {
         assert_eq!(all.total_plays, 5);
         assert_eq!(all.total_time_ms, 900_000);
         assert_eq!(all.unique_tracks, 1);
+    }
+
+    #[test]
+    fn sqlite_persists_incremental_mutations_and_migrates_legacy_json() {
+        let dir = unique_temp_dir("migration");
+        let db_path = dir.join("library.db");
+        let legacy_path = dir.join("library.json");
+        let now = now_unix_secs();
+
+        let legacy_json = serde_json::json!({
+            "liked": [{
+                "video_id": "v_old",
+                "title": "Legacy Liked",
+                "artist": "Legacy Artist",
+                "duration_ms": 120000,
+                "thumbnail_url": null
+            }],
+            "history": [{
+                "track": {
+                    "video_id": "v_old",
+                    "title": "Legacy Liked",
+                    "artist": "Legacy Artist",
+                    "duration_ms": 120000,
+                    "thumbnail_url": null
+                },
+                "played_at_secs": now - 120
+            }],
+            "play_counts": { "v_old": 3 },
+            "tracks": {
+                "v_old": {
+                    "video_id": "v_old",
+                    "title": "Legacy Liked",
+                    "artist": "Legacy Artist",
+                    "duration_ms": 120000,
+                    "thumbnail_url": null
+                }
+            }
+        });
+        fs::write(&legacy_path, legacy_json.to_string()).unwrap();
+
+        {
+            let mut lib = LocalLibrary::load_at(&db_path, Some(&legacy_path));
+            assert!(!legacy_path.exists());
+            assert!(dir.join("library.json.migrated").exists());
+            assert_eq!(lib.liked_tracks().len(), 1);
+            assert_eq!(lib.history_tracks(10).len(), 1);
+
+            let new_track = Track {
+                video_id: "v_new".into(),
+                title: "Fresh Track".into(),
+                artist: "Fresh Artist".into(),
+                duration: Some(Duration::from_secs(200)),
+                thumbnail_url: Some("https://example.com/a.jpg".into()),
+            };
+            assert!(lib.toggle_like(&new_track));
+            lib.record_play(&new_track);
+            lib.record_play(&new_track);
+            lib.flush(Duration::from_secs(2));
+        }
+
+        let reloaded = LocalLibrary::load_at(&db_path, Some(&legacy_path));
+        let liked = reloaded.liked_tracks();
+        assert_eq!(liked.len(), 2);
+        assert_eq!(liked[0].video_id, "v_new");
+        assert_eq!(liked[1].video_id, "v_old");
+
+        let history = reloaded.history_tracks(10);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].video_id, "v_new");
+        assert_eq!(history[1].video_id, "v_old");
+
+        let stats_all = reloaded.compute_stats(StatisticsPeriod::All);
+        assert_eq!(stats_all.total_plays, 5);
+        assert_eq!(stats_all.unique_tracks, 2);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
