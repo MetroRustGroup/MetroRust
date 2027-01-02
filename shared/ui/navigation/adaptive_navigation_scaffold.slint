@@ -11,7 +11,7 @@ export component DesktopWideNavigationRail inherits Rectangle {
     // Matches Dimensions.kt: WideNavigationRailCollapsedWidth = 96dp, ExpandedWidth = 220dp
     width: root.expanded ? 220px : 96px;
     animate width { duration: 220ms; easing: ease-out; }
-    background: Theme.surface;
+    background: transparent;
     clip: true;
 
     VerticalLayout {
