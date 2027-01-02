@@ -10,6 +10,7 @@ use crate::network::offline_mode_guard::OfflineModeGuard;
 use crate::playback::pending_youtube_playback_report_store::PendingYouTubePlaybackReportStore;
 use crate::playback::playback_client_stats::PlaybackClientStats;
 use crate::playback::playback_snackbar_events::PlaybackSnackbarEvents;
+use crate::playback::playback_error::PlaybackEngineError;
 use crate::playback::player_session::{EngineHandle, PlayerEngineDeps, start_with_deps};
 use crate::repository::home_feed_cache::HomeFeedCache;
 use crate::repository::offline_lyrics_download::OfflineLyricsDownload;
@@ -115,7 +116,7 @@ impl AppContext {
         }
     }
 
-    pub fn start_engine(&self) -> Result<EngineHandle, String> {
+    pub fn start_engine(&self) -> Result<EngineHandle, PlaybackEngineError> {
         start_with_deps(self.engine_deps())
     }
 }

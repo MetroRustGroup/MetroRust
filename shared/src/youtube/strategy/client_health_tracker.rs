@@ -38,7 +38,7 @@ impl ClientHealthTracker {
     }
 
     pub fn record_success(&self, client_name: &str, now_ms: u64) {
-        let mut guard = self.state.lock().expect("ClientHealthTracker lock poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.preferred_client = Some(client_name.to_string());
         let entry = guard.records.entry(client_name.to_string()).or_default();
         entry.consecutive_failures = 0;
@@ -53,7 +53,7 @@ impl ClientHealthTracker {
         category: PlaybackFailureCategory,
         now_ms: u64,
     ) {
-        let mut guard = self.state.lock().expect("ClientHealthTracker lock poisoned");
+        let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.preferred_client.as_deref() == Some(client_name) {
             guard.preferred_client = None;
         }
@@ -68,7 +68,7 @@ impl ClientHealthTracker {
     }
 
     pub fn is_cooled_down(&self, client_name: &str, now_ms: u64) -> bool {
-        let guard = self.state.lock().expect("ClientHealthTracker lock poisoned");
+        let guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard
             .records
             .get(client_name)
@@ -77,12 +77,12 @@ impl ClientHealthTracker {
     }
 
     pub fn preferred_client(&self) -> Option<String> {
-        let guard = self.state.lock().expect("ClientHealthTracker lock poisoned");
+        let guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.preferred_client.clone()
     }
 
     pub fn snapshot(&self, client_name: &str) -> ClientHealthSnapshot {
-        let guard = self.state.lock().expect("ClientHealthTracker lock poisoned");
+        let guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.records.get(client_name).copied().unwrap_or_default()
     }
 
@@ -95,7 +95,7 @@ impl ClientHealthTracker {
         T: Copy,
         F: Fn(&T) -> &'static str,
     {
-        let guard = self.state.lock().expect("ClientHealthTracker lock poisoned");
+        let guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let preferred = guard.preferred_client.as_deref();
 
         let mut preferred_healthy = Vec::new();

@@ -1,3 +1,4 @@
+use crate::api::api_error::ApiError;
 use crate::auth::youtube_session::YouTubeAuthSession;
 use crate::network::bounded_response::body_as_text_limited;
 use crate::network::http_client_provider::HttpClientProvider;
@@ -12,13 +13,11 @@ impl YouTubePlaylistEdits {
         title: &str,
         privacy_status: &str,
         video_ids: &[String],
-    ) -> Result<String, String> {
-        http.offline_guard()
-            .ensure_allowed("music.youtube.com")
-            .map_err(|e| e.to_string())?;
+    ) -> Result<String, ApiError> {
+        http.offline_guard().ensure_allowed("music.youtube.com")?;
         let auth = session
             .authorization_header("https://music.youtube.com")
-            .ok_or_else(|| "Missing SAPISID authorization".to_string())?;
+            .ok_or(ApiError::MissingAuthorization)?;
         let payload = json!({
             "context": {
                 "client": {
@@ -30,8 +29,10 @@ impl YouTubePlaylistEdits {
             "privacyStatus": privacy_status,
             "videoIds": video_ids,
         });
-        let payload_json = serde_json::to_string(&payload)
-            .map_err(|e| format!("Create playlist serialize error: {e}"))?;
+        let payload_json = serde_json::to_string(&payload).map_err(|e| ApiError::Codec {
+            operation: "Create playlist serialize",
+            detail: e.to_string(),
+        })?;
         let resp = http
             .client()
             .post("https://music.youtube.com/youtubei/v1/playlist/create")
@@ -42,20 +43,33 @@ impl YouTubePlaylistEdits {
             .body(payload_json)
             .send()
             .await
-            .map_err(|e| format!("Create playlist HTTP error: {e}"))?;
+            .map_err(|e| ApiError::HttpTransport {
+                operation: "Create playlist",
+                detail: e.to_string(),
+            })?;
         if !resp.status().is_success() {
-            return Err(format!("Create playlist failed with HTTP {}", resp.status()));
+            return Err(ApiError::HttpStatus {
+                operation: "Create playlist",
+                status: resp.status().as_u16(),
+            });
         }
         let text = body_as_text_limited(resp, 1024 * 1024)
-            .await
-            .map_err(|e| format!("Create playlist body error: {e}"))?
-            .ok_or_else(|| "Create playlist response exceeded byte limit".to_string())?;
-        let body: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("Create playlist JSON error: {e}"))?;
+            .await?
+            .ok_or_else(|| ApiError::InvalidResponse {
+                operation: "Create playlist",
+                detail: "response exceeded byte limit".to_string(),
+            })?;
+        let body: Value = serde_json::from_str(&text).map_err(|e| ApiError::Codec {
+            operation: "Create playlist JSON",
+            detail: e.to_string(),
+        })?;
         body.get("playlistId")
             .and_then(Value::as_str)
             .map(ToString::to_string)
-            .ok_or_else(|| "Create playlist response missing playlistId".to_string())
+            .ok_or_else(|| ApiError::InvalidResponse {
+                operation: "Create playlist",
+                detail: "missing playlistId".to_string(),
+            })
     }
 
     pub async fn add_to_playlist(
@@ -63,7 +77,7 @@ impl YouTubePlaylistEdits {
         session: &YouTubeAuthSession,
         playlist_id: &str,
         video_ids: &[String],
-    ) -> Result<(), String> {
+    ) -> Result<(), ApiError> {
         let actions: Vec<Value> = video_ids
             .iter()
             .map(|id| {
@@ -82,7 +96,7 @@ impl YouTubePlaylistEdits {
         playlist_id: &str,
         video_id: &str,
         set_video_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), ApiError> {
         let actions = vec![json!({
             "action": "ACTION_REMOVE_VIDEO",
             "removedVideoId": video_id,
@@ -97,7 +111,7 @@ impl YouTubePlaylistEdits {
         playlist_id: &str,
         set_video_id: &str,
         moved_before_set_video_id: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ApiError> {
         let mut action = serde_json::Map::new();
         action.insert("action".to_string(), json!("ACTION_MOVE_VIDEO_BEFORE"));
         action.insert("setVideoId".to_string(), json!(set_video_id));
@@ -112,16 +126,14 @@ impl YouTubePlaylistEdits {
         session: &YouTubeAuthSession,
         playlist_id: &str,
         actions: Vec<Value>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ApiError> {
         if actions.is_empty() {
             return Ok(());
         }
-        http.offline_guard()
-            .ensure_allowed("music.youtube.com")
-            .map_err(|e| e.to_string())?;
+        http.offline_guard().ensure_allowed("music.youtube.com")?;
         let auth = session
             .authorization_header("https://music.youtube.com")
-            .ok_or_else(|| "Missing SAPISID authorization".to_string())?;
+            .ok_or(ApiError::MissingAuthorization)?;
         let pid = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
         let payload = json!({
             "context": {
@@ -133,8 +145,10 @@ impl YouTubePlaylistEdits {
             "playlistId": pid,
             "actions": actions,
         });
-        let payload_json = serde_json::to_string(&payload)
-            .map_err(|e| format!("Edit playlist serialize error: {e}"))?;
+        let payload_json = serde_json::to_string(&payload).map_err(|e| ApiError::Codec {
+            operation: "Edit playlist serialize",
+            detail: e.to_string(),
+        })?;
         let resp = http
             .client()
             .post("https://music.youtube.com/youtubei/v1/browse/edit_playlist")
@@ -145,9 +159,15 @@ impl YouTubePlaylistEdits {
             .body(payload_json)
             .send()
             .await
-            .map_err(|e| format!("Edit playlist HTTP error: {e}"))?;
+            .map_err(|e| ApiError::HttpTransport {
+                operation: "Edit playlist",
+                detail: e.to_string(),
+            })?;
         if !resp.status().is_success() {
-            return Err(format!("Edit playlist failed with HTTP {}", resp.status()));
+            return Err(ApiError::HttpStatus {
+                operation: "Edit playlist",
+                status: resp.status().as_u16(),
+            });
         }
         Ok(())
     }

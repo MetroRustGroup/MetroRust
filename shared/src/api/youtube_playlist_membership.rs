@@ -76,7 +76,7 @@ impl YouTubePlaylistMembership {
         let guard = self
             .entries
             .lock()
-            .expect("YouTubePlaylistMembership lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = guard.get(key)?;
         if entry.observed_at.elapsed() < Self::TTL {
             entry.membership.clone()
@@ -96,7 +96,7 @@ impl YouTubePlaylistMembership {
         let mut guard = self
             .entries
             .lock()
-            .expect("YouTubePlaylistMembership lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let rev = guard.get(&key).map(|e| e.revision + 1).unwrap_or(1);
         guard.insert(
             key,
@@ -113,7 +113,7 @@ impl YouTubePlaylistMembership {
         let mut guard = self
             .entries
             .lock()
-            .expect("YouTubePlaylistMembership lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = guard.get_mut(key) {
             entry.revision += 1;
             entry.membership = None;

@@ -1,4 +1,5 @@
 use crate::network::offline_mode_guard::OfflineModeGuard;
+use crate::youtube::youtube_error::YouTubeError;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
@@ -40,13 +41,14 @@ impl Default for PlaybackNetworkState {
 }
 
 impl PlaybackNetworkState {
-    pub fn new(scope: impl Into<String>, connected: bool, is_cellular: bool) -> Result<Self, String> {
+    pub fn new(
+        scope: impl Into<String>,
+        connected: bool,
+        is_cellular: bool,
+    ) -> Result<Self, YouTubeError> {
         let scope = scope.into();
-        if scope.len() > 128 {
-            return Err("Network scope is too long".to_string());
-        }
-        if scope.chars().any(char::is_whitespace) {
-            return Err("Network scope must be normalized".to_string());
+        if scope.len() > 128 || scope.chars().any(char::is_whitespace) {
+            return Err(YouTubeError::EmptyNetworkScope);
         }
         Ok(Self {
             scope,
@@ -104,7 +106,7 @@ impl PlaybackNetworkStateStore {
     pub fn current(&self) -> PlaybackNetworkState {
         self.inner
             .lock()
-            .expect("PlaybackNetworkStateStore lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .state_tx
             .borrow()
             .clone()
@@ -114,7 +116,7 @@ impl PlaybackNetworkStateStore {
         *self
             .inner
             .lock()
-            .expect("PlaybackNetworkStateStore lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .blocked_tx
             .borrow()
     }
@@ -122,7 +124,7 @@ impl PlaybackNetworkStateStore {
     pub fn subscribe(&self) -> watch::Receiver<PlaybackNetworkState> {
         self.inner
             .lock()
-            .expect("PlaybackNetworkStateStore lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .state_tx
             .subscribe()
     }
@@ -130,7 +132,7 @@ impl PlaybackNetworkStateStore {
     pub fn subscribe_blocked(&self) -> watch::Receiver<bool> {
         self.inner
             .lock()
-            .expect("PlaybackNetworkStateStore lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .blocked_tx
             .subscribe()
     }
@@ -139,7 +141,7 @@ impl PlaybackNetworkStateStore {
         let mut guard = self
             .inner
             .lock()
-            .expect("PlaybackNetworkStateStore lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.device = state;
         self.update_locked(&mut guard);
     }
@@ -148,7 +150,7 @@ impl PlaybackNetworkStateStore {
         let mut guard = self
             .inner
             .lock()
-            .expect("PlaybackNetworkStateStore lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.offline_mode = mode;
         self.update_locked(&mut guard);
     }

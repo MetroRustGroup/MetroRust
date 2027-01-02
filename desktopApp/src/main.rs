@@ -16,6 +16,7 @@ use crate::utils::system_media_manager as mpris;
 use crate::web::desktop_web_view;
 use metrolist_shared::app_context::AppContext;
 use metrolist_shared::auth::youtube_session::WebLoginHooks;
+use metrolist_shared::logging::init_tracing;
 use metrolist_shared::model::models::Command;
 use slint::ComponentHandle;
 use std::error::Error;
@@ -27,6 +28,7 @@ slint::include_modules!();
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() -> Result<(), Box<dyn Error>> {
+    init_tracing();
     let ctx = Arc::new(AppContext::with_web_login_hooks(WebLoginHooks::new(
         desktop_web_view::launch_webview_login,
         desktop_web_view::clear_webview_data,

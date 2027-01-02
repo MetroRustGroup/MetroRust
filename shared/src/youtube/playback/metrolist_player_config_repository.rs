@@ -74,7 +74,7 @@ impl MetrolistPlayerConfigRepository {
         let mut guard = self
             .state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.source_url_override = url.filter(|u| !u.trim().is_empty());
         save_state(&guard);
     }
@@ -89,7 +89,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
         let guard = self
             .state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard
             .source_url_override
             .clone()
@@ -103,7 +103,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     fn cached_json(&self) -> String {
         self.state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .cached_json
             .clone()
     }
@@ -112,7 +112,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
         let mut guard = self
             .state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.cached_json = value;
         save_state(&guard);
     }
@@ -120,7 +120,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     fn cached_at_ms(&self) -> u64 {
         self.state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .cached_at_ms
     }
 
@@ -128,7 +128,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
         let mut guard = self
             .state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.cached_at_ms = value;
         save_state(&guard);
     }
@@ -136,7 +136,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     fn cached_source_url(&self) -> String {
         self.state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .cached_source_url
             .clone()
     }
@@ -145,7 +145,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
         let mut guard = self
             .state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.cached_source_url = value;
         save_state(&guard);
     }
@@ -153,7 +153,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
     fn cached_etag(&self) -> String {
         self.state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .cached_etag
             .clone()
     }
@@ -162,7 +162,7 @@ impl PlayerConfigRepository for MetrolistPlayerConfigRepository {
         let mut guard = self
             .state
             .lock()
-            .expect("PlayerConfigRepository lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.cached_etag = value;
         save_state(&guard);
     }

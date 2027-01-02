@@ -1,4 +1,5 @@
 use crate::api::youtube_repository::AudioStream;
+use crate::playback::playback_error::PlaybackEngineError;
 use rodio::{Decoder, DeviceSinkBuilder, Player, Source};
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -22,8 +23,8 @@ pub struct AudioOutput {
 }
 
 impl AudioOutput {
-    pub fn open() -> Result<Self, String> {
-        let (player_tx, player_rx) = mpsc::channel::<Result<Arc<Player>, String>>();
+    pub fn open() -> Result<Self, PlaybackEngineError> {
+        let (player_tx, player_rx) = mpsc::channel::<Result<Arc<Player>, PlaybackEngineError>>();
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_flag = Arc::clone(&shutdown);
 
@@ -40,14 +41,14 @@ impl AudioOutput {
                     }
                 }
                 Err(e) => {
-                    let _ = player_tx.send(Err(e.to_string()));
+                    let _ = player_tx.send(Err(PlaybackEngineError::AudioDevice(e.to_string())));
                 }
             })
-            .map_err(|e| format!("Failed to spawn audio thread: {e}"))?;
+            .map_err(|e| PlaybackEngineError::AudioDevice(format!("Failed to spawn audio thread: {e}")))?;
 
         let player = player_rx
             .recv()
-            .map_err(|e| format!("Audio thread exited during init: {e}"))??;
+            .map_err(|e| PlaybackEngineError::AudioDevice(format!("Audio thread exited during init: {e}")))??;
 
         Ok(Self {
             player,
@@ -84,11 +85,15 @@ impl AudioOutput {
         self.is_seekable.load(Ordering::Acquire)
     }
 
-    pub fn try_seek(&self, pos: Duration) -> Result<(), String> {
+    pub fn try_seek(&self, pos: Duration) -> Result<(), PlaybackEngineError> {
         if !self.is_seekable() {
-            return Err("Stream is still buffering".into());
+            return Err(PlaybackEngineError::AudioSeek(
+                "Stream is still buffering".to_string(),
+            ));
         }
-        self.player.try_seek(pos).map_err(|e| e.to_string())?;
+        self.player
+            .try_seek(pos)
+            .map_err(|e| PlaybackEngineError::AudioSeek(e.to_string()))?;
         // After a native player seek, rodio reports the absolute position directly
         self.seek_offset_ms.store(0, Ordering::Release);
         Ok(())
@@ -130,8 +135,8 @@ pub async fn load_and_play(
     start_paused: bool,
     load_counter: Arc<AtomicU64>,
     expected_id: u64,
-) -> Result<bool, String> {
-    tokio::task::spawn_blocking(move || -> Result<bool, String> {
+) -> Result<bool, PlaybackEngineError> {
+    tokio::task::spawn_blocking(move || -> Result<bool, PlaybackEngineError> {
         if load_counter.load(Ordering::Acquire) != expected_id {
             return Ok(false);
         }
@@ -142,17 +147,19 @@ pub async fn load_and_play(
                 byte_len,
                 hint,
             } => {
-                let file = File::open(&path).map_err(|e| e.to_string())?;
+                let file = File::open(&path)?;
                 let mut source = Decoder::builder()
                     .with_data(file)
                     .with_byte_len(byte_len)
                     .with_hint(hint)
                     .with_seekable(true)
                     .build()
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| PlaybackEngineError::AudioDecode(e.to_string()))?;
 
                 if initial_pos > Duration::ZERO {
-                    source.try_seek(initial_pos).map_err(|e| e.to_string())?;
+                    source
+                        .try_seek(initial_pos)
+                        .map_err(|e| PlaybackEngineError::AudioSeek(e.to_string()))?;
                 }
 
                 if load_counter.load(Ordering::Acquire) != expected_id {
@@ -177,7 +184,7 @@ pub async fn load_and_play(
                     .with_hint(hint)
                     .with_seekable(false)
                     .build()
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| PlaybackEngineError::AudioDecode(e.to_string()))?;
 
                 if load_counter.load(Ordering::Acquire) != expected_id {
                     return Ok(false);
@@ -196,5 +203,5 @@ pub async fn load_and_play(
         }
     })
     .await
-    .map_err(|e| format!("Decoder task failed: {e}"))?
+    .map_err(|e| PlaybackEngineError::AudioDecode(format!("Decoder task failed: {e}")))?
 }

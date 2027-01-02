@@ -1,3 +1,4 @@
+use crate::api::lyrics::lyrics_error::LyricsError;
 use crate::api::lyrics::lyrics_utils::lyrics_timing_kind;
 use crate::api::lyrics::mlx_parser;
 use crate::model::lyrics::{
@@ -41,10 +42,10 @@ async fn post_youtubei(
     http: &HttpClientProvider,
     endpoint: &str,
     body: Value,
-) -> Result<Value, String> {
+) -> Result<Value, LyricsError> {
     http.offline_guard()
         .ensure_allowed("music.youtube.com")
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| LyricsError::Offline)?;
     let url = format!("{YOUTUBE_MUSIC_API}/{endpoint}?prettyPrint=false");
     let resp = http
         .client()
@@ -56,16 +57,24 @@ async fn post_youtubei(
         .timeout(Duration::from_secs(8))
         .send()
         .await
-        .map_err(|e| format!("YouTubei {endpoint} failed: {e}"))?;
+        .map_err(|e| LyricsError::Provider {
+            provider: "YouTube Music",
+            detail: format!("{endpoint} failed: {e}"),
+        })?;
 
     if !resp.status().is_success() {
-        return Err(format!("YouTubei {endpoint} HTTP {}", resp.status()));
+        return Err(LyricsError::Provider {
+            provider: "YouTube Music",
+            detail: format!("{endpoint} HTTP {}", resp.status()),
+        });
     }
     let bytes = body_as_bytes_limited(resp, DEFAULT_MAX_RESPONSE_BYTES)
         .await?
-        .ok_or_else(|| "YouTubei response exceeded limit".to_string())?;
-    serde_json::from_slice::<Value>(&bytes)
-        .map_err(|e| format!("YouTubei {endpoint} invalid JSON: {e}"))
+        .ok_or_else(|| LyricsError::Provider {
+            provider: "YouTube Music",
+            detail: "response exceeded limit".to_string(),
+        })?;
+    Ok(serde_json::from_slice::<Value>(&bytes)?)
 }
 
 fn find_lyrics_browse_id(val: &Value) -> Option<String> {
@@ -304,7 +313,7 @@ pub async fn get_lyrics(
     http: &HttpClientProvider,
     yt: Option<&Innertube>,
     video_id: &str,
-) -> Result<Option<LyricsResult>, String> {
+) -> Result<Option<LyricsResult>, LyricsError> {
     if video_id.trim().is_empty() {
         return Ok(None);
     }
@@ -397,7 +406,12 @@ pub async fn get_lyrics(
                 )));
             }
             Ok(_) => return Ok(None),
-            Err(e) => return Err(format!("YouTube Music lyrics error: {e}")),
+            Err(e) => {
+                return Err(LyricsError::Provider {
+                    provider: "YouTube Music",
+                    detail: e.to_string(),
+                });
+            }
         }
     }
 

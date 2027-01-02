@@ -1,3 +1,4 @@
+use crate::api::api_error::ApiError;
 use crate::api::youtube_album_parser::YouTubeAlbumParser;
 use crate::api::youtube_artist_parser::YouTubeArtistParser;
 use crate::api::youtube_json_decoder::decode_youtube_json;
@@ -31,7 +32,7 @@ impl YouTubeBrowseOperations {
         params: Option<&str>,
         continuation: Option<&str>,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<Map<String, Value>, String> {
+    ) -> Result<Map<String, Value>, ApiError> {
         Self::browse_raw_with_visitor(http, browse_id, params, continuation, None, session).await
     }
 
@@ -42,10 +43,8 @@ impl YouTubeBrowseOperations {
         continuation: Option<&str>,
         visitor_data: Option<&str>,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<Map<String, Value>, String> {
-        http.offline_guard()
-            .ensure_allowed("music.youtube.com")
-            .map_err(|e| e.to_string())?;
+    ) -> Result<Map<String, Value>, ApiError> {
+        http.offline_guard().ensure_allowed("music.youtube.com")?;
         let effective_visitor = visitor_data
             .filter(|s| !s.is_empty())
             .or_else(|| {
@@ -78,10 +77,12 @@ impl YouTubeBrowseOperations {
             "https://music.youtube.com/youtubei/v1/browse".to_string()
         };
 
-        let body_json = serde_json::to_string(&Value::Object(body))
-            .map_err(|e| format!("Browse serialize error: {e}"))?;
+        let body_json = serde_json::to_string(&Value::Object(body)).map_err(|e| ApiError::Codec {
+            operation: "Browse serialize",
+            detail: e.to_string(),
+        })?;
 
-        let mut last_err = String::new();
+        let mut last_err: Option<ApiError> = None;
         for attempt in 0..2 {
             let mut req = http
                 .client()
@@ -107,27 +108,42 @@ impl YouTubeBrowseOperations {
                     let status = resp.status();
                     if status.is_success() {
                         let text = body_as_text_limited(resp, MAX_BROWSE_BYTES)
-                            .await
-                            .map_err(|e| format!("Browse body read error: {e}"))?
-                            .ok_or_else(|| "Browse response exceeded byte limit".to_string())?;
-                        return decode_youtube_json(&text)
-                            .map_err(|e| format!("Browse JSON decode error: {e}"));
+                            .await?
+                            .ok_or_else(|| ApiError::InvalidResponse {
+                                operation: "Browse",
+                                detail: "response exceeded byte limit".to_string(),
+                            })?;
+                        return decode_youtube_json(&text).map_err(|e| ApiError::Codec {
+                            operation: "Browse JSON",
+                            detail: e.to_string(),
+                        });
                     }
-                    last_err = format!("Browse failed with HTTP {status}");
+                    let err = ApiError::HttpStatus {
+                        operation: "Browse",
+                        status: status.as_u16(),
+                    };
                     if !status.is_server_error() || attempt == 1 {
-                        return Err(last_err);
+                        return Err(err);
                     }
+                    last_err = Some(err);
                 }
                 Err(e) => {
-                    last_err = format!("Browse HTTP error: {e}");
+                    let err = ApiError::HttpTransport {
+                        operation: "Browse",
+                        detail: e.to_string(),
+                    };
                     if attempt == 1 {
-                        return Err(last_err);
+                        return Err(err);
                     }
+                    last_err = Some(err);
                 }
             }
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
-        Err(last_err)
+        Err(last_err.unwrap_or_else(|| ApiError::Client {
+            operation: "Browse",
+            detail: "failed after retries".to_string(),
+        }))
     }
 
     pub async fn get_home_page(
@@ -136,7 +152,7 @@ impl YouTubeBrowseOperations {
         continuation: Option<&str>,
         visitor_data: Option<&str>,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<(HomePageData, Option<String>), String> {
+    ) -> Result<(HomePageData, Option<String>), ApiError> {
         let browse_id = if continuation.is_some() {
             None
         } else {
@@ -160,7 +176,7 @@ impl YouTubeBrowseOperations {
         http: &HttpClientProvider,
         params: Option<&str>,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<HomePageData, String> {
+    ) -> Result<HomePageData, ApiError> {
         let (page, _) = Self::get_home_page(http, params, None, None, session).await?;
         Ok(page)
     }
@@ -170,7 +186,7 @@ impl YouTubeBrowseOperations {
         browse_id: &str,
         params: Option<&str>,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<BrowsePageData, String> {
+    ) -> Result<BrowsePageData, ApiError> {
         let raw = Self::browse_raw(http, Some(browse_id), params, None, session).await?;
         let home = YouTubeResponseParser::parse_home_page(&raw);
         Ok(BrowsePageData {
@@ -185,10 +201,14 @@ impl YouTubeBrowseOperations {
         http: &HttpClientProvider,
         album_id: &str,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<AlbumPage, String> {
+    ) -> Result<AlbumPage, ApiError> {
         let raw = Self::browse_raw(http, Some(album_id), None, None, session).await?;
-        let header = YouTubeAlbumParser::parse_album_header(&raw, album_id)
-            .ok_or_else(|| "Failed to parse album header".to_string())?;
+        let header = YouTubeAlbumParser::parse_album_header(&raw, album_id).ok_or_else(|| {
+            ApiError::InvalidResponse {
+                operation: "Album",
+                detail: "failed to parse album header".to_string(),
+            }
+        })?;
         let parsed = YouTubeResponseParser::parse_browse_response(&raw, None);
         let songs: Vec<SongItem> = parsed
             .sections
@@ -217,7 +237,7 @@ impl YouTubeBrowseOperations {
         http: &HttpClientProvider,
         channel_id: &str,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<ArtistPageResult, String> {
+    ) -> Result<ArtistPageResult, ApiError> {
         let raw = Self::browse_raw(http, Some(channel_id), None, None, session).await?;
         Ok(YouTubeArtistParser::parse_artist(&raw, channel_id))
     }
@@ -226,7 +246,7 @@ impl YouTubeBrowseOperations {
         http: &HttpClientProvider,
         playlist_id: &str,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<Vec<(String, Vec<YTItem>)>, String> {
+    ) -> Result<Vec<(String, Vec<YTItem>)>, ApiError> {
         let browse_id = if playlist_id.starts_with("VL") {
             playlist_id.to_string()
         } else {
@@ -245,9 +265,13 @@ impl YouTubeBrowseOperations {
         http: &HttpClientProvider,
         podcast_id: &str,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<PodcastPage, String> {
+    ) -> Result<PodcastPage, ApiError> {
         let raw = Self::browse_raw(http, Some(podcast_id), None, None, session).await?;
-        YouTubePodcastParser::parse_podcast(&raw, podcast_id, &[])
-            .ok_or_else(|| "Podcast response has no content".to_string())
+        YouTubePodcastParser::parse_podcast(&raw, podcast_id, &[]).ok_or_else(|| {
+            ApiError::InvalidResponse {
+                operation: "Podcast",
+                detail: "response has no content".to_string(),
+            }
+        })
     }
 }

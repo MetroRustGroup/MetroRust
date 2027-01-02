@@ -42,7 +42,7 @@ impl RadioRecommendationHistory {
         }
     }
 
-    pub async fn select<F, Fut>(
+    pub async fn select<F, Fut, E>(
         &self,
         first_page: RadioQueuePage,
         classic: bool,
@@ -52,7 +52,7 @@ impl RadioRecommendationHistory {
     ) -> Option<RadioQueuePage>
     where
         F: FnMut(String) -> Fut,
-        Fut: Future<Output = Result<RadioQueuePage, String>>,
+        Fut: Future<Output = Result<RadioQueuePage, E>>,
     {
         if classic {
             let mut seen_continuations = HashSet::new();

@@ -2,17 +2,17 @@ use crate::model::models::{BrowsePageData, HomeSection, YTItem};
 use std::collections::HashSet;
 use std::future::Future;
 
-pub async fn load_browse_page<LS, LFS, LSH, LFSH>(
+pub async fn load_browse_page<LS, LFS, LSH, LFSH, E>(
     mut current: BrowsePageData,
     seen_tokens: &HashSet<String>,
     mut load_sections: LS,
     mut load_shelf: LSH,
-) -> Result<BrowsePageData, String>
+) -> Result<BrowsePageData, E>
 where
     LS: FnMut(String) -> LFS,
-    LFS: Future<Output = Result<(Vec<HomeSection>, Option<String>), String>>,
+    LFS: Future<Output = Result<(Vec<HomeSection>, Option<String>), E>>,
     LSH: FnMut(String) -> LFSH,
-    LFSH: Future<Output = Result<(Vec<YTItem>, Option<String>), String>>,
+    LFSH: Future<Output = Result<(Vec<YTItem>, Option<String>), E>>,
 {
     let shelf_idx = current
         .sections

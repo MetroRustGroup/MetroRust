@@ -1,3 +1,4 @@
+use crate::api::lyrics::lyrics_error::LyricsError;
 use crate::api::lyrics::lyrics_response::{DEFAULT_LYRICS_MAX_BYTES, read_lyrics_text};
 use crate::api::lyrics::lyrics_utils::{encode_uri_component, lyrics_timing_kind};
 use crate::api::lyrics::mlx_parser;
@@ -109,45 +110,55 @@ pub fn is_ttml_within_limits(raw: &str) -> bool {
     depth == 0
 }
 
-fn parse_ttml_time(raw: &str) -> Result<f64, String> {
+fn parse_ttml_time(raw: &str) -> Result<f64, LyricsError> {
     let s = raw.trim();
     if s.is_empty() {
-        return Err("Empty TTML time".to_string());
+        return Err(LyricsError::Ttml("Empty TTML time".to_string()));
     }
     let secs = if let Some(stripped) = s.strip_suffix("ms") {
         stripped
             .trim()
             .parse::<f64>()
-            .map_err(|_| format!("Invalid ms time: {s}"))?
+            .map_err(|_| LyricsError::Ttml(format!("Invalid ms time: {s}")))?
             / 1000.0
     } else if let Some(stripped) = s.strip_suffix('s') {
         stripped
             .trim()
             .parse::<f64>()
-            .map_err(|_| format!("Invalid s time: {s}"))?
+            .map_err(|_| LyricsError::Ttml(format!("Invalid s time: {s}")))?
     } else if s.contains(':') {
         let parts: Vec<&str> = s.split(':').collect();
         match parts.len() {
             2 => {
-                let m: f64 = parts[0].parse().map_err(|_| format!("Invalid time: {s}"))?;
-                let sec: f64 = parts[1].parse().map_err(|_| format!("Invalid time: {s}"))?;
+                let m: f64 = parts[0]
+                    .parse()
+                    .map_err(|_| LyricsError::Ttml(format!("Invalid time: {s}")))?;
+                let sec: f64 = parts[1]
+                    .parse()
+                    .map_err(|_| LyricsError::Ttml(format!("Invalid time: {s}")))?;
                 m * 60.0 + sec
             }
             3 => {
-                let h: f64 = parts[0].parse().map_err(|_| format!("Invalid time: {s}"))?;
-                let m: f64 = parts[1].parse().map_err(|_| format!("Invalid time: {s}"))?;
-                let sec: f64 = parts[2].parse().map_err(|_| format!("Invalid time: {s}"))?;
+                let h: f64 = parts[0]
+                    .parse()
+                    .map_err(|_| LyricsError::Ttml(format!("Invalid time: {s}")))?;
+                let m: f64 = parts[1]
+                    .parse()
+                    .map_err(|_| LyricsError::Ttml(format!("Invalid time: {s}")))?;
+                let sec: f64 = parts[2]
+                    .parse()
+                    .map_err(|_| LyricsError::Ttml(format!("Invalid time: {s}")))?;
                 h * 3600.0 + m * 60.0 + sec
             }
-            _ => return Err(format!("Invalid time segments: {s}")),
+            _ => return Err(LyricsError::Ttml(format!("Invalid time segments: {s}"))),
         }
     } else {
         s.parse::<f64>()
-            .map_err(|_| format!("Invalid numeric time: {s}"))?
+            .map_err(|_| LyricsError::Ttml(format!("Invalid numeric time: {s}")))?
     };
 
     if !secs.is_finite() || !(0.0..=MAX_TIME_SECS).contains(&secs) {
-        return Err(format!("Time out of bounds: {secs}"));
+        return Err(LyricsError::Ttml(format!("Time out of bounds: {secs}")));
     }
     Ok(secs)
 }
@@ -287,9 +298,11 @@ fn collect_words_recursive(
 }
 
 /// Converts raw TTML into an `MlxDocument` using iterative stack traversal and safety limits.
-pub fn parse_ttml_to_mlx(raw: &str, source: &str) -> Result<MlxDocument, String> {
+pub fn parse_ttml_to_mlx(raw: &str, source: &str) -> Result<MlxDocument, LyricsError> {
     if !is_ttml_within_limits(raw) {
-        return Err("TTML failed pre-parse safety limits".to_string());
+        return Err(LyricsError::Ttml(
+            "TTML failed pre-parse safety limits".to_string(),
+        ));
     }
     let root = parse_xml(raw)?;
 
@@ -454,7 +467,9 @@ pub fn parse_ttml_to_mlx(raw: &str, source: &str) -> Result<MlxDocument, String>
     } else if !unsynced_lines.is_empty() {
         unsynced_lines
     } else {
-        return Err("TTML contained no lyric lines".to_string());
+        return Err(LyricsError::Ttml(
+            "TTML contained no lyric lines".to_string(),
+        ));
     };
 
     if agents.len() <= 1 {
@@ -477,7 +492,7 @@ pub async fn get_better_lyrics(
     artist: &str,
     album: Option<&str>,
     duration_secs: Option<i64>,
-) -> Result<Option<LyricsResult>, String> {
+) -> Result<Option<LyricsResult>, LyricsError> {
     if title.trim().is_empty() {
         return Ok(None);
     }
@@ -502,8 +517,7 @@ pub async fn get_better_lyrics(
             read_lyrics_text(http, &url, DEFAULT_LYRICS_MAX_BYTES, false, || {
                 client.get(&url)
             })
-            .await
-            .map_err(|e| e.to_string())?
+            .await?
         else {
             continue;
         };
@@ -543,7 +557,7 @@ pub async fn get_unison_lyrics(
     album: Option<&str>,
     duration_secs: Option<i64>,
     is_video_context: bool,
-) -> Result<Option<LyricsResult>, String> {
+) -> Result<Option<LyricsResult>, LyricsError> {
     let mut urls = Vec::new();
     if let Some(vid) = video_id.filter(|v| !v.trim().is_empty()) {
         urls.push((
@@ -575,8 +589,7 @@ pub async fn get_unison_lyrics(
             read_lyrics_text(http, &url, DEFAULT_LYRICS_MAX_BYTES, false, || {
                 client.get(&url)
             })
-            .await
-            .map_err(|e| e.to_string())?
+            .await?
         else {
             continue;
         };

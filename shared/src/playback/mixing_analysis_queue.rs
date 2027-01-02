@@ -35,7 +35,10 @@ impl MixingAnalysisQueue {
 
     pub fn enqueue(&self, song_id: impl Into<String>, high_priority: bool) {
         let id = song_id.into();
-        let mut guard = self.state.lock().expect("MixingAnalysisQueue lock poisoned");
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.active.as_deref() == Some(&id) {
             return;
         }
@@ -52,7 +55,10 @@ impl MixingAnalysisQueue {
     }
 
     pub fn pop_next(&self) -> Option<AnalysisJob> {
-        let mut guard = self.state.lock().expect("MixingAnalysisQueue lock poisoned");
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.paused.is_some() {
             return None;
         }
@@ -62,7 +68,10 @@ impl MixingAnalysisQueue {
     }
 
     pub fn mark_finished(&self, song_id: &str, wait: Option<AnalysisWait>) {
-        let mut guard = self.state.lock().expect("MixingAnalysisQueue lock poisoned");
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.active.as_deref() == Some(song_id) {
             guard.active = None;
         }
@@ -77,14 +86,17 @@ impl MixingAnalysisQueue {
     }
 
     pub fn set_paused(&self, paused: Option<AnalysisWait>) {
-        let mut guard = self.state.lock().expect("MixingAnalysisQueue lock poisoned");
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.paused = paused;
     }
 
     pub fn active_song(&self) -> Option<String> {
         self.state
             .lock()
-            .expect("MixingAnalysisQueue lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .active
             .clone()
     }

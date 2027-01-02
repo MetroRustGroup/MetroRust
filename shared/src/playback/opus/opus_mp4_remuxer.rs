@@ -1,19 +1,22 @@
 use crate::playback::opus::webm_opus_demuxer::{WebmOpusAudio, WebmOpusDemuxer};
+use crate::playback::playback_error::PlaybackEngineError;
 
 pub struct OpusMp4Remuxer;
 
 impl OpusMp4Remuxer {
-    pub fn remux(webm: &[u8]) -> Result<Vec<u8>, String> {
+    pub fn remux(webm: &[u8]) -> Result<Vec<u8>, PlaybackEngineError> {
         let audio = WebmOpusDemuxer::demux(webm)?;
         Self::remux_audio(&audio)
     }
 
-    pub fn remux_audio(audio: &WebmOpusAudio) -> Result<Vec<u8>, String> {
+    pub fn remux_audio(audio: &WebmOpusAudio) -> Result<Vec<u8>, PlaybackEngineError> {
         let packets = &audio.packets;
         let duration = audio.duration_samples();
         let media_duration = duration.saturating_add(audio.pre_skip as u64);
         if media_duration > u32::MAX as u64 {
-            return Err("Opus presentation is too long".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Opus presentation is too long".to_string(),
+            ));
         }
         let min_samples = packets.iter().map(|p| p.samples).min().unwrap_or(960).max(1);
         let roll = (-(((3840 + min_samples - 1) / min_samples) as i32)) as u16;

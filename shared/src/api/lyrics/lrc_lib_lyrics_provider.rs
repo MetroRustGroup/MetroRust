@@ -1,4 +1,5 @@
 use crate::api::lyrics::ku_gou_lyrics_provider::lrc_to_mlx;
+use crate::api::lyrics::lyrics_error::LyricsError;
 use crate::api::lyrics::lyrics_response::{DEFAULT_LYRICS_MAX_BYTES, read_lyrics_text};
 use crate::api::lyrics::lyrics_utils::{
     encode_uri_component, lyrics_artists_match, lyrics_timing_kind, normalize_title_for_match,
@@ -338,7 +339,7 @@ async fn search_lrclib(
     album: Option<&str>,
     duration_secs: Option<u64>,
     single_attempt: bool,
-) -> Result<Vec<LrcLibSearchItem>, String> {
+) -> Result<Vec<LrcLibSearchItem>, LyricsError> {
     let mut url = format!(
         "https://lrclib.net/api/search?track_name={}",
         encode_uri_component(title)
@@ -360,8 +361,7 @@ async fn search_lrclib(
                 .get(&url)
                 .header("User-Agent", format!("MetroRust/{}", env!("CARGO_PKG_VERSION")))
         })
-        .await
-        .map_err(|e| e.to_string())?
+        .await?
     else {
         return Ok(Vec::new());
     };
@@ -457,7 +457,7 @@ pub async fn get_lyrics(
     album: Option<&str>,
     duration_ms: Option<i64>,
     single_attempt: bool,
-) -> Result<Option<LyricsResult>, String> {
+) -> Result<Option<LyricsResult>, LyricsError> {
     let trimmed_title = title.trim();
     if trimmed_title.is_empty() {
         return Ok(None);

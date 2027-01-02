@@ -55,7 +55,7 @@ impl MusicVideoResolver {
         self.cache.lock().await.clear();
     }
 
-    pub async fn resolve_music_video<FL, FLC, FS, FSC>(
+    pub async fn resolve_music_video<FL, FLC, FS, FSC, EL, ES>(
         &self,
         song: &SongItem,
         counterpart_lookup: FL,
@@ -63,9 +63,9 @@ impl MusicVideoResolver {
     ) -> MusicVideoResult
     where
         FL: FnOnce(&SongItem) -> FLC,
-        FLC: Future<Output = Result<Option<MusicVideoCounterpart>, String>>,
+        FLC: Future<Output = Result<Option<MusicVideoCounterpart>, EL>>,
         FS: FnOnce(String) -> FSC,
-        FSC: Future<Output = Result<Vec<YTItem>, String>>,
+        FSC: Future<Output = Result<Vec<YTItem>, ES>>,
     {
         if song.is_video_song() {
             return MusicVideoResult::Found {

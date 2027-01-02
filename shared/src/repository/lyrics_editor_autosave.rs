@@ -19,10 +19,11 @@ pub struct LyricsEditorAutosave<S> {
     failed: Arc<Mutex<bool>>,
 }
 
-impl<S, Fut> LyricsEditorAutosave<S>
+impl<S, Fut, E> LyricsEditorAutosave<S>
 where
     S: Fn(String, String, Option<String>) -> Fut + Send + Sync + 'static,
-    Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    Fut: std::future::Future<Output = Result<(), E>> + Send + 'static,
+    E: Send + 'static,
 {
     pub fn new(song_id: impl Into<String>, save_fn: S) -> Self {
         Self {
@@ -71,7 +72,7 @@ where
     }
 }
 
-async fn flush_inner<S, Fut>(
+async fn flush_inner<S, Fut, E>(
     song_id: &str,
     save_fn: &S,
     pending: &Mutex<Option<LyricsEditorSnapshot>>,
@@ -80,7 +81,7 @@ async fn flush_inner<S, Fut>(
 ) -> bool
 where
     S: Fn(String, String, Option<String>) -> Fut,
-    Fut: std::future::Future<Output = Result<(), String>>,
+    Fut: std::future::Future<Output = Result<(), E>>,
 {
     if *reverted.lock().await {
         return true;

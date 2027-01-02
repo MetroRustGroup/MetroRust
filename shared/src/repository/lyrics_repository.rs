@@ -1,4 +1,5 @@
 use crate::api::lyrics::lyrics_client::{LyricsClient, LyricsQuery};
+use crate::api::lyrics::lyrics_error::LyricsError;
 use crate::api::lyrics::lyrics_utils;
 use crate::model::lyrics::{LyricsProviderKind, LyricsResult, LyricsTimingKind, MlxDocument};
 use crate::model::models::{LyricLine, LyricsData, Track};
@@ -158,7 +159,7 @@ impl LyricsRepository {
         track: &Track,
         config: &RepositoryConfig,
         skip_cache: bool,
-    ) -> Result<Option<LyricsResult>, String> {
+    ) -> Result<Option<LyricsResult>, LyricsError> {
         let lookup_key = serialize_lookup_key(track, config);
 
         if let Some(user) = self.user_stashed.read().await.get(&track.video_id).cloned() {

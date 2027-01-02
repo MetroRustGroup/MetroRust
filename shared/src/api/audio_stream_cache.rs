@@ -1,3 +1,4 @@
+use crate::api::api_error::ApiError;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -101,7 +102,7 @@ impl ActiveDownload {
             .unwrap_or(false)
     }
 
-    pub async fn wait_ready(&self) -> Result<(PathBuf, u64), String> {
+    pub async fn wait_ready(&self) -> Result<(PathBuf, u64), ApiError> {
         loop {
             let notified = self.inner.done_notify.notified();
             {
@@ -109,7 +110,7 @@ impl ActiveDownload {
                     .inner
                     .state
                     .lock()
-                    .map_err(|_| "Download state poisoned".to_string())?;
+                    .map_err(|_| ApiError::DownloadStatePoisoned)?;
                 if guard.done {
                     let len = fs::metadata(&self.inner.final_path)
                         .map(|m| m.len())
@@ -117,10 +118,13 @@ impl ActiveDownload {
                     return Ok((self.inner.final_path.clone(), len));
                 }
                 if let Some(err) = &guard.error {
-                    return Err(err.clone());
+                    return Err(ApiError::Client {
+                        operation: "Audio stream",
+                        detail: err.clone(),
+                    });
                 }
                 if guard.cancelled {
-                    return Err("Download cancelled".into());
+                    return Err(ApiError::DownloadCancelled);
                 }
             }
             notified.await;

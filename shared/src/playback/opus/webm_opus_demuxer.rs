@@ -1,3 +1,5 @@
+use crate::playback::playback_error::PlaybackEngineError;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpusPacket {
     pub data: Vec<u8>,
@@ -24,9 +26,11 @@ impl WebmOpusAudio {
 }
 
 /// Computes the duration (in 48 kHz samples) of a single Opus packet per RFC 6716 section 3.1.
-pub fn opus_packet_samples(packet: &[u8]) -> Result<u32, String> {
+pub fn opus_packet_samples(packet: &[u8]) -> Result<u32, PlaybackEngineError> {
     if packet.is_empty() {
-        return Err("Empty Opus packet".to_string());
+        return Err(PlaybackEngineError::OpusContainer(
+            "Empty Opus packet".to_string(),
+        ));
     }
     let toc = packet[0];
     let frame_samples: u32 = if toc & 0x80 != 0 {
@@ -44,7 +48,9 @@ pub fn opus_packet_samples(packet: &[u8]) -> Result<u32, String> {
         1 | 2 => 2,
         _ => {
             if packet.len() < 2 {
-                return Err("Truncated Opus frame count".to_string());
+                return Err(PlaybackEngineError::OpusContainer(
+                    "Truncated Opus frame count".to_string(),
+                ));
             }
             (packet[1] & 0x3f) as u32
         }
@@ -52,7 +58,9 @@ pub fn opus_packet_samples(packet: &[u8]) -> Result<u32, String> {
 
     let total = frame_samples.saturating_mul(frames);
     if frames == 0 || total > 5760 {
-        return Err("Invalid Opus packet duration".to_string());
+        return Err(PlaybackEngineError::OpusContainer(
+            "Invalid Opus packet duration".to_string(),
+        ));
     }
     Ok(total)
 }
@@ -88,9 +96,11 @@ impl<'a> EbmlReader<'a> {
         Self { data, pos: 0 }
     }
 
-    fn integer(&mut self, size: usize, end: usize) -> Result<u64, String> {
+    fn integer(&mut self, size: usize, end: usize) -> Result<u64, PlaybackEngineError> {
         if !(1..=8).contains(&size) || self.pos + size > end {
-            return Err("Truncated WebM integer".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Truncated WebM integer".to_string(),
+            ));
         }
         let mut val = 0u64;
         for _ in 0..size {
@@ -100,18 +110,24 @@ impl<'a> EbmlReader<'a> {
         Ok(val)
     }
 
-    fn vint(&mut self, end: usize, is_id: bool) -> Result<(u64, usize), String> {
+    fn vint(&mut self, end: usize, is_id: bool) -> Result<(u64, usize), PlaybackEngineError> {
         if self.pos >= end {
-            return Err("Truncated EBML variable integer".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Truncated EBML variable integer".to_string(),
+            ));
         }
         let first = self.data[self.pos];
         if first == 0 {
-            return Err("Invalid EBML variable integer".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Invalid EBML variable integer".to_string(),
+            ));
         }
         let width = (first.leading_zeros() as usize) + 1;
         let max_w = if is_id { 4 } else { 8 };
         if !(1..=max_w).contains(&width) {
-            return Err("Invalid EBML integer width".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Invalid EBML integer width".to_string(),
+            ));
         }
         let val = self.integer(width, end)?;
         let masked = if is_id {
@@ -122,21 +138,27 @@ impl<'a> EbmlReader<'a> {
         Ok((masked, width))
     }
 
-    fn element(&mut self, end: usize) -> Result<EbmlElement, String> {
+    fn element(&mut self, end: usize) -> Result<EbmlElement, PlaybackEngineError> {
         let (id, _) = self.vint(end, true)?;
         let (size, width) = self.vint(end, false)?;
         let unknown = size == (1u64 << (7 * width)) - 1;
         if unknown && id != SEGMENT_ID && id != CLUSTER_ID {
-            return Err("Unknown size on a WebM leaf".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Unknown size on a WebM leaf".to_string(),
+            ));
         }
         let elem_end = if unknown {
             end
         } else {
-            let sz = usize::try_from(size).map_err(|_| "WebM element too large")?;
+            let sz = usize::try_from(size).map_err(|_| {
+                PlaybackEngineError::OpusContainer("WebM element too large".to_string())
+            })?;
             self.pos
                 .checked_add(sz)
                 .filter(|&e| e <= end)
-                .ok_or_else(|| "Truncated WebM element".to_string())?
+                .ok_or_else(|| {
+                    PlaybackEngineError::OpusContainer("Truncated WebM element".to_string())
+                })?
         };
         Ok(EbmlElement {
             id,
@@ -150,23 +172,25 @@ impl<'a> EbmlReader<'a> {
         &self.data[el.start..el.end]
     }
 
-    fn unsigned(&mut self, el: EbmlElement) -> Result<u64, String> {
+    fn unsigned(&mut self, el: EbmlElement) -> Result<u64, PlaybackEngineError> {
         self.pos = el.start;
         self.integer(el.end - el.start, el.end)
     }
 
-    fn signed(&mut self, el: EbmlElement) -> Result<i64, String> {
+    fn signed(&mut self, el: EbmlElement) -> Result<i64, PlaybackEngineError> {
         let val = self.unsigned(el)?;
         let shift = 64 - (el.end - el.start) * 8;
         Ok(((val << shift) as i64) >> shift)
     }
 
-    fn float(&mut self, el: EbmlElement) -> Result<f64, String> {
+    fn float(&mut self, el: EbmlElement) -> Result<f64, PlaybackEngineError> {
         let val = self.unsigned(el)?;
         match el.end - el.start {
             4 => Ok(f32::from_bits(val as u32) as f64),
             8 => Ok(f64::from_bits(val)),
-            _ => Err("Invalid WebM float".to_string()),
+            _ => Err(PlaybackEngineError::OpusContainer(
+                "Invalid WebM float".to_string(),
+            )),
         }
     }
 }
@@ -182,11 +206,13 @@ struct TrackInfo {
 pub struct WebmOpusDemuxer;
 
 impl WebmOpusDemuxer {
-    pub fn demux(bytes: &[u8]) -> Result<WebmOpusAudio, String> {
+    pub fn demux(bytes: &[u8]) -> Result<WebmOpusAudio, PlaybackEngineError> {
         let mut reader = EbmlReader::new(bytes);
         let header = reader.element(bytes.len())?;
         if header.id != 0x1A45_DFA3 {
-            return Err("Missing EBML header".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Missing EBML header".to_string(),
+            ));
         }
         let mut is_webm = false;
         reader.pos = header.start;
@@ -198,12 +224,16 @@ impl WebmOpusDemuxer {
             reader.pos = child.end;
         }
         if !is_webm {
-            return Err("Not a WebM document".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Not a WebM document".to_string(),
+            ));
         }
 
         let segment = reader.element(bytes.len())?;
         if segment.id != SEGMENT_ID {
-            return Err("Missing WebM segment".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Missing WebM segment".to_string(),
+            ));
         }
 
         let mut _scale: u64 = 1_000_000;
@@ -222,7 +252,9 @@ impl WebmOpusDemuxer {
                         if info.id == 0x2AD7_B1 {
                             let s = reader.unsigned(info)?;
                             if !(1..=1_000_000_000).contains(&s) {
-                                return Err("Invalid WebM timestamp scale".to_string());
+                                return Err(PlaybackEngineError::OpusContainer(
+                                    "Invalid WebM timestamp scale".to_string(),
+                                ));
                             }
                             _scale = s;
                         }
@@ -236,7 +268,9 @@ impl WebmOpusDemuxer {
                         if entry.id == 0xAE {
                             if let Some(t) = read_track(&mut reader, entry)? {
                                 if track.is_some() {
-                                    return Err("Multiple Opus tracks".to_string());
+                                    return Err(PlaybackEngineError::OpusContainer(
+                                        "Multiple Opus tracks".to_string(),
+                                    ));
                                 }
                                 track = Some(t);
                             }
@@ -245,9 +279,11 @@ impl WebmOpusDemuxer {
                     }
                 }
                 CLUSTER_ID => {
-                    let selected = track
-                        .as_ref()
-                        .ok_or_else(|| "WebM tracks must precede clusters".to_string())?;
+                    let selected = track.as_ref().ok_or_else(|| {
+                        PlaybackEngineError::OpusContainer(
+                            "WebM tracks must precede clusters".to_string(),
+                        )
+                    })?;
                     reader.pos = element.start;
                     while reader.pos < element.end {
                         let start_pos = reader.pos;
@@ -301,9 +337,13 @@ impl WebmOpusDemuxer {
             }
         }
 
-        let selected = track.ok_or_else(|| "No Opus audio track".to_string())?;
+        let selected = track.ok_or_else(|| {
+            PlaybackEngineError::OpusContainer("No Opus audio track".to_string())
+        })?;
         if packets.is_empty() {
-            return Err("No Opus packets".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "No Opus packets".to_string(),
+            ));
         }
         let audio = WebmOpusAudio {
             channels: selected.channels,
@@ -314,13 +354,18 @@ impl WebmOpusDemuxer {
             discard_samples,
         };
         if audio.duration_samples() == 0 {
-            return Err("Empty Opus presentation".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Empty Opus presentation".to_string(),
+            ));
         }
         Ok(audio)
     }
 }
 
-fn read_track(reader: &mut EbmlReader<'_>, entry: EbmlElement) -> Result<Option<TrackInfo>, String> {
+fn read_track(
+    reader: &mut EbmlReader<'_>,
+    entry: EbmlElement,
+) -> Result<Option<TrackInfo>, PlaybackEngineError> {
     let mut number = 0u64;
     let mut track_type = 0u64;
     let mut codec = String::new();
@@ -358,13 +403,19 @@ fn read_track(reader: &mut EbmlReader<'_>, entry: EbmlElement) -> Result<Option<
         return Ok(None);
     }
     if number == 0 || encoded || (timestamp_scale - 1.0).abs() > f64::EPSILON {
-        return Err("Unsupported Opus track encoding".to_string());
+        return Err(PlaybackEngineError::OpusContainer(
+            "Unsupported Opus track encoding".to_string(),
+        ));
     }
     if private_data.len() != 19 || &private_data[0..8] != b"OpusHead" {
-        return Err("Invalid OpusHead".to_string());
+        return Err(PlaybackEngineError::OpusContainer(
+            "Invalid OpusHead".to_string(),
+        ));
     }
     if private_data[8] != 1 || private_data[18] != 0 || !(1..=2).contains(&channels) {
-        return Err("Unsupported Opus channel configuration".to_string());
+        return Err(PlaybackEngineError::OpusContainer(
+            "Unsupported Opus channel configuration".to_string(),
+        ));
     }
     let pre_skip = u16::from_le_bytes([private_data[10], private_data[11]]);
     let rate = u32::from_le_bytes([
@@ -383,7 +434,11 @@ fn read_track(reader: &mut EbmlReader<'_>, entry: EbmlElement) -> Result<Option<
     }))
 }
 
-fn read_laces(reader: &mut EbmlReader<'_>, end: usize, flags: u8) -> Result<Vec<OpusPacket>, String> {
+fn read_laces(
+    reader: &mut EbmlReader<'_>,
+    end: usize,
+    flags: u8,
+) -> Result<Vec<OpusPacket>, PlaybackEngineError> {
     let mode = flags & 6;
     if mode == 0 {
         let data = reader.data[reader.pos..end].to_vec();
@@ -410,7 +465,9 @@ fn read_laces(reader: &mut EbmlReader<'_>, end: usize, flags: u8) -> Result<Vec<
         4 => {
             let rem = end - reader.pos;
             if rem % count != 0 {
-                return Err("Invalid fixed Opus lacing".to_string());
+                return Err(PlaybackEngineError::OpusContainer(
+                    "Invalid fixed Opus lacing".to_string(),
+                ));
             }
             for _ in 0..count - 1 {
                 sizes.push(rem / count);
@@ -419,13 +476,17 @@ fn read_laces(reader: &mut EbmlReader<'_>, end: usize, flags: u8) -> Result<Vec<
         6 => {
             if count > 1 {
                 let (first, _) = reader.vint(end, false)?;
-                sizes.push(usize::try_from(first).map_err(|_| "Opus lace overflow")?);
+                sizes.push(usize::try_from(first).map_err(|_| {
+                    PlaybackEngineError::OpusContainer("Opus lace overflow".to_string())
+                })?);
                 for _ in 0..count - 2 {
                     let (val, width) = reader.vint(end, false)?;
                     let bias = (1i64 << (7 * width - 1)) - 1;
                     let sz = (sizes[sizes.len() - 1] as i64) + (val as i64) - bias;
                     if sz <= 0 {
-                        return Err("Invalid EBML Opus lace size".to_string());
+                        return Err(PlaybackEngineError::OpusContainer(
+                            "Invalid EBML Opus lace size".to_string(),
+                        ));
                     }
                     sizes.push(sz as usize);
                 }
@@ -437,14 +498,18 @@ fn read_laces(reader: &mut EbmlReader<'_>, end: usize, flags: u8) -> Result<Vec<
     let remaining = end - reader.pos;
     let used: usize = sizes.iter().sum();
     if used >= remaining {
-        return Err("Opus laces exceed block".to_string());
+        return Err(PlaybackEngineError::OpusContainer(
+            "Opus laces exceed block".to_string(),
+        ));
     }
     sizes.push(remaining - used);
 
     let mut packets = Vec::with_capacity(sizes.len());
     for sz in sizes {
         if sz == 0 || reader.pos + sz > end {
-            return Err("Invalid Opus lace size".to_string());
+            return Err(PlaybackEngineError::OpusContainer(
+                "Invalid Opus lace size".to_string(),
+            ));
         }
         let data = reader.data[reader.pos..reader.pos + sz].to_vec();
         let samples = opus_packet_samples(&data)?;

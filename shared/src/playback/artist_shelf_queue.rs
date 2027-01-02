@@ -6,7 +6,7 @@ use std::time::Duration;
 const SHELF_PLAYLIST_TIMEOUT_MS: u64 = 3_000;
 
 /// Queues the whole playlist behind an artist shelf, falling back to the loaded rows when it cannot load quickly.
-pub async fn full_artist_shelf_queue<F, Fut>(
+pub async fn full_artist_shelf_queue<F, Fut, E>(
     song: &SongItem,
     section_title: &str,
     sections: &HashMap<String, Vec<SongItem>>,
@@ -15,7 +15,7 @@ pub async fn full_artist_shelf_queue<F, Fut>(
 ) -> Vec<SongItem>
 where
     F: FnOnce(String) -> Fut,
-    Fut: Future<Output = Result<Vec<SongItem>, String>>,
+    Fut: Future<Output = Result<Vec<SongItem>, E>>,
 {
     let Some(loaded) = sections
         .get(section_title)

@@ -1,3 +1,4 @@
+use crate::api::api_error::ApiError;
 pub use crate::api::audio_stream_cache::{ActiveDownload, AudioStream, StreamingFileReader};
 use crate::api::audio_stream_cache::{
     DownloadInner, DownloadState, PREFETCH_BYTES, audio_cache_dir, audio_cache_path_with_ext,
@@ -50,14 +51,15 @@ pub struct YouTubeSource {
 }
 
 impl YouTubeSource {
-    pub async fn new(deps: YouTubeSourceDeps) -> Result<Self, String> {
+    pub async fn new(deps: YouTubeSourceDeps) -> Result<Self, ApiError> {
         let t = Instant::now();
         let yt = Arc::new(
-            Innertube::new()
-                .await
-                .map_err(|e| format!("InnerTube init failed: {e}"))?,
+            Innertube::new().await.map_err(|e| ApiError::Client {
+                operation: "InnerTube init",
+                detail: e.to_string(),
+            })?,
         );
-        eprintln!("[perf] innertube init: {}ms", t.elapsed().as_millis());
+        tracing::debug!(elapsed_ms = t.elapsed().as_millis() as u64, "innertube init");
 
         let _ = fs::create_dir_all(audio_cache_dir());
 
@@ -115,11 +117,11 @@ impl YouTubeSource {
         &self,
         force_refresh: bool,
         seed_ids: Vec<String>,
-    ) -> Result<Vec<Track>, String> {
+    ) -> Result<Vec<Track>, ApiError> {
         if !force_refresh {
             if let Some(cached) = self.home_cache.read().await.as_ref() {
                 if !cached.is_empty() {
-                    eprintln!("[perf] ytm home: 0ms (cache hit, {} tracks)", cached.len());
+                    tracing::debug!(tracks = cached.len(), elapsed_ms = 0u64, "ytm home cache hit");
                     return Ok(cached.clone());
                 }
             }
@@ -163,14 +165,14 @@ impl YouTubeSource {
                                 }
                             }
                             Err(e) => {
-                                eprintln!("[warn] ytm get_home_continuation failed: {e}");
+                                tracing::warn!(error = %e, "ytm get_home_continuation failed");
                                 break;
                             }
                         }
                     }
                 }
                 Err(e) => {
-                    eprintln!("[warn] ytm get_home failed: {e}");
+                    tracing::warn!(error = %e, "ytm get_home failed");
                 }
             }
             (home_ok, shelf_tracks)
@@ -233,19 +235,22 @@ impl YouTubeSource {
                 true
             }
             Err(e) => {
-                eprintln!("[warn] ytm get_explore failed: {e}");
+                tracing::warn!(error = %e, "ytm get_explore failed");
                 false
             }
         };
 
         if tracks.is_empty() && !home_ok && !explore_ok {
-            return Err("YouTube Music home suggestions failed".to_string());
+            return Err(ApiError::Client {
+                operation: "YouTube Music home suggestions",
+                detail: "no results".to_string(),
+            });
         }
 
-        eprintln!(
-            "[perf] ytm advanced home feed ({} tracks): {}ms",
-            tracks.len(),
-            t.elapsed().as_millis()
+        tracing::debug!(
+            tracks = tracks.len(),
+            elapsed_ms = t.elapsed().as_millis() as u64,
+            "ytm advanced home feed"
         );
 
         *self.home_cache.write().await = Some(tracks.clone());
@@ -256,7 +261,7 @@ impl YouTubeSource {
         &self,
         input: &str,
         limit: usize,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<Vec<String>, ApiError> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
             return Ok(Vec::new());
@@ -273,7 +278,10 @@ impl YouTubeSource {
             .music()
             .get_search_suggestions(trimmed)
             .await
-            .map_err(|e| format!("Search suggestions failed: {e}"))?;
+            .map_err(|e| ApiError::Client {
+                operation: "Search suggestions",
+                detail: e.to_string(),
+            })?;
 
         let raw: Vec<String> = if !res.suggestions.is_empty() {
             res.suggestions
@@ -289,11 +297,11 @@ impl YouTubeSource {
             .take(limit)
             .collect();
 
-        eprintln!(
-            "[perf] ytm suggestions '{}' ({}): {}ms",
-            trimmed,
-            suggestions.len(),
-            t.elapsed().as_millis()
+        tracing::debug!(
+            query = trimmed,
+            count = suggestions.len(),
+            elapsed_ms = t.elapsed().as_millis() as u64,
+            "ytm suggestions"
         );
 
         let mut cache = self.suggestions_cache.write().await;
@@ -310,14 +318,17 @@ impl YouTubeSource {
         video_id: &str,
         continuation: Option<&str>,
         limit: usize,
-    ) -> Result<(Vec<Track>, Option<String>), String> {
+    ) -> Result<(Vec<Track>, Option<String>), ApiError> {
         let t = Instant::now();
         let page = self
             .yt
             .music()
             .get_radio_page(video_id, continuation)
             .await
-            .map_err(|e| format!("YouTube Music radio failed: {e}"))?;
+            .map_err(|e| ApiError::Client {
+                operation: "YouTube Music radio",
+                detail: e.to_string(),
+            })?;
 
         let mut seen = HashSet::new();
         seen.insert(video_id.to_string());
@@ -330,20 +341,20 @@ impl YouTubeSource {
             }
         }
 
-        eprintln!(
-            "[perf] ytm radio [{}] ({} tracks): {}ms",
+        tracing::debug!(
             video_id,
-            tracks.len(),
-            t.elapsed().as_millis()
+            tracks = tracks.len(),
+            elapsed_ms = t.elapsed().as_millis() as u64,
+            "ytm radio"
         );
 
         Ok((tracks, page.continuation_token))
     }
 
-    pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<Track>, String> {
+    pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<Track>, ApiError> {
         let key = query.trim().to_lowercase();
         if let Some(cached) = self.search_cache.read().await.get(&key) {
-            eprintln!("[perf] ytm search '{query}': 0ms (cache hit)");
+            tracing::debug!(query, elapsed_ms = 0u64, "ytm search cache hit");
             return Ok(cached.iter().take(limit).cloned().collect());
         }
 
@@ -353,7 +364,10 @@ impl YouTubeSource {
             .music()
             .search(query, Some(MusicSearchFilter::Songs))
             .await
-            .map_err(|e| format!("YouTube Music search failed: {e}"))?;
+            .map_err(|e| ApiError::Client {
+                operation: "YouTube Music search",
+                detail: e.to_string(),
+            })?;
 
         let items = if !results.songs.is_empty() {
             results.songs
@@ -368,7 +382,7 @@ impl YouTubeSource {
             .take(limit)
             .collect();
 
-        eprintln!("[perf] ytm search '{query}': {}ms", t.elapsed().as_millis());
+        tracing::debug!(query, elapsed_ms = t.elapsed().as_millis() as u64, "ytm search");
 
         let mut cache = self.search_cache.write().await;
         if cache.len() >= MAX_CACHE_ENTRIES {
@@ -429,9 +443,9 @@ impl YouTubeSource {
             .await;
     }
 
-    pub async fn open_audio_stream(&self, video_id: &str) -> Result<AudioStream, String> {
+    pub async fn open_audio_stream(&self, video_id: &str) -> Result<AudioStream, ApiError> {
         if let Some((path, byte_len, hint)) = self.cached_audio_file_with_hint(video_id) {
-            eprintln!("[perf] disk cache hit [{video_id}] ({hint}): 0ms");
+            tracing::debug!(video_id, hint, elapsed_ms = 0u64, "disk audio cache hit");
             return Ok(AudioStream::CachedFile {
                 path,
                 byte_len,
@@ -462,7 +476,6 @@ impl YouTubeSource {
                     match resolved {
                         Ok(res) => res,
                         Err(err) => {
-                            let msg = err.to_string();
                             let now_ms = now_unix_millis();
                             let decision = PlaybackRecoveryPolicy::decide(
                                 err.playback_failure_category(),
@@ -472,7 +485,7 @@ impl YouTubeSource {
                             );
                             budget = decision.budget;
                             if decision.action == PlaybackRecoveryAction::None {
-                                return Err(msg);
+                                return Err(err.into());
                             }
                             force_refresh = true;
                             let mut details = BTreeMap::new();
@@ -505,9 +518,10 @@ impl YouTubeSource {
                 }
                 Err(err) => {
                     let now_ms = now_unix_millis();
+                    let err_msg = err.to_string();
                     let failure = PlaybackFailure::from_error(
                         "connect_stream",
-                        &err,
+                        &err_msg,
                         Some(video_id.to_string()),
                         0,
                     );
@@ -583,7 +597,7 @@ impl YouTubeSource {
         &self,
         video_id: &str,
         resource: &PlaybackResource,
-    ) -> Result<AudioStream, String> {
+    ) -> Result<AudioStream, ApiError> {
         let t = Instant::now();
         let stream_url = resource.url.as_str();
         let hint = resource.container_hint();
@@ -596,13 +610,16 @@ impl YouTubeSource {
         for (k, v) in &resource.headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        let mut resp = req
-            .send()
-            .await
-            .map_err(|e| format!("HTTP stream error: {e}"))?;
+        let mut resp = req.send().await.map_err(|e| ApiError::HttpTransport {
+            operation: "Audio stream",
+            detail: e.to_string(),
+        })?;
 
         if !resp.status().is_success() {
-            return Err(format!("HTTP stream status {}", resp.status()));
+            return Err(ApiError::HttpStatus {
+                operation: "Audio stream",
+                status: resp.status().as_u16(),
+            });
         }
 
         let total = resp
@@ -611,7 +628,7 @@ impl YouTubeSource {
             .or_else(|| parse_query_u64(stream_url, "clen="));
 
         let dir = audio_cache_dir();
-        fs::create_dir_all(&dir).map_err(|e| format!("Cache dir error: {e}"))?;
+        fs::create_dir_all(&dir)?;
 
         let nonce = next_part_nonce();
         let ext = if hint == "webm" { "webm" } else { "m4a" };
@@ -619,10 +636,8 @@ impl YouTubeSource {
             .unwrap_or_else(|| dir.join(format!("track_{nonce}.{ext}")));
         let part_path = dir.join(format!("{video_id}.{nonce}.part"));
 
-        let mut writer =
-            File::create(&part_path).map_err(|e| format!("Cache file create error: {e}"))?;
-        let read_file =
-            File::open(&part_path).map_err(|e| format!("Cache file open error: {e}"))?;
+        let mut writer = File::create(&part_path)?;
+        let read_file = File::open(&part_path)?;
 
         let inner = Arc::new(DownloadInner {
             state: Mutex::new(DownloadState {
@@ -637,7 +652,7 @@ impl YouTubeSource {
             final_path: final_path.clone(),
         });
 
-        let (prefetch_tx, prefetch_rx) = oneshot::channel::<Result<(), String>>();
+        let (prefetch_tx, prefetch_rx) = oneshot::channel::<Result<(), ApiError>>();
         let bg_inner = Arc::clone(&inner);
         let bg_part = part_path.clone();
         let bandwidth_meter = Arc::clone(&self.deps.bandwidth_meter);
@@ -657,7 +672,7 @@ impl YouTubeSource {
                     drop(writer);
                     let _ = fs::remove_file(&bg_part);
                     if let Some(tx) = prefetch_tx.take() {
-                        let _ = tx.send(Err("Download cancelled".into()));
+                        let _ = tx.send(Err(ApiError::DownloadCancelled));
                     }
                     return;
                 }
@@ -674,7 +689,10 @@ impl YouTubeSource {
                             bg_inner.condvar.notify_all();
                             bg_inner.done_notify.notify_waiters();
                             if let Some(tx) = prefetch_tx.take() {
-                                let _ = tx.send(Err(msg));
+                                let _ = tx.send(Err(ApiError::Client {
+                                    operation: "Audio stream cache write",
+                                    detail: msg,
+                                }));
                             }
                             return;
                         }
@@ -708,7 +726,10 @@ impl YouTubeSource {
                                 bg_inner.condvar.notify_all();
                                 bg_inner.done_notify.notify_waiters();
                                 if let Some(tx) = prefetch_tx.take() {
-                                    let _ = tx.send(Err(msg));
+                                    let _ = tx.send(Err(ApiError::Client {
+                                        operation: "Audio stream cache finalize",
+                                        detail: msg,
+                                    }));
                                 }
                                 return;
                             }
@@ -736,7 +757,10 @@ impl YouTubeSource {
                         bg_inner.condvar.notify_all();
                         bg_inner.done_notify.notify_waiters();
                         if let Some(tx) = prefetch_tx.take() {
-                            let _ = tx.send(Err(msg));
+                            let _ = tx.send(Err(ApiError::HttpTransport {
+                                operation: "Audio stream download",
+                                detail: msg,
+                            }));
                         }
                         return;
                     }
@@ -747,13 +771,18 @@ impl YouTubeSource {
         match prefetch_rx.await {
             Ok(Ok(())) => {}
             Ok(Err(e)) => return Err(e),
-            Err(_) => return Err("Stream task exited before prefetch".into()),
+            Err(_) => {
+                return Err(ApiError::Client {
+                    operation: "Audio stream",
+                    detail: "stream task exited before prefetch".to_string(),
+                });
+            }
         }
 
-        eprintln!(
-            "[perf] stream open + {}KB prefetch: {}ms",
-            PREFETCH_BYTES / 1024,
-            t.elapsed().as_millis()
+        tracing::debug!(
+            prefetch_kb = PREFETCH_BYTES / 1024,
+            elapsed_ms = t.elapsed().as_millis() as u64,
+            "stream opened"
         );
 
         let reader = StreamingFileReader {

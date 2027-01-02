@@ -139,10 +139,13 @@ impl SponsorBlockClient {
         is_podcast_episode: bool,
         enabled: bool,
     ) -> Vec<SponsorBlockSegment> {
-        if !can_skip_podcast_segments(song, is_podcast_episode, enabled) {
+        let Some(song_item) = song else {
+            return Vec::new();
+        };
+        if !can_skip_podcast_segments(Some(song_item), is_podcast_episode, enabled) {
             return Vec::new();
         }
-        let video_id = &song.expect("checked above").id;
+        let video_id = &song_item.id;
         let mut guard = self.cache.lock().await;
         if let Some(cached) = guard.0.get(video_id) {
             let ttl = if cached.segments.is_empty() {

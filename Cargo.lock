@@ -3177,7 +3177,9 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
+ "thiserror 2.0.27",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3189,7 +3191,9 @@ dependencies = [
  "serde",
  "serde_json",
  "stream-download",
+ "thiserror 2.0.27",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

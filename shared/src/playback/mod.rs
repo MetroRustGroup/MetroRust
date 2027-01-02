@@ -32,6 +32,7 @@ pub mod playback_audio_quality;
 pub mod playback_checkpoints;
 pub mod playback_client_stats;
 pub mod playback_end;
+pub mod playback_error;
 pub mod playback_error_context;
 pub mod playback_failure;
 pub mod playback_failure_auto_skip;

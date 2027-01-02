@@ -152,7 +152,7 @@ pub(crate) fn spawn_home_load(
                 }
             }
             Err(e) => {
-                eprintln!("[warn] FEmusic_home initial load failed: {e}");
+                tracing::warn!(error = %e, "FEmusic_home initial load failed");
             }
         }
 
@@ -202,7 +202,7 @@ pub(crate) fn spawn_home_load(
                     }
                 }
                 Err(e) => {
-                    eprintln!("[warn] FEmusic_home continuation failed: {e}");
+                    tracing::warn!(error = %e, "FEmusic_home continuation failed");
                     break;
                 }
             }
@@ -264,7 +264,7 @@ pub(crate) fn spawn_home_load(
                     let _ = internal_tx.send(InternalEvent::HomeDone(tracks));
                 }
                 Err(error) => {
-                    let _ = internal_tx.send(InternalEvent::HomeFailed(error));
+                    let _ = internal_tx.send(InternalEvent::HomeFailed(error.to_string()));
                 }
             }
         } else if !home_ok && all_sections.is_empty() && !had_cached {
@@ -410,7 +410,7 @@ pub(crate) fn spawn_home_chip_load(
                     return;
                 }
                 Err(e) => {
-                    eprintln!("[warn] Chip load failed: {e}");
+                    tracing::warn!(error = %e, "Home chip load failed");
                     if had_cached {
                         return;
                     }

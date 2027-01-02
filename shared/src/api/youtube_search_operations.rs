@@ -1,3 +1,4 @@
+use crate::api::api_error::ApiError;
 use crate::api::youtube_json_decoder::decode_youtube_json;
 use crate::api::youtube_search_parser::YouTubeSearchParser;
 use crate::auth::youtube_session::YouTubeAuthSession;
@@ -16,10 +17,8 @@ impl YouTubeSearchOperations {
         query: &str,
         filter: Option<SearchFilter>,
         session: Option<&YouTubeAuthSession>,
-    ) -> Result<SearchResultPage, String> {
-        http.offline_guard()
-            .ensure_allowed("music.youtube.com")
-            .map_err(|e| e.to_string())?;
+    ) -> Result<SearchResultPage, ApiError> {
+        http.offline_guard().ensure_allowed("music.youtube.com")?;
         let mut body = serde_json::Map::new();
         body.insert(
             "context".to_string(),
@@ -35,8 +34,10 @@ impl YouTubeSearchOperations {
             body.insert("params".to_string(), json!(f.params_value()));
         }
 
-        let body_json = serde_json::to_string(&Value::Object(body))
-            .map_err(|e| format!("Search serialize error: {e}"))?;
+        let body_json = serde_json::to_string(&Value::Object(body)).map_err(|e| ApiError::Codec {
+            operation: "Search serialize",
+            detail: e.to_string(),
+        })?;
         let mut req = http
             .client()
             .post("https://music.youtube.com/youtubei/v1/search")
@@ -50,18 +51,26 @@ impl YouTubeSearchOperations {
             }
         }
 
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| format!("Search HTTP error: {e}"))?;
+        let resp = req.send().await.map_err(|e| ApiError::HttpTransport {
+            operation: "Search",
+            detail: e.to_string(),
+        })?;
         if !resp.status().is_success() {
-            return Err(format!("Search failed with HTTP {}", resp.status()));
+            return Err(ApiError::HttpStatus {
+                operation: "Search",
+                status: resp.status().as_u16(),
+            });
         }
         let text = body_as_text_limited(resp, MAX_SEARCH_BYTES)
-            .await
-            .map_err(|e| format!("Search body read error: {e}"))?
-            .ok_or_else(|| "Search response exceeded byte limit".to_string())?;
-        let raw = decode_youtube_json(&text).map_err(|e| format!("Search JSON decode error: {e}"))?;
+            .await?
+            .ok_or_else(|| ApiError::InvalidResponse {
+                operation: "Search",
+                detail: "response exceeded byte limit".to_string(),
+            })?;
+        let raw = decode_youtube_json(&text).map_err(|e| ApiError::Codec {
+            operation: "Search JSON",
+            detail: e.to_string(),
+        })?;
         let items = YouTubeSearchParser::parse_search_response(&raw);
         let continuation = crate::api::continuation_pager::find_continuation_token(&Value::Object(raw))
             .map(|token| SearchContinuation {

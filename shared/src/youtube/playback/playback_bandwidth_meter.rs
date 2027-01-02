@@ -57,7 +57,7 @@ impl PlaybackBandwidthMeter {
         let guard = self
             .inner
             .lock()
-            .expect("PlaybackBandwidthMeter lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.sample_count == 0 {
             let network = self.network_state.current();
             if network.is_cellular
@@ -84,7 +84,7 @@ impl PlaybackBandwidthMeter {
         let mut guard = self
             .inner
             .lock()
-            .expect("PlaybackBandwidthMeter lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.sample_count == 0 {
             guard.current_estimate_bps = instant_bps;
         } else {
@@ -108,7 +108,7 @@ impl PlaybackBandwidthMeter {
         let guard = self
             .inner
             .lock()
-            .expect("PlaybackBandwidthMeter lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = Instant::now();
         let mut transfer_ms = 0u64;
         let mut total_bytes = 0u64;
@@ -129,7 +129,7 @@ impl PlaybackBandwidthMeter {
         let mut guard = self
             .inner
             .lock()
-            .expect("PlaybackBandwidthMeter lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.sample_count = u64::from(initial_estimate_bps.is_some());
         guard.recent_samples.clear();
         guard.current_estimate_bps = initial_estimate_bps.unwrap_or(DEFAULT_BROADBAND_BPS);

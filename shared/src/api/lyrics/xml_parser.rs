@@ -1,3 +1,5 @@
+use crate::api::lyrics::lyrics_error::LyricsError;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XmlNode {
     pub name: String,
@@ -89,7 +91,7 @@ pub fn decode_xml_entities(input: &str) -> String {
     out
 }
 
-pub fn parse_xml(raw: &str) -> Result<XmlNode, String> {
+pub fn parse_xml(raw: &str) -> Result<XmlNode, LyricsError> {
     let bytes = raw.as_bytes();
     let len = bytes.len();
     let mut pos = 0usize;
@@ -101,14 +103,14 @@ pub fn parse_xml(raw: &str) -> Result<XmlNode, String> {
             if raw[pos..].starts_with("<!--") {
                 let end = raw[pos + 4..]
                     .find("-->")
-                    .ok_or_else(|| "Unclosed XML comment".to_string())?;
+                    .ok_or_else(|| LyricsError::Xml("Unclosed XML comment".to_string()))?;
                 pos += 4 + end + 3;
                 continue;
             }
             if raw[pos..].starts_with("<![CDATA[") {
                 let end = raw[pos + 9..]
                     .find("]]>")
-                    .ok_or_else(|| "Unclosed CDATA section".to_string())?;
+                    .ok_or_else(|| LyricsError::Xml("Unclosed CDATA section".to_string()))?;
                 let cdata = raw[pos + 9..pos + 9 + end].to_string();
                 if let Some(top) = stack.last_mut() {
                     top.children.push(XmlChild::Text(cdata));
@@ -119,14 +121,14 @@ pub fn parse_xml(raw: &str) -> Result<XmlNode, String> {
             if raw[pos..].starts_with("<?") {
                 let end = raw[pos + 2..]
                     .find("?>")
-                    .ok_or_else(|| "Unclosed processing instruction".to_string())?;
+                    .ok_or_else(|| LyricsError::Xml("Unclosed processing instruction".to_string()))?;
                 pos += 2 + end + 2;
                 continue;
             }
             if raw[pos..].starts_with("<!") {
                 let end = raw[pos + 2..]
                     .find('>')
-                    .ok_or_else(|| "Unclosed declaration".to_string())?;
+                    .ok_or_else(|| LyricsError::Xml("Unclosed declaration".to_string()))?;
                 pos += 2 + end + 1;
                 continue;
             }
@@ -139,12 +141,12 @@ pub fn parse_xml(raw: &str) -> Result<XmlNode, String> {
                 let close_name = closing.trim();
                 let popped = stack
                     .pop()
-                    .ok_or_else(|| format!("Unexpected closing tag </{close_name}>"))?;
+                    .ok_or_else(|| LyricsError::Xml(format!("Unexpected closing tag </{close_name}>")))?;
                 if popped.name != close_name {
-                    return Err(format!(
+                    return Err(LyricsError::Xml(format!(
                         "Mismatched closing tag </{close_name}> for <{}>",
                         popped.name
-                    ));
+                    )));
                 }
                 if let Some(parent) = stack.last_mut() {
                     parent.children.push(XmlChild::Element(popped));
@@ -189,15 +191,15 @@ pub fn parse_xml(raw: &str) -> Result<XmlNode, String> {
     }
 
     if !stack.is_empty() {
-        return Err("Unclosed XML elements".to_string());
+        return Err(LyricsError::Xml("Unclosed XML elements".to_string()));
     }
     roots
         .into_iter()
         .next()
-        .ok_or_else(|| "Empty XML document".to_string())
+        .ok_or_else(|| LyricsError::Xml("Empty XML document".to_string()))
 }
 
-fn find_tag_end(raw: &str, start: usize) -> Result<usize, String> {
+fn find_tag_end(raw: &str, start: usize) -> Result<usize, LyricsError> {
     let bytes = raw.as_bytes();
     let mut i = start;
     let mut quote: Option<u8> = None;
@@ -214,10 +216,10 @@ fn find_tag_end(raw: &str, start: usize) -> Result<usize, String> {
         }
         i += 1;
     }
-    Err("Unclosed XML tag".to_string())
+    Err(LyricsError::Xml("Unclosed XML tag".to_string()))
 }
 
-fn parse_tag_header(content: &str) -> Result<(String, Vec<(String, String)>), String> {
+fn parse_tag_header(content: &str) -> Result<(String, Vec<(String, String)>), LyricsError> {
     let mut chars = content.char_indices().peekable();
     while let Some(&(_, c)) = chars.peek() {
         if c.is_whitespace() {
@@ -236,7 +238,7 @@ fn parse_tag_header(content: &str) -> Result<(String, Vec<(String, String)>), St
     let name_end = chars.peek().map(|&(i, _)| i).unwrap_or(content.len());
     let name = content[name_start..name_end].to_string();
     if name.is_empty() {
-        return Err("Empty XML tag name".to_string());
+        return Err(LyricsError::Xml("Empty XML tag name".to_string()));
     }
 
     let mut attrs = Vec::new();
@@ -256,7 +258,7 @@ fn parse_tag_header(content: &str) -> Result<(String, Vec<(String, String)>), St
         };
         rest = &rest[1..];
         let Some(end_q) = rest.find(q) else {
-            return Err("Unterminated XML attribute value".to_string());
+            return Err(LyricsError::Xml("Unterminated XML attribute value".to_string()));
         };
         let val = decode_xml_entities(&rest[..end_q]);
         attrs.push((key, val));

@@ -3,6 +3,7 @@ pub mod ku_gou_lyrics_provider;
 pub mod lrc_lib_lyrics_provider;
 pub mod lrc_timing;
 pub mod lyrics_client;
+pub mod lyrics_error;
 pub mod lyrics_response;
 pub mod lyrics_utils;
 pub mod mlx_json_parser;

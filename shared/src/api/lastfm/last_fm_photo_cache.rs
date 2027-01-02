@@ -29,12 +29,18 @@ impl LastFmPhotoCache {
     }
 
     pub fn peek(&self, url: &str) -> Option<LastFmPhotoDetails> {
-        let guard = self.entries.lock().expect("LastFmPhotoCache lock poisoned");
+        let guard = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.0.get(url).map(|e| e.details.clone())
     }
 
     pub fn get_fresh(&self, url: &str) -> Option<LastFmPhotoDetails> {
-        let guard = self.entries.lock().expect("LastFmPhotoCache lock poisoned");
+        let guard = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = guard.0.get(url)?;
         if Instant::now() < entry.expires_at {
             Some(entry.details.clone())
@@ -44,7 +50,10 @@ impl LastFmPhotoCache {
     }
 
     pub fn put(&self, url: &str, details: LastFmPhotoDetails, ttl: Option<Duration>) {
-        let mut guard = self.entries.lock().expect("LastFmPhotoCache lock poisoned");
+        let mut guard = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         while guard.0.len() >= MAX_ENTRIES {
             if let Some(oldest) = guard.1.pop_front() {
                 guard.0.remove(&oldest);

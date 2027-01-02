@@ -35,7 +35,7 @@ impl OfflineLyricsDownload {
     pub fn state(&self) -> OfflineLyricsDownloadState {
         self.state_tx
             .lock()
-            .expect("OfflineLyricsDownload lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .borrow()
             .clone()
     }
@@ -43,14 +43,14 @@ impl OfflineLyricsDownload {
     pub fn subscribe(&self) -> watch::Receiver<OfflineLyricsDownloadState> {
         self.state_tx
             .lock()
-            .expect("OfflineLyricsDownload lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .subscribe()
     }
 
-    pub async fn run_for_songs<F, Fut>(&self, songs: Vec<SongItem>, fetch_and_save: F)
+    pub async fn run_for_songs<F, Fut, E>(&self, songs: Vec<SongItem>, fetch_and_save: F)
     where
         F: Fn(SongItem) -> Fut,
-        Fut: std::future::Future<Output = Result<bool, String>>,
+        Fut: std::future::Future<Output = Result<bool, E>>,
     {
         let total = songs.len();
         self.publish(OfflineLyricsDownloadState::Running {
@@ -85,7 +85,7 @@ impl OfflineLyricsDownload {
         let guard = self
             .state_tx
             .lock()
-            .expect("OfflineLyricsDownload lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _ = guard.send(next);
     }
 }

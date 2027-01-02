@@ -1,4 +1,5 @@
 use crate::network::http_client_provider::HttpClientProvider;
+use crate::youtube::youtube_error::YouTubeError;
 use innertube_rs::Innertube;
 use serde_json::Value;
 use std::sync::Arc;
@@ -20,15 +21,14 @@ impl InnerTubeLyricsApi {
         Self { yt, http }
     }
 
-    pub async fn player(&self, video_id: &str) -> Result<Value, String> {
+    pub async fn player(&self, video_id: &str) -> Result<Value, YouTubeError> {
         let web = self
             .yt
             .get_basic_info(video_id, None)
             .await
-            .map_err(|e| format!("InnerTube player error: {e}"))?;
+            .map_err(|e| YouTubeError::PlayerInfo(e.to_string()))?;
         if web.player_response.captions.is_some() {
-            return serde_json::to_value(&web.player_response)
-                .map_err(|e| format!("Player JSON encode error: {e}"));
+            return Ok(serde_json::to_value(&web.player_response)?);
         }
         // Signed out, WEB may omit captions; IOS still lists caption tracks.
         let ios_opts = innertube_rs::GetVideoInfoOptions {
@@ -37,20 +37,18 @@ impl InnerTubeLyricsApi {
         };
         if let Ok(ios) = self.yt.get_basic_info(video_id, Some(&ios_opts)).await {
             if ios.player_response.captions.is_some() {
-                return serde_json::to_value(&ios.player_response)
-                    .map_err(|e| format!("Player JSON encode error: {e}"));
+                return Ok(serde_json::to_value(&ios.player_response)?);
             }
         }
-        serde_json::to_value(&web.player_response)
-            .map_err(|e| format!("Player JSON encode error: {e}"))
+        Ok(serde_json::to_value(&web.player_response)?)
     }
 
-    pub async fn transcript(&self, video_id: &str) -> Result<Vec<YouTubeTranscriptCue>, String> {
+    pub async fn transcript(&self, video_id: &str) -> Result<Vec<YouTubeTranscriptCue>, YouTubeError> {
         let info = self
             .yt
             .get_basic_info(video_id, None)
             .await
-            .map_err(|e| format!("InnerTube transcript info error: {e}"))?;
+            .map_err(|e| YouTubeError::TranscriptInfo(e.to_string()))?;
         let tracks = info.player_response.caption_tracks();
         let Some(first) = tracks.first() else {
             return Ok(Vec::new());
@@ -59,20 +57,22 @@ impl InnerTubeLyricsApi {
         Ok(parse_srv_or_vtt_cues(&text))
     }
 
-    pub async fn get_text(&self, url: &str) -> Result<String, String> {
+    pub async fn get_text(&self, url: &str) -> Result<String, YouTubeError> {
         let resp = self
             .http
             .client()
             .get(url)
             .send()
             .await
-            .map_err(|e| format!("Caption HTTP error: {e}"))?;
+            .map_err(|e| YouTubeError::CaptionRequest(e.to_string()))?;
         if !resp.status().is_success() {
-            return Err(format!("Caption HTTP status {}", resp.status()));
+            return Err(YouTubeError::CaptionHttpStatus {
+                status: resp.status().as_u16(),
+            });
         }
         resp.text()
             .await
-            .map_err(|e| format!("Caption body error: {e}"))
+            .map_err(|e| YouTubeError::CaptionRequest(e.to_string()))
     }
 }
 

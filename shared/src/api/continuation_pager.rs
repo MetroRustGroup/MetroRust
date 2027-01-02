@@ -34,14 +34,14 @@ pub fn normalized_continuation(token: Option<&str>) -> Option<String> {
         .map(ToString::to_string)
 }
 
-pub async fn collect_pages<T, F, Fut>(
+pub async fn collect_pages<T, F, Fut, E>(
     initial: ParsedPage<T>,
     max_requests: usize,
     mut load_next: F,
 ) -> PaginationResult<T>
 where
     F: FnMut(String) -> Fut,
-    Fut: Future<Output = Result<ParsedPage<T>, String>>,
+    Fut: Future<Output = Result<ParsedPage<T>, E>>,
 {
     let mut items = initial.items;
     if initial.continuation_ambiguous {

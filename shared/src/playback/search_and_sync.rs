@@ -30,7 +30,10 @@ pub(crate) fn spawn_search(
                 });
             }
             Err(error) => {
-                let _ = internal_tx.send(InternalEvent::SearchFailed { query, error });
+                let _ = internal_tx.send(InternalEvent::SearchFailed {
+                    query,
+                    error: error.to_string(),
+                });
             }
         }
     });
@@ -96,21 +99,21 @@ pub(crate) fn spawn_youtube_sync(
         let profile = match acc_res {
             Ok(p) => Some(p),
             Err(e) => {
-                errs.push(e);
+                errs.push(e.to_string());
                 None
             }
         };
         let liked = match liked_res {
             Ok(list) => list,
             Err(e) => {
-                errs.push(e);
+                errs.push(e.to_string());
                 Vec::new()
             }
         };
         let history = match hist_res {
             Ok(list) => list,
             Err(e) => {
-                errs.push(e);
+                errs.push(e.to_string());
                 Vec::new()
             }
         };

@@ -3,6 +3,7 @@ pub mod app_context;
 pub mod auth;
 pub mod constants;
 pub mod db;
+pub mod logging;
 pub mod model;
 pub mod network;
 pub mod playback;

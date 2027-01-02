@@ -99,7 +99,7 @@ pub fn log_http_response(
     let safe_host = if host.is_empty() { "<unknown>" } else { host };
     let msg = format!("HTTP {status} from {safe_host}");
     event_log.log_network_error("HttpClient", &msg, None);
-    eprintln!("[HttpClient] {msg}");
+    tracing::warn!(host = safe_host, status, "http_response_error");
 }
 
 /// Logs HTTP failures while deduplicating transport errors and ignoring routine cancellations.
@@ -124,7 +124,7 @@ pub fn log_http_failure(
     let safe_host = if host.is_empty() { "<unknown>" } else { host };
     let msg = format!("Request to {safe_host} failed");
     event_log.log_network_error("HttpClient", &msg, Some(err));
-    eprintln!("[HttpClient] {msg}: {err}");
+    tracing::warn!(host = safe_host, error = %err, "http_request_failed");
 }
 
 #[cfg(test)]

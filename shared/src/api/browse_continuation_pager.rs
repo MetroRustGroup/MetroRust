@@ -10,10 +10,10 @@ pub struct BrowseContinuationPager<F, P> {
     item_parser: P,
 }
 
-impl<F, Fut, P, T> BrowseContinuationPager<F, P>
+impl<F, Fut, P, T, E> BrowseContinuationPager<F, P>
 where
     F: FnMut(String, bool) -> Fut,
-    Fut: Future<Output = Result<Map<String, Value>, String>>,
+    Fut: Future<Output = Result<Map<String, Value>, E>>,
     P: Fn(&Map<String, Value>) -> Option<T>,
 {
     pub fn new(load_response: F, item_parser: P) -> Self {
@@ -23,7 +23,7 @@ where
         }
     }
 
-    pub async fn load_page(&mut self, token: String, set_login: bool) -> Result<ParsedPage<T>, String> {
+    pub async fn load_page(&mut self, token: String, set_login: bool) -> Result<ParsedPage<T>, E> {
         let response = (self.load_response)(token, set_login).await?;
         let mut items = Vec::new();
         let next = self.parse_page(&response, &mut items);

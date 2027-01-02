@@ -222,10 +222,11 @@ fn split_artists(raw: &str) -> Vec<String> {
             i += sep_len;
             start = i;
             prev_is_word = false;
-        } else {
-            let ch = raw[i..].chars().next().unwrap();
+        } else if let Some(ch) = raw[i..].chars().next() {
             prev_is_word = is_word_char(ch);
             i += ch.len_utf8();
+        } else {
+            break;
         }
     }
     push_part(&raw[start..]);

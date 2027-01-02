@@ -5,3 +5,4 @@ pub mod logging;
 pub mod lyrics;
 pub mod playback;
 pub mod strategy;
+pub mod youtube_error;

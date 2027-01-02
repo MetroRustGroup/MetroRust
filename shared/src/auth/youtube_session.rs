@@ -1,4 +1,5 @@
 use crate::auth::account_selection::{AccountProfile, sanitize_auth_user, sanitize_data_sync_id};
+use crate::auth::auth_error::AuthError;
 use crate::auth::youtube_sync_state::YouTubeSyncState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -17,7 +18,7 @@ pub struct WebLoginPayload {
     pub auth_user: String,
 }
 
-pub type LaunchWebLoginFn = fn() -> Result<WebLoginPayload, String>;
+pub type LaunchWebLoginFn = fn() -> Result<WebLoginPayload, AuthError>;
 pub type ClearWebViewDataFn = fn();
 
 #[derive(Clone, Default)]
@@ -34,11 +35,13 @@ impl WebLoginHooks {
         }
     }
 
-    pub fn launch_webview_login(&self) -> Result<WebLoginPayload, String> {
+    pub fn launch_webview_login(&self) -> Result<WebLoginPayload, AuthError> {
         if let Some(hook) = self.launch {
             hook()
         } else {
-            Err("In-app Google WebView sign-in is not registered on this platform; paste your cookie manually".to_string())
+            Err(AuthError::WebLogin(
+                "In-app Google WebView sign-in is not registered on this platform; paste your cookie manually".to_string(),
+            ))
         }
     }
 
@@ -140,12 +143,13 @@ fn default_auth_user() -> String {
 }
 
 impl YouTubeAuthSession {
-    pub fn from_cookie(raw_cookie: &str) -> Result<Self, String> {
+    pub fn from_cookie(raw_cookie: &str) -> Result<Self, AuthError> {
         let cookie = sanitize_cookie_string(raw_cookie);
+        if cookie.trim().is_empty() {
+            return Err(AuthError::EmptyCookie);
+        }
         if !has_supported_youtube_auth_cookie(&cookie) {
-            return Err(
-                "Cookie must include SAPISID, __Secure-3PAPISID, or __Secure-1PAPISID".to_string(),
-            );
+            return Err(AuthError::MissingAuthCookie);
         }
         Ok(Self {
             cookie,
@@ -161,7 +165,7 @@ impl YouTubeAuthSession {
         visitor_data: String,
         data_sync_id: String,
         auth_user: String,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, AuthError> {
         let mut session = Self::from_cookie(raw_cookie)?;
         session.visitor_data = (!visitor_data.trim().is_empty()).then(|| visitor_data.trim().to_string());
         let cleaned_sync = sanitize_data_sync_id(&data_sync_id);
@@ -194,14 +198,13 @@ impl YouTubeAuthSession {
         session.is_signed_in().then_some(session)
     }
 
-    pub fn save(&self) -> Result<(), String> {
+    pub fn save(&self) -> Result<(), AuthError> {
         let path = auth_file_path();
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Failed to create auth dir: {e}"))?;
+            fs::create_dir_all(parent)?;
         }
-        let json = serde_json::to_string_pretty(self)
-            .map_err(|e| format!("Failed to serialize session: {e}"))?;
-        fs::write(&path, json).map_err(|e| format!("Failed to write session: {e}"))?;
+        let json = serde_json::to_string_pretty(self)?;
+        fs::write(&path, json)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

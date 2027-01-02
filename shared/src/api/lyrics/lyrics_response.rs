@@ -225,7 +225,7 @@ where
             .await
             .map_err(|e| LyricsHttpStatusException {
                 status,
-                message: e,
+                message: e.to_string(),
             })?
             .ok_or_else(|| LyricsHttpStatusException {
                 status,

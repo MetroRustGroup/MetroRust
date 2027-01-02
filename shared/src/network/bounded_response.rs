@@ -1,3 +1,4 @@
+use crate::network::network_error::NetworkError;
 use stream_download::http::reqwest::header::HeaderMap;
 use stream_download::http::reqwest::{RequestBuilder, Response};
 
@@ -19,9 +20,9 @@ pub struct TextResponse {
 pub async fn body_as_bytes_limited(
     mut response: Response,
     max_bytes: usize,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Vec<u8>>, NetworkError> {
     if max_bytes == 0 {
-        return Err("max_bytes must be positive".to_string());
+        return Err(NetworkError::InvalidBufferLimit);
     }
 
     if let Some(len) = response
@@ -38,11 +39,7 @@ pub async fn body_as_bytes_limited(
     let limit_plus_one = max_bytes.saturating_add(1);
     let mut buf = Vec::new();
 
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| format!("Failed reading HTTP response chunk: {e}"))?
-    {
+    while let Some(chunk) = response.chunk().await? {
         let remaining = limit_plus_one.saturating_sub(buf.len());
         if chunk.len() >= remaining {
             // Exceeded max_bytes; drop response immediately to close stream.
@@ -58,7 +55,7 @@ pub async fn body_as_bytes_limited(
 pub async fn body_as_text_limited(
     response: Response,
     max_bytes: usize,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, NetworkError> {
     let Some(bytes) = body_as_bytes_limited(response, max_bytes).await? else {
         return Ok(None);
     };
@@ -69,11 +66,8 @@ pub async fn body_as_text_limited(
 pub async fn send_text_limited(
     request: RequestBuilder,
     max_bytes: usize,
-) -> Result<Option<TextResponse>, String> {
-    let response = request
-        .send()
-        .await
-        .map_err(|e| format!("HTTP request failed: {e}"))?;
+) -> Result<Option<TextResponse>, NetworkError> {
+    let response = request.send().await?;
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let Some(body) = body_as_text_limited(response, max_bytes).await? else {

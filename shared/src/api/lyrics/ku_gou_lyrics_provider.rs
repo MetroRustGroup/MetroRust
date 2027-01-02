@@ -1,4 +1,5 @@
 use crate::api::lyrics::lrc_timing;
+use crate::api::lyrics::lyrics_error::LyricsError;
 use crate::api::lyrics::lyrics_response::{DEFAULT_LYRICS_MAX_BYTES, read_lyrics_text};
 use crate::api::lyrics::lyrics_utils::{encode_uri_component, lyrics_timing_kind};
 use crate::model::lyrics::{
@@ -210,7 +211,7 @@ pub async fn get_lyrics(
     artist: &str,
     album: Option<&str>,
     duration_secs: Option<i64>,
-) -> Result<Option<LyricsResult>, String> {
+) -> Result<Option<LyricsResult>, LyricsError> {
     let norm_title = normalize_kugou_title(title);
     let norm_artist = normalize_kugou_artist(artist);
     let keyword = if norm_artist.is_empty() {
@@ -240,8 +241,7 @@ pub async fn get_lyrics(
             read_lyrics_text(http, &url, DEFAULT_LYRICS_MAX_BYTES, false, || {
                 client.get(&url)
             })
-            .await
-            .map_err(|e| e.to_string())?
+            .await?
         else {
             continue;
         };
@@ -276,14 +276,12 @@ pub async fn get_lyrics(
         read_lyrics_text(http, &dl_url, DEFAULT_LYRICS_MAX_BYTES, false, || {
             client.get(&dl_url)
         })
-        .await
-        .map_err(|e| e.to_string())?
+        .await?
     else {
         return Ok(None);
     };
 
-    let dl: KuGouDownloadResponse =
-        serde_json::from_str(&dl_body).map_err(|e| format!("Invalid KuGou JSON: {e}"))?;
+    let dl: KuGouDownloadResponse = serde_json::from_str(&dl_body)?;
     let Some(decoded) = decode_base64_utf8(&dl.content) else {
         return Ok(None);
     };

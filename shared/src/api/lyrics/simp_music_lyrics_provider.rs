@@ -1,4 +1,5 @@
 use crate::api::lyrics::ku_gou_lyrics_provider::lrc_to_mlx;
+use crate::api::lyrics::lyrics_error::LyricsError;
 use crate::api::lyrics::lyrics_response::{DEFAULT_LYRICS_MAX_BYTES, read_lyrics_text};
 use crate::api::lyrics::lyrics_utils::{encode_uri_component, lyrics_timing_kind};
 use crate::model::lyrics::{LyricsProviderKind, LyricsResult, LyricsTimingKind};
@@ -35,7 +36,7 @@ pub async fn get_lyrics(
     http: &HttpClientProvider,
     video_id: &str,
     duration_ms: Option<i64>,
-) -> Result<Option<LyricsResult>, String> {
+) -> Result<Option<LyricsResult>, LyricsError> {
     if video_id.trim().is_empty() {
         return Ok(None);
     }
@@ -51,8 +52,7 @@ pub async fn get_lyrics(
             .header("User-Agent", "SimpMusicLyrics/1.0")
             .header("Accept", "application/json")
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
     else {
         return Ok(None);
     };
@@ -61,8 +61,7 @@ pub async fn get_lyrics(
         return Ok(None);
     }
 
-    let parsed: SimpMusicResponse =
-        serde_json::from_str(&body).map_err(|e| format!("Invalid SimpMusic JSON: {e}"))?;
+    let parsed: SimpMusicResponse = serde_json::from_str(&body)?;
     if parsed.resp_type.as_deref() != Some("success") {
         return Ok(None);
     }

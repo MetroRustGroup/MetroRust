@@ -3,6 +3,7 @@ pub mod listenbrainz;
 pub mod lyrics;
 pub mod musicvideo;
 pub mod teal;
+pub mod api_error;
 pub mod artist_songs;
 pub mod audio_stream_cache;
 pub mod browse_continuation_pager;

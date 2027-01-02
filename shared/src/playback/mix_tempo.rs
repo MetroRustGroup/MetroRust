@@ -90,14 +90,15 @@ impl MixTempo {
         if local.len() < 2 {
             return Self::new(None, Vec::new(), Vec::new(), 0.0, true);
         }
-        let span = local.last().unwrap() - local.first().unwrap();
+        let (Some(&first), Some(&last)) = (local.first(), local.last()) else {
+            return Self::new(None, Vec::new(), Vec::new(), 0.0, true);
+        };
+        let span = last - first;
         let tempo = if span > 0.0 {
             60.0 * ((local.len() - 1) as f64) / span
         } else {
             0.0
         };
-        let first = *local.first().unwrap();
-        let last = *local.last().unwrap();
         let meter = self
             .downbeats
             .iter()
@@ -270,7 +271,8 @@ fn local_beats(fit: &TempoFit, times: &[f64]) -> Vec<f64> {
     let width = offsets.len().min(2 * 8 * BEATS_PER_BAR + 1);
     let mut local = vec![0.0; width];
     let mut next = 0usize;
-    let count = ((slot(*times.last().unwrap()) - first) as usize).saturating_add(1);
+    let last_time = *times.last().unwrap_or(&times[0]);
+    let count = ((slot(last_time) - first) as usize).saturating_add(1);
     let mut out = Vec::with_capacity(count);
     for idx in 0..count {
         let beat = first + (idx as f64);
@@ -314,8 +316,9 @@ fn cover_song(times: &[f64], song_seconds: f64) -> Vec<f64> {
     } else {
         0
     };
+    let last = times.last().copied().unwrap_or(0.0);
     let after = if tail > 0.0 {
-        ((song_seconds - *times.last().unwrap()) / tail).max(0.0) as usize
+        ((song_seconds - last) / tail).max(0.0) as usize
     } else {
         0
     };
@@ -324,7 +327,6 @@ fn cover_song(times: &[f64], song_seconds: f64) -> Vec<f64> {
         out.push(times[0] - (i as f64) * head);
     }
     out.extend_from_slice(times);
-    let last = *times.last().unwrap();
     for i in 1..=after {
         out.push(last + (i as f64) * tail);
     }

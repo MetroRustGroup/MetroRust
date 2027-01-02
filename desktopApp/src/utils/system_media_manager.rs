@@ -16,7 +16,7 @@ pub fn start(cmd_tx: mpsc::UnboundedSender<Command>, mut evt_rx: broadcast::Rece
             {
                 Ok(rt) => rt,
                 Err(e) => {
-                    eprintln!("MPRIS runtime error: {e}");
+                    tracing::error!(error = %e, "MPRIS runtime error");
                     return;
                 }
             };
@@ -35,7 +35,7 @@ pub fn start(cmd_tx: mpsc::UnboundedSender<Command>, mut evt_rx: broadcast::Rece
                 {
                     Ok(p) => p,
                     Err(e) => {
-                        eprintln!("Failed to start MPRIS server: {e}");
+                        tracing::error!(error = %e, "Failed to start MPRIS server");
                         return;
                     }
                 };

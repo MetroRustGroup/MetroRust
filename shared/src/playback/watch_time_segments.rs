@@ -145,11 +145,12 @@ fn merge_segments(segments: &[(u64, u64)]) -> Vec<(u64, u64)> {
     sorted.sort_by_key(|(s, _)| *s);
     let mut merged = vec![sorted[0]];
     for (s, e) in sorted.into_iter().skip(1) {
-        let last = merged.last_mut().expect("non-empty");
-        if s <= last.1 {
-            last.1 = last.1.max(e);
-        } else {
-            merged.push((s, e));
+        if let Some(last) = merged.last_mut() {
+            if s <= last.1 {
+                last.1 = last.1.max(e);
+            } else {
+                merged.push((s, e));
+            }
         }
     }
     merged

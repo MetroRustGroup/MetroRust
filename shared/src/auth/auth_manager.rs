@@ -1,4 +1,5 @@
 use crate::auth::account_selection::AccountProfile;
+use crate::auth::auth_error::AuthError;
 use crate::auth::youtube_session::{
     YouTubeAuthSession, is_expired_youtube_session_response,
 };
@@ -27,13 +28,13 @@ async fn post_authenticated(
     session: &YouTubeAuthSession,
     endpoint: &str,
     mut body: Value,
-) -> Result<Value, String> {
+) -> Result<Value, AuthError> {
     http.offline_guard()
         .ensure_allowed("music.youtube.com")
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| AuthError::Offline)?;
     let auth_header = session
         .authorization_header(YTM_ORIGIN)
-        .ok_or_else(|| "Missing supported YouTube auth cookie".to_string())?;
+        .ok_or(AuthError::UnsupportedAuthCookie)?;
     if let Some(obj) = body.as_object_mut() {
         obj.insert("context".to_string(), web_remix_context());
     }
@@ -53,43 +54,43 @@ async fn post_authenticated(
         req = req.header("X-Goog-Visitor-Id", visitor);
     }
 
-    let payload = serde_json::to_vec(&body)
-        .map_err(|e| format!("Failed to encode YouTube request: {e}"))?;
+    let payload = serde_json::to_vec(&body)?;
     let resp = req
         .body(payload)
         .send()
         .await
-        .map_err(|e| format!("YouTube auth request failed: {e}"))?;
+        .map_err(|e| AuthError::Request(e.to_string()))?;
     let status = resp.status().as_u16();
     if is_expired_youtube_session_response(status, true, false) {
-        return Err("YouTube session expired (401). Please sign in again.".to_string());
+        return Err(AuthError::SessionExpired);
     }
     if !(200..300).contains(&status) {
-        return Err(format!("YouTube API returned HTTP {status} for {endpoint}"));
+        return Err(AuthError::HttpStatus {
+            endpoint: endpoint.to_string(),
+            status,
+        });
     }
 
     let bytes = resp
         .bytes()
         .await
-        .map_err(|e| format!("Failed reading YouTube response: {e}"))?;
-    serde_json::from_slice::<Value>(&bytes)
-        .map_err(|e| format!("Invalid YouTube JSON response: {e}"))
+        .map_err(|e| AuthError::Response(e.to_string()))?;
+    serde_json::from_slice::<Value>(&bytes).map_err(|e| AuthError::Response(e.to_string()))
 }
 
 pub async fn fetch_account_info(
     http: &HttpClientProvider,
     session: &YouTubeAuthSession,
-) -> Result<AccountProfile, String> {
+) -> Result<AccountProfile, AuthError> {
     let root = post_authenticated(http, session, "account/account_menu", json!({})).await?;
-    parse_account_profile(&root)
-        .ok_or_else(|| "Could not parse YouTube account info from response".to_string())
+    parse_account_profile(&root).ok_or(AuthError::MissingAccountProfile)
 }
 
 pub async fn fetch_liked_songs(
     http: &HttpClientProvider,
     session: &YouTubeAuthSession,
     limit: usize,
-) -> Result<Vec<Track>, String> {
+) -> Result<Vec<Track>, AuthError> {
     let root = post_authenticated(http, session, "browse", json!({ "browseId": "VLLM" })).await?;
     let mut tracks = Vec::new();
     collect_music_list_items(&root, &mut tracks, limit);
@@ -100,7 +101,7 @@ pub async fn fetch_remote_history(
     http: &HttpClientProvider,
     session: &YouTubeAuthSession,
     limit: usize,
-) -> Result<Vec<Track>, String> {
+) -> Result<Vec<Track>, AuthError> {
     let root =
         post_authenticated(http, session, "browse", json!({ "browseId": "FEmusic_history" }))
             .await?;
@@ -114,7 +115,7 @@ pub async fn fetch_home_feed(
     http: &HttpClientProvider,
     session: &YouTubeAuthSession,
     limit: usize,
-) -> Result<Vec<Track>, String> {
+) -> Result<Vec<Track>, AuthError> {
     let root =
         post_authenticated(http, session, "browse", json!({ "browseId": "FEmusic_home" })).await?;
     let mut tracks = Vec::new();
@@ -127,7 +128,7 @@ pub async fn set_like_status(
     session: &YouTubeAuthSession,
     video_id: &str,
     liked: bool,
-) -> Result<(), String> {
+) -> Result<(), AuthError> {
     let endpoint = if liked { "like/like" } else { "like/removelike" };
     post_authenticated(
         http,

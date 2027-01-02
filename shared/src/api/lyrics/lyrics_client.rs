@@ -1,3 +1,4 @@
+use crate::api::lyrics::lyrics_error::LyricsError;
 use crate::api::lyrics::{
     better_lyrics_provider, ku_gou_lyrics_provider, lrc_lib_lyrics_provider,
     simp_music_lyrics_provider, youtube_lyrics_provider,
@@ -37,7 +38,7 @@ impl<'a> LyricsClient<'a> {
         &self,
         provider: LyricsProviderKind,
         query: &LyricsQuery,
-    ) -> Result<Option<LyricsResult>, String> {
+    ) -> Result<Option<LyricsResult>, LyricsError> {
         let dur_secs = query.duration_ms.filter(|&d| d > 0).map(|d| d / 1000);
         with_quiet_http_failures(async move {
             match provider {
@@ -117,7 +118,7 @@ impl<'a> LyricsClient<'a> {
         &self,
         provider: LyricsProviderKind,
         query: &LyricsQuery,
-    ) -> Result<Vec<LyricsResult>, String> {
+    ) -> Result<Vec<LyricsResult>, LyricsError> {
         match self.get_lyrics(provider, query).await? {
             Some(res) => Ok(vec![res]),
             None => Ok(Vec::new()),

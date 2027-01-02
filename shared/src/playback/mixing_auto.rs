@@ -161,7 +161,23 @@ pub fn auto_mix_spec(from: &MixSong, to: &MixSong) -> MixingTransitionSpec {
         }
     }
 
-    build_spec(MIXING_BAR_COUNTS[0], false).expect("timed crossfade always succeeds")
+    if let Some(spec) = build_spec(MIXING_BAR_COUNTS[0], false) {
+        return spec;
+    }
+
+    MixingTransitionSpec {
+        outgoing_start_ms: (outgoing.duration_seconds * 1000.0).round() as u64,
+        incoming_start_ms: 0,
+        bars: MIXING_BAR_COUNTS[0],
+        preset_id: MixingPresets::DEFAULT.id.to_string(),
+        beat_match: false,
+        volume_style: None,
+        eq_style: None,
+        filter_style: None,
+        fx_style: None,
+        custom_curves: None,
+        timed_seconds: Some(0.0),
+    }
 }
 
 fn pick_outgoing_start(

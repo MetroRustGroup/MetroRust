@@ -61,7 +61,7 @@ impl PlaybackClientStats {
         let mut guard = self
             .inner
             .lock()
-            .expect("PlaybackClientStats lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut changed = false;
         for attempt in &diag.attempts {
             let Some(bucket) = attempt_bucket(&attempt.outcome) else {
@@ -90,7 +90,7 @@ impl PlaybackClientStats {
         let mut guard = self
             .inner
             .lock()
-            .expect("PlaybackClientStats lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let counter = match failure {
             Some(cat) => format!("play.fail.{}", cat.as_str().to_ascii_lowercase()),
             None => "play.ok".to_string(),
@@ -104,7 +104,7 @@ impl PlaybackClientStats {
         let mut guard = self
             .inner
             .lock()
-            .expect("PlaybackClientStats lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.launches = guard.launches.saturating_add(1);
         if guard.launches < REPORT_EVERY_LAUNCHES {
             save_stats(&guard);

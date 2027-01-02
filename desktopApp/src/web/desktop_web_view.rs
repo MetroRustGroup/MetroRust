@@ -1,4 +1,5 @@
 use metrolist_shared::auth::account_selection::{sanitize_auth_user, sanitize_data_sync_id};
+use metrolist_shared::auth::auth_error::AuthError;
 use metrolist_shared::auth::youtube_session::{
     WebLoginPayload, has_supported_youtube_auth_cookie, sanitize_cookie_string,
 };
@@ -161,9 +162,9 @@ Gtk.main()
 
 /// Launches an isolated GTK/WebKit2 sign-in window matching Metrolist's `LoginDialog.kt`.
 #[cfg(target_os = "linux")]
-pub fn launch_webview_login() -> Result<WebLoginPayload, String> {
+pub fn launch_webview_login() -> Result<WebLoginPayload, AuthError> {
     let dir = webview_data_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("Failed to prepare WebView storage: {e}"))?;
+    fs::create_dir_all(&dir)?;
 
     let output = Command::new("python3")
         .arg("-c")
@@ -171,18 +172,19 @@ pub fn launch_webview_login() -> Result<WebLoginPayload, String> {
         .arg(dir)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("Could not launch sign-in browser (python3): {e}"))?;
+        .map_err(|e| {
+            AuthError::WebLogin(format!("Could not launch sign-in browser (python3): {e}"))
+        })?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in stdout.lines() {
         if let Some(json_str) = line.strip_prefix("METRORUST_AUTH:") {
-            let mut payload: WebLoginPayload = serde_json::from_str(json_str)
-                .map_err(|e| format!("Invalid WebView auth payload: {e}"))?;
+            let mut payload: WebLoginPayload = serde_json::from_str(json_str)?;
             payload.cookie = sanitize_cookie_string(&payload.cookie);
             payload.data_sync_id = sanitize_data_sync_id(&payload.data_sync_id);
             payload.auth_user = sanitize_auth_user(&payload.auth_user);
             if !has_supported_youtube_auth_cookie(&payload.cookie) {
-                return Err("WebView did not capture SAPISID auth cookies".to_string());
+                return Err(AuthError::MissingAuthCookie);
             }
             return Ok(payload);
         }
@@ -190,21 +192,28 @@ pub fn launch_webview_login() -> Result<WebLoginPayload, String> {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     if stderr.contains("WebKit2") || stderr.contains("gi") {
-        Err("System WebKit2 runtime missing — paste cookie manually instead".to_string())
+        Err(AuthError::WebLogin(
+            "System WebKit2 runtime missing — paste cookie manually instead".to_string(),
+        ))
     } else if !output.status.success() {
         let msg = stderr.trim();
-        Err(if msg.is_empty() {
+        Err(AuthError::WebLogin(if msg.is_empty() {
             "Sign-in window closed or failed".to_string()
         } else {
             format!("Sign-in failed: {msg}")
-        })
+        }))
     } else {
-        Err("Sign-in window closed before completion".to_string())
+        Err(AuthError::WebLogin(
+            "Sign-in window closed before completion".to_string(),
+        ))
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn launch_webview_login() -> Result<WebLoginPayload, String> {
+pub fn launch_webview_login() -> Result<WebLoginPayload, AuthError> {
     let _ = (sanitize_auth_user, sanitize_data_sync_id, has_supported_youtube_auth_cookie, sanitize_cookie_string);
-    Err("In-app Google WebView sign-in is only supported on Linux; paste your cookie manually".to_string())
+    Err(AuthError::WebLogin(
+        "In-app Google WebView sign-in is only supported on Linux; paste your cookie manually"
+            .to_string(),
+    ))
 }

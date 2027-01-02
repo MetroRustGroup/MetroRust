@@ -112,14 +112,14 @@ impl PendingYouTubePlaybackReportStore {
     pub fn generation(&self) -> u64 {
         self.inner
             .lock()
-            .expect("Report store lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .generation
     }
 
     pub fn all(&self) -> Vec<PendingYouTubePlaybackReport> {
         self.inner
             .lock()
-            .expect("Report store lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .clone()
     }
@@ -131,7 +131,7 @@ impl PendingYouTubePlaybackReportStore {
         expected_generation: u64,
         replaced_report_ids: &HashSet<String>,
     ) -> bool {
-        let mut guard = self.inner.lock().expect("Report store lock poisoned");
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if expected_generation != guard.generation {
             return false;
         }
@@ -170,7 +170,7 @@ impl PendingYouTubePlaybackReportStore {
     }
 
     pub fn upsert(&self, report: PendingYouTubePlaybackReport) {
-        let mut guard = self.inner.lock().expect("Report store lock poisoned");
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !guard.entries.iter().any(|e| e.id == report.id)
             && guard.entries.len() >= MAX_PENDING_REPORTS
         {
@@ -182,7 +182,7 @@ impl PendingYouTubePlaybackReportStore {
     }
 
     pub fn mark_retry(&self, id: &str, now_ms: u64) {
-        let mut guard = self.inner.lock().expect("Report store lock poisoned");
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for entry in &mut guard.entries {
             if entry.id == id {
                 *entry = entry.next_attempt(now_ms);
@@ -195,7 +195,7 @@ impl PendingYouTubePlaybackReportStore {
         if ids.is_empty() {
             return;
         }
-        let mut guard = self.inner.lock().expect("Report store lock poisoned");
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if expected_generation != guard.generation {
             return;
         }
@@ -204,7 +204,7 @@ impl PendingYouTubePlaybackReportStore {
     }
 
     pub fn remove_ping(&self, id: &str, ping: &PendingYouTubePlaybackPing, retain_empty: bool) {
-        let mut guard = self.inner.lock().expect("Report store lock poisoned");
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut next = Vec::with_capacity(guard.entries.len());
         for mut report in guard.entries.drain(..) {
             if report.id != id {
@@ -224,7 +224,7 @@ impl PendingYouTubePlaybackReportStore {
     }
 
     pub fn clear(&self) {
-        let mut guard = self.inner.lock().expect("Report store lock poisoned");
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.generation = guard.generation.saturating_add(1);
         guard.entries.clear();
         save_entries(&guard.entries);

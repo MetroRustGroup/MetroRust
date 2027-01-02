@@ -1,6 +1,8 @@
+use crate::api::lyrics::lyrics_error::LyricsError;
 use crate::api::youtube_browse_operations::YouTubeBrowseOperations;
 use crate::api::youtube_repository::{ActiveDownload, AudioStream, YouTubeSource, YouTubeSourceDeps};
 use crate::auth::account_selection::AccountProfile;
+use crate::auth::auth_error::AuthError;
 use crate::auth::auth_manager;
 use crate::auth::youtube_session::{WebLoginHooks, YouTubeAuthSession, session_cookie_summary};
 use crate::auth::youtube_sync_state::YouTubeSyncState;
@@ -16,6 +18,7 @@ use crate::playback::home_feed_loader::{
     home_seed_ids, spawn_home_chip_load, spawn_home_load, spawn_open_home_item,
 };
 use crate::playback::music_queue::MusicQueue;
+use crate::playback::playback_error::PlaybackEngineError;
 use crate::playback::playback_failure::PlaybackFailure;
 use crate::playback::playback_failure_auto_skip::{
     PlaybackFailureSkipBudget, should_skip_after_playback_failure,
@@ -98,7 +101,7 @@ pub(crate) enum InternalEvent {
     LyricsDone {
         load_id: u64,
         video_id: String,
-        result: Result<Option<LyricsData>, String>,
+        result: Result<Option<LyricsData>, LyricsError>,
     },
     DownloadStarted {
         load_id: u64,
@@ -114,12 +117,12 @@ pub(crate) enum InternalEvent {
     },
     SeekFailed {
         load_id: u64,
-        error: String,
+        error: PlaybackEngineError,
     },
     LoadFailed {
         load_id: u64,
         title: String,
-        error: String,
+        error: PlaybackEngineError,
     },
     YouTubeSyncDone {
         session: YouTubeAuthSession,
@@ -129,7 +132,7 @@ pub(crate) enum InternalEvent {
         error: Option<String>,
     },
     YouTubeWebLoginDone {
-        result: Result<YouTubeAuthSession, String>,
+        result: Result<YouTubeAuthSession, AuthError>,
     },
 }
 
@@ -171,7 +174,7 @@ impl PlayerEngineDeps {
     }
 }
 
-pub fn start_with_deps(deps: PlayerEngineDeps) -> Result<EngineHandle, String> {
+pub fn start_with_deps(deps: PlayerEngineDeps) -> Result<EngineHandle, PlaybackEngineError> {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (evt_tx, _) = broadcast::channel(64);
     let audio = AudioOutput::open()?;
@@ -469,7 +472,10 @@ impl PlayerState {
                     });
                 }
                 Err(error) => {
-                    let _ = internal_tx.send(InternalEvent::RadioFailed { radio_id, error });
+                    let _ = internal_tx.send(InternalEvent::RadioFailed {
+                        radio_id,
+                        error: error.to_string(),
+                    });
                 }
             }
         });
@@ -594,7 +600,7 @@ impl PlayerState {
                     let _ = internal_tx_bg.send(InternalEvent::LoadFailed {
                         load_id,
                         title,
-                        error,
+                        error: error.into(),
                     });
                     return;
                 }
@@ -626,10 +632,10 @@ impl PlayerState {
             .await
             {
                 Ok(true) => {
-                    eprintln!(
-                        "[perf] decode: {}ms | total time-to-audio: {}ms",
-                        decode_start.elapsed().as_millis(),
-                        total_start.elapsed().as_millis()
+                    tracing::debug!(
+                        decode_ms = decode_start.elapsed().as_millis() as u64,
+                        total_ms = total_start.elapsed().as_millis() as u64,
+                        "time-to-audio"
                     );
                     let _ = internal_tx_bg.send(InternalEvent::Loaded { load_id });
                 }
@@ -678,7 +684,7 @@ impl PlayerState {
                     });
                 }
                 Err(e) => {
-                    eprintln!("[error] Seek failed: {e}");
+                    tracing::error!(error = %e, "Seek failed");
                     self.emit(Event::Error(format!("Seek failed: {e}")));
                 }
             }
@@ -710,9 +716,9 @@ impl PlayerState {
             let file_info = if let Some(cached) = already_cached {
                 Ok(cached)
             } else if let Some(dl) = active_dl {
-                dl.wait_ready().await
+                dl.wait_ready().await.map_err(PlaybackEngineError::from)
             } else {
-                Err("Track is not cached yet".into())
+                Err(PlaybackEngineError::StreamNotCached)
             };
 
             if load_counter.load(Ordering::Acquire) != load_id {
@@ -744,10 +750,10 @@ impl PlayerState {
             .await
             {
                 Ok(true) => {
-                    eprintln!(
-                        "[perf] seek upgrade to {:?}: {}ms",
-                        target,
-                        t.elapsed().as_millis()
+                    tracing::debug!(
+                        target_ms = target.as_millis() as u64,
+                        elapsed_ms = t.elapsed().as_millis() as u64,
+                        "seek upgrade completed"
                     );
                     let _ = internal_tx.send(InternalEvent::SeekApplied {
                         load_id,
@@ -834,7 +840,7 @@ async fn engine_loop(
     let source = match YouTubeSource::new(yt_deps).await {
         Ok(src) => Arc::new(src),
         Err(err) => {
-            let _ = evt_tx.send(Event::Error(err));
+            let _ = evt_tx.send(Event::Error(err.to_string()));
             // Keep engine alive for local library/cache commands until Quit
             while let Some(cmd) = cmd_rx.recv().await {
                 match cmd {
@@ -861,7 +867,7 @@ async fn engine_loop(
                             state.auth_session = Some(session);
                             state.emit_auth_state(false, "Saved session".into());
                         }
-                        Err(err) => state.emit_auth_state(false, err),
+                        Err(err) => state.emit_auth_state(false, err.to_string()),
                     },
                     Command::LaunchYouTubeWebLogin => {
                         state.emit_auth_state(false, "Reconnect internet to sign in".into());
@@ -976,7 +982,7 @@ async fn engine_loop(
                         state.start_track(first, true, false, &source, &audio, &internal_tx);
                     }
                     InternalEvent::HomeFailed(error) => {
-                        eprintln!("[error] Home load failed: {error}");
+                        tracing::error!(error = %error, "Home load failed");
                         state.emit(Event::Error(format!("Home load failed: {error}")));
                     }
                     InternalEvent::SearchDone { query, tracks, action } => match action {
@@ -1045,7 +1051,7 @@ async fn engine_loop(
                     InternalEvent::RadioFailed { radio_id, error } => {
                         if state.is_current_radio(radio_id) {
                             state.radio_fetching = false;
-                            eprintln!("[warn] Auto-radio failed: {error}");
+                            tracing::warn!(radio_id, error = %error, "Auto-radio failed");
                         }
                     }
                     InternalEvent::MetadataUpdated { load_id, track } => {
@@ -1090,7 +1096,7 @@ async fn engine_loop(
                                     state.emit(Event::LyricsLoaded {
                                         video_id,
                                         lyrics: None,
-                                        error: Some(err),
+                                        error: Some(err.to_string()),
                                     });
                                 }
                             }
@@ -1142,7 +1148,7 @@ async fn engine_loop(
                     InternalEvent::SeekFailed { load_id, error } => {
                         if state.is_current_load(load_id) {
                             state.is_seeking = false;
-                            eprintln!("[error] Seek failed: {error}");
+                            tracing::error!(load_id, error = %error, "Seek failed");
                             state.emit(Event::PlaybackStateChanged(state.status));
                             state.emit(Event::Error(format!("Seek failed: {error}")));
                         }
@@ -1157,7 +1163,7 @@ async fn engine_loop(
                                 BTreeMap::new(),
                             );
                             if let Err(err) = session.save() {
-                                state.emit_auth_state(false, err);
+                                state.emit_auth_state(false, err.to_string());
                             } else {
                                 state.auth_session = Some(session.clone());
                                 state.emit_auth_state(true, "Signed in — syncing YouTube Music...".into());
@@ -1175,7 +1181,7 @@ async fn engine_loop(
                             }
                         }
                         Err(err) => {
-                            state.emit_auth_state(false, err);
+                            state.emit_auth_state(false, err.to_string());
                         }
                     },
                     InternalEvent::YouTubeSyncDone {
@@ -1218,16 +1224,19 @@ async fn engine_loop(
                     InternalEvent::LoadFailed { load_id, title, error } => {
                         if state.is_current_load(load_id) {
                             let video_id = state.current.as_ref().map(|t| t.video_id.clone());
+                            let error_msg = error.to_string();
                             let failure = PlaybackFailure::from_error(
                                 "load",
-                                &error,
+                                &error_msg,
                                 video_id.clone(),
                                 0,
                             );
                             let summary = failure.user_summary();
-                            eprintln!(
-                                "[error] Failed to play '{title}' [{}]: {error}",
-                                failure.category.as_str()
+                            tracing::error!(
+                                title = %title,
+                                category = failure.category.as_str(),
+                                error = %error,
+                                "Failed to play track"
                             );
                             state.deps.event_log.error(
                                 PlaybackEventKind::Player,
@@ -1380,13 +1389,13 @@ async fn engine_loop(
                         }
                     }
                     Command::ShuffleTracks(mut tracks) => {
-                        if !tracks.is_empty() {
+                        if let Some(first) = tracks.first().cloned() {
                             let mut rng = crate::playback::spread_shuffle::SimpleRng::from_time();
                             for i in (1..tracks.len()).rev() {
                                 let j = rng.gen_range(i + 1);
                                 tracks.swap(i, j);
                             }
-                            let first = tracks.first().cloned().unwrap();
+                            let first = tracks.first().cloned().unwrap_or(first);
                             let songs: Vec<SongItem> =
                                 tracks.iter().map(SongItem::from_track).collect();
                             state.queue.set_queue(songs, 0, false);
@@ -1491,7 +1500,7 @@ async fn engine_loop(
                                 BTreeMap::new(),
                             );
                             if let Err(err) = session.save() {
-                                state.emit_auth_state(false, err);
+                                state.emit_auth_state(false, err.to_string());
                             } else {
                                 state.auth_session = Some(session.clone());
                                 state.emit_auth_state(true, "Signing in & syncing...".into());
@@ -1509,7 +1518,7 @@ async fn engine_loop(
                             }
                         }
                         Err(err) => {
-                            state.emit_auth_state(false, err);
+                            state.emit_auth_state(false, err.to_string());
                         }
                     },
                     Command::LaunchYouTubeWebLogin => {
@@ -1520,7 +1529,7 @@ async fn engine_loop(
                             let res =
                                 tokio::task::spawn_blocking(move || hooks.launch_webview_login())
                                     .await
-                                    .map_err(|e| format!("Sign-in task error: {e}"))
+                                    .map_err(|e| AuthError::WebLogin(format!("Sign-in task error: {e}")))
                                     .and_then(|r| r)
                                     .and_then(|payload| {
                                         YouTubeAuthSession::from_web_login(
